@@ -39,8 +39,10 @@ jobs:
           find build -name HoneyedSkin.pdb -exec cp {} out/SKSE/Plugins/ \;
           mkdir -p out/SKSE/Plugins/HoneyedSkin && cp LICENSE THIRD_PARTY.md out/SKSE/Plugins/HoneyedSkin/
           test -f out/SKSE/Plugins/HoneyedSkin.dll
+          if [ -d data ]; then cp -r data/. out/; fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: HoneyedSkin
           path: out
+
