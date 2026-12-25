@@ -1,0 +1,47 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The last MIT release. Later versions are GPL: see THIRD_PARTY.md.
+      - name: Get CommonLibSSE-NG v4.39.3
+        shell: bash
+        run: |
+          set -e
+          git clone --depth 1 --branch v4.39.3 --recurse-submodules --shallow-submodules https://github.com/alandtse/CommonLibVR.git lib/commonlibsse-ng
+          test "$(git -C lib/commonlibsse-ng rev-parse HEAD)" = "635c416802c801c2f9b6ca37dabf9682f852f763"
+          head -1 lib/commonlibsse-ng/LICENSE | grep -q "MIT License"
+
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Build
+        shell: bash
+        run: |
+          set -e
+          xmake f -y -p windows -a x64 -m releasedbg
+          xmake build -y HoneyedSkin
+
+      - name: Collect
+        shell: bash
+        run: |
+          set -e
+          mkdir -p out/SKSE/Plugins
+          find build -name HoneyedSkin.dll -exec cp {} out/SKSE/Plugins/ \;
+          find build -name HoneyedSkin.pdb -exec cp {} out/SKSE/Plugins/ \;
+          mkdir -p out/SKSE/Plugins/HoneyedSkin && cp LICENSE THIRD_PARTY.md out/SKSE/Plugins/HoneyedSkin/
+          test -f out/SKSE/Plugins/HoneyedSkin.dll
+          if [ -d data ]; then cp -r data/. out/; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HoneyedSkin
+          path: out

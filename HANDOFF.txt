@@ -1,24 +1,33 @@
-Honeyed Skin 0.0.1 - stage 0 handoff (first upload, nothing before it)
+Honeyed Skin 0.1.0 - stage 1 handoff (changes since the 0.0.1 build)
 
 UPLOAD
-1. Make a new empty public GitHub repo. No licence or readme from GitHub: they are here.
-2. Upload everything in this folder except HANDOFF.txt and "workflow to paste.txt".
-3. In GitHub: Add file > Create new file, name it .github/workflows/build.yml,
-   paste the text of "workflow to paste.txt" from this folder, commit.
-4. Wait for the build, download the "HoneyedSkin" artifact, put the zip in _Claude tools.
+1. Upload the folders data, src, tests and tools, plus README.md and xmake.lua, to the repo root.
+2. The workflow changed too, or the mesh will be missing from the build. In GitHub open
+   .github/workflows/build.yml, press the pencil, replace all of it with the text of
+   "workflow to paste.txt", commit.
+3. Wait for that last build, download the "HoneyedSkin" artifact, put it in _Claude tools.
 
-STAGE 0 TEST
-- The build finishes. It stops by itself if the library is not the MIT version.
-- SKSE\HoneyedSkin.log shows "game 1.5.97.0", then "main menu reached",
-  then "save loaded" after loading a save.
-- Nothing in the game looks different.
+STAGE 1 TEST (third person)
+- A pale glossy tube hangs and sways to the player's right.
+- Every 60 seconds it swaps between a plain tube and one with a bead sliding down it.
+  Plain = written in the update. Bead = written at the draw.
+- Watch for flicker, freezing, stretched spikes, or the tube vanishing.
+- About 10 minutes in a scene, then load a save, then go through a door.
+- To turn it off: Enable = 0 in SKSE\Plugins\HoneyedSkin.ini.
 
 MD5
-321e04a3361a6ac44117f3ad1880bbe2  workflow to paste.txt
-52ed0f862343b4714b1ebbda2ef5e5bf  LICENSE
-cdd307b2df7daffa1db50598ddcbc2c7  README.md
-b78e7a26d2fa236f55381fb653b11d86  THIRD_PARTY.md
-c7c6ba2c022bfa7106dc81cf54c27fe6  docs/DESIGN.md
-e542fb4910954788785189cd6c194ab6  src/game/main.cpp
-b134f67610778a7d7cbc48b01da5c63d  src/pch.h
-96304758c4e912d4aeb105469926f75a  xmake.lua
+1c0009c3e0c2519573e8f94c91fdb9da  workflow to paste.txt
+a8c1eb6336e8c8186501a2ddedda6678  README.md
+dd98d1d167095ed999262688cef07af7  xmake.lua
+fb3cda1464047220c14567f53af18874  src/pch.h
+6db246e110e53b76be5bf0b1df690849  src/game/main.cpp
+116007ade7e3527d555829a306e9fbf4  src/core/TubeMesh.h
+13e2fbc2b92886521b7df56d931668ef  src/core/TubeMesh.cpp
+b295a9fbbc155214769e30012f1ee988  src/render/DrawTest.h
+cc1903f18ba5556a324b0485cc41aecb  src/render/DrawTest.cpp
+a94193ab4feacf7062b5e07605761125  tests/tube_test.cpp
+7a6485b78ec182949c3f8bde8f80589c  tools/make_test_mesh.py
+3baf5da72050b3b9ac19e14c8c5fd259  data/SKSE/Plugins/HoneyedSkin.ini
+529bda1ec3aaea61a207c5611a2f527a  data/meshes/HoneyedSkin/TestTube.nif
+62530f477b020459f05255503a1e9429  data/textures/HoneyedSkin/TestTube.dds
+522c735ab6ebe351b598926ea6a2fb57  data/textures/HoneyedSkin/TestTube_n.dds
