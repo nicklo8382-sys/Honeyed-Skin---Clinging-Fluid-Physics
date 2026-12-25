@@ -44,7 +44,7 @@ namespace hs
 		float Radius(float a_t, float a_time, bool a_bead)
 		{
 			// Rounded ends, thinner in the middle, like a hanging string of thick liquid.
-			const float ends = std::sqrt(std::max(0.0f, 1.0f - std::pow(std::abs(2.0f * a_t - 1.0f), 12.0f)));
+			const float ends = std::sqrt((std::max)(0.0f, 1.0f - std::pow(std::abs(2.0f * a_t - 1.0f), 12.0f)));
 			float       r = 1.4f + 1.2f * a_t * a_t;
 			if (a_bead) {
 				const float at = std::fmod(a_time * 0.25f, 1.0f);
@@ -71,8 +71,8 @@ namespace hs
 			for (std::uint32_t i = 0; i < kRings; ++i) {
 				const float t = static_cast<float>(i) / (kRings - 1);
 				const V3    p = Centre(t, a_time);
-				const V3    a = Centre(std::max(0.0f, t - 0.01f), a_time);
-				const V3    b = Centre(std::min(1.0f, t + 0.01f), a_time);
+				const V3    a = Centre((std::max)(0.0f, t - 0.01f), a_time);
+				const V3    b = Centre((std::min)(1.0f, t + 0.01f), a_time);
 				V3          d{ b.x - a.x, b.y - a.y, b.z - a.z };
 				const float dl = 1.0f / std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
 				d = { d.x * dl, d.y * dl, d.z * dl };

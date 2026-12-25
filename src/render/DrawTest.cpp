@@ -52,7 +52,7 @@ namespace hs::DrawTest
 				slow += a_o.slow;
 				buildUs += a_o.buildUs;
 				uploadUs += a_o.uploadUs;
-				uploadMax = std::max(uploadMax, a_o.uploadMax);
+				uploadMax = (std::max)(uploadMax, a_o.uploadMax);
 			}
 		};
 
@@ -114,7 +114,7 @@ namespace hs::DrawTest
 				} else if (key == "WriteAt") {
 					g_set.writeAt = val == "update" ? 0 : val == "draw" ? 1 : 2;
 				} else if (key == "SwitchSeconds") {
-					g_set.switchSeconds = std::max(5.0f, std::strtof(val.c_str(), nullptr));
+					g_set.switchSeconds = (std::max)(5.0f, std::strtof(val.c_str(), nullptr));
 				}
 			}
 			g_mode = g_set.writeAt == 1 ? kDraw : kUpdate;
@@ -146,7 +146,7 @@ namespace hs::DrawTest
 			++st.writes;
 			st.buildUs += a_buildUs;
 			st.uploadUs += us;
-			st.uploadMax = std::max(st.uploadMax, us);
+			st.uploadMax = (std::max)(st.uploadMax, us);
 			if (us > 300.0) {
 				++st.slow;
 			}
@@ -157,7 +157,7 @@ namespace hs::DrawTest
 			if (!a_s.frames && !a_s.writes) {
 				return;
 			}
-			const double n = static_cast<double>(std::max<std::uint64_t>(1, a_s.writes));
+			const double n = static_cast<double>((std::max<std::uint64_t>)(1, a_s.writes));
 			SKSE::log::info("{} [{}]: drawn {} frames, missed {}, changed mid-frame {}, overlap {} | {} writes, upload {:.0f} us average, {:.0f} us worst, {} over 300 us | build {:.0f} us average",
 				a_label, kModeName[a_mode], a_s.frames, a_s.missed, a_s.midFrame, a_s.overlap,
 				a_s.writes, a_s.uploadUs / n, a_s.uploadMax, a_s.slow, a_s.buildUs / n);
