@@ -1,0 +1,24 @@
+Honeyed Skin 0.0.1 - stage 0 handoff (first upload, nothing before it)
+
+UPLOAD
+1. Make a new empty public GitHub repo. No licence or readme from GitHub: they are here.
+2. Upload everything in this folder except HANDOFF.txt and "workflow to paste.txt".
+3. In GitHub: Add file > Create new file, name it .github/workflows/build.yml,
+   paste the text of "workflow to paste.txt" from this folder, commit.
+4. Wait for the build, download the "HoneyedSkin" artifact, put the zip in _Claude tools.
+
+STAGE 0 TEST
+- The build finishes. It stops by itself if the library is not the MIT version.
+- SKSE\HoneyedSkin.log shows "game 1.5.97.0", then "main menu reached",
+  then "save loaded" after loading a save.
+- Nothing in the game looks different.
+
+MD5
+321e04a3361a6ac44117f3ad1880bbe2  workflow to paste.txt
+52ed0f862343b4714b1ebbda2ef5e5bf  LICENSE
+cdd307b2df7daffa1db50598ddcbc2c7  README.md
+b78e7a26d2fa236f55381fb653b11d86  THIRD_PARTY.md
+c7c6ba2c022bfa7106dc81cf54c27fe6  docs/DESIGN.md
+e542fb4910954788785189cd6c194ab6  src/game/main.cpp
+b134f67610778a7d7cbc48b01da5c63d  src/pch.h
+96304758c4e912d4aeb105469926f75a  xmake.lua
