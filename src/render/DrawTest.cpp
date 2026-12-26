@@ -604,18 +604,23 @@ namespace hs::DrawTest
 		}
 
 		// Dirt, blood and frost put their own layer on everything he wears or carries. Not on us.
-		// Main thread, between frames.
-		void KeepClean()
+		// Taken off just before the game lists what to draw for us: his update stops during scenes, and
+		// once a layer is listed it is too late to take it off safely.
+		struct ListPasses
 		{
-			auto* prop = g_geom.load()->GetGeometryRuntimeData().shaderProperty.get();
-			if (prop && prop->effectData) {
-				prop->SetEffectShaderData(RE::BSTSmartPointer<RE::BSEffectShaderData>{});
-				static std::uint32_t count = 0;
-				if (++count <= 3) {
-					SKSE::log::info("took a dirt or blood layer off the strand");
+			static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* a_this, RE::BSGeometry* a_geometry, std::uint32_t a_arg2, RE::BSShaderAccumulator* a_accumulator)
+			{
+				if (a_geometry && a_geometry == g_geom.load(std::memory_order_relaxed) && a_this->effectData) {
+					a_this->SetEffectShaderData(RE::BSTSmartPointer<RE::BSEffectShaderData>{});
+					static std::atomic<std::uint32_t> count{ 0 };
+					if (++count <= 3) {
+						SKSE::log::info("took a dirt or blood layer off the liquid");
+					}
 				}
+				return func(a_this, a_geometry, a_arg2, a_accumulator);
 			}
-		}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 
 		// Adding to his skeleton from any other thread can corrupt it while the game is using it.
 		// SKSE tasks do NOT run on the main thread in every setup, so they are never used here.
@@ -645,7 +650,6 @@ namespace hs::DrawTest
 					SKSE::log::info("the strand is still on the player after the load: kept, not attached again");
 					g_sinceAttach = 0;
 				}
-				KeepClean();
 				if (Menu::RereadWanted()) {
 					BodyReader::Forget();
 				}
@@ -756,6 +760,8 @@ namespace hs::DrawTest
 			return;
 		}
 
+		REL::Relocation<std::uintptr_t> property{ RE::VTABLE_BSLightingShaderProperty[0] };
+		ListPasses::func = property.write_vfunc(0x2A, ListPasses::thunk);
 		REL::Relocation<std::uintptr_t> lighting{ RE::VTABLE_BSLightingShader[0] };
 		SetupGeometry<0>::func = lighting.write_vfunc(0x6, SetupGeometry<0>::thunk);
 		REL::Relocation<std::uintptr_t> utility{ RE::VTABLE_BSUtilityShader[0] };  // shadows and depth

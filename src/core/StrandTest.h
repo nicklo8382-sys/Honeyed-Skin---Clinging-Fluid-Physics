@@ -73,7 +73,7 @@ namespace hs
 		int      splashes = 0;
 		int      letGo = 0;
 		float    hardest = 0;      // m/s
-		float    reach = 0;        // m: furthest it landed from where it was thrown
+		float    reach = 0;        // m: furthest it got from where it was thrown, along the ground
 	};
 
 	bool  UsesBody(TestKind a_kind);
@@ -118,6 +118,7 @@ namespace hs
 		};
 		std::vector<Jet> jets;
 		Vec3             points[2];  // where the points were last time, to know how fast they move
+		Vec3             handBefore, handSpeed;
 		bool             known = false;
 		bool             again = false;  // start over at the next update
 		float            poured = 0;   // m3 so far

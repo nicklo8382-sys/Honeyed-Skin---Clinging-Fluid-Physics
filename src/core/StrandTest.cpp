@@ -155,7 +155,9 @@ namespace hs
 					fall(p);
 				}
 			} else if (set.kind == TestKind::kDrop) {
-				fall(place.hand, place.handWay * 0.6f);
+				// Thrown along with the hand, or a moving one is missed.
+				const float l = Length(handSpeed);
+				fall(place.hand, place.handWay * 0.6f + handSpeed * (std::min)(1.0f, 4 / (std::max)(1e-6f, l)));
 			} else {
 				const float turn = 2 * kPi * Random(), far_ = 0.5f * set.rainWidth * std::sqrt(Random());
 				Vec3        p{ place.middle.x + std::cos(turn) * far_, place.middle.y + std::sin(turn) * far_, place.above.z };
@@ -320,6 +322,8 @@ namespace hs
 			va = (a - points[0]) * (1 / real);
 			vb = (b - points[1]) * (1 / real);
 		}
+		handSpeed = known && !jumped ? (place.hand - handBefore) * (1 / real) : Vec3{};
+		handBefore = place.hand;
 		points[0] = a;
 		points[1] = b;
 
@@ -458,6 +462,14 @@ namespace hs
 		ends[1] = to[1];
 		time += dt;
 
+		if (set.kind == TestKind::kShaft && !jets.empty()) {
+			for (const auto& t : pieces) {
+				for (const auto& p : t.pos) {
+					const Vec3 d = p - jets[0].pos;
+					run.reach = (std::max)(run.reach, std::sqrt(d.x * d.x + d.y * d.y));
+				}
+			}
+		}
 		if (body) {
 			Combine();
 		}
@@ -472,10 +484,6 @@ namespace hs
 		std::erase_if(pieces, [&](const Thread& t) {
 			const bool gone = !std::isfinite(t.pos[0].x + t.pos.back().z) ||
 			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor);
-			if (gone && set.kind == TestKind::kShaft && !jets.empty()) {
-				const Vec3 d = t.pos[0] - jets[0].pos;
-				run.reach = (std::max)(run.reach, std::sqrt(d.x * d.x + d.y * d.y));
-			}
 			drained += gone ? t.TotalVolume() : 0;
 			return gone;
 		});

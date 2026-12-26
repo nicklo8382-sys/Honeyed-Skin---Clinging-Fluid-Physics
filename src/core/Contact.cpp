@@ -348,6 +348,12 @@ namespace hs
 				if (!t.bead) {
 					t.RoundOff();
 				}
+				// It hangs from its upper end. From the lower one, the rest would swing over the top.
+				if (Dot(t.pos[2] - t.pos[0], down) < 0) {
+					std::swap(t.pos[0], t.pos[2]);
+					std::swap(t.vel[0], t.vel[2]);
+					std::swap(t.touch[0], t.touch[2]);
+				}
 				t.bead = t.hangs = true;
 				t.volume[0] = 0.4f * t.TotalVolume();
 				t.volume[1] = t.volume[0] * 1.5f;
@@ -516,6 +522,25 @@ namespace hs
 		int on = t.Touching();
 		if (on == 0) {
 			t.bead = t.hangs = false;
+			// A drop in the air does not tumble: it is round, so only its shape would show the spin.
+			if (!t.held[0] && !t.held[1] && !t.feeding) {
+				float      extent;
+				t.Middle(extent);
+				if (extent < 3 * t.BallRadius()) {
+					Vec3 mean;
+					for (const auto& v : t.vel) {
+						mean += v * (1.0f / static_cast<float>(t.vel.size()));
+					}
+					Vec3        along = t.pos.back() - t.pos.front();
+					const float l = Length(along);
+					along = l > 1e-6f ? along * (1 / l) : Vec3{ 0, 0, 1 };
+					const float keep = std::exp(-h / 0.02f);
+					for (auto& v : t.vel) {
+						const Vec3 own = v - mean, stretch = along * Dot(own, along);
+						v = mean + stretch + (own - stretch) * keep;
+					}
+				}
+			}
 			// A loose drop that has crumpled up in the air is a plain drop again.
 			if (n > 3 && !t.held[0] && !t.held[1] && !t.feeding) {
 				float extent;

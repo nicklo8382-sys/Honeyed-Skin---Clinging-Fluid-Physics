@@ -1,13 +1,12 @@
-HONEYED SKIN 0.3.3 - lies on the skin, no more flinging        (changes since 0.3.2)
+HONEYED SKIN 0.3.4 - no more flips, stays clean in scenes        (changes since 0.3.3)
 
 UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
   xmake.lua
   data\SKSE\Plugins\HoneyedSkin.ini
-  src\core\Contact.h, Contact.cpp, StrandTest.h, StrandTest.cpp, TubeMesh.cpp
+  src\core\Contact.cpp, StrandTest.h, StrandTest.cpp
   src\game\main.cpp
   src\render\DrawTest.cpp
   src\ui\Menu.cpp
-  tests\body_test.cpp
 The build workflow has not changed.
 
 THEN: put the built HoneyedSkin.zip in _Claude tools.
