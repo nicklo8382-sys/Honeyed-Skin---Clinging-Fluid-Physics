@@ -1,25 +1,26 @@
-HONEYED SKIN 0.3.7 - streaks, and no more explosions        (changes since 0.3.6)
+HONEYED SKIN 0.3.8 - no more invisible hood, steadier streaks        (changes since 0.3.7)
 
 UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
-  xmake.lua, README.md
+  xmake.lua
   data\SKSE\Plugins\HoneyedSkin.ini
   data\meshes\HoneyedSkin\TestTube.nif          (must match the DLL)
-  data\textures\HoneyedSkin\Streak.dds          (new)
-  docs\DESIGN.md, TESTS.md
-  src\core\Trail.h, Trail.cpp                   (new)
-  src\core\Contact.h, Contact.cpp, Strand.h, Strand.cpp, StrandTest.h, StrandTest.cpp, TubeMesh.h, TubeMesh.cpp
+  docs\DESIGN.md
+  src\core\BodyShape.h, BodyShape.cpp, Contact.h, Contact.cpp, StrandTest.h, StrandTest.cpp
+  src\core\Trail.h, Trail.cpp, TubeMesh.h, TubeMesh.cpp
   src\game\main.cpp, BodyReader.cpp
   src\render\DrawTest.cpp
   src\ui\Menu.cpp
-  tests\body_test.cpp, trail_test.cpp (new)
+  tests\mannequin.h, body_test.cpp, trail_test.cpp
   tools\make_test_mesh.py
 The build workflow has not changed.
 
 THEN: put the built HoneyedSkin.zip in _Claude tools.
 
 WHAT CHANGED
-- A drop only splashes above a speed AND after falling a distance, both sliders (3 m/s and 20 cm). Smaller
-  drops need more speed. Each drop splashes once, and what flew off never splashes again.
-- Running drops leave a see-through streak and shrink by that much. Later drops follow the wet path, run
-  faster on it and lose less. Sliders: the layer left behind (0 = no streaks) and how long it takes to dry.
-- Small loose pieces that come and go in a scene no longer make the test start again.
+- 0.3.7 did not notice small clothes coming off. A hood that was gone kept catching drops and streaks
+  around the shoulders. Every piece counts again.
+- Putting something on or taking it off no longer clears the liquid: it stays on the skin that is still
+  there, and what lay on the clothes falls.
+- Clothes modelled in another place than the body no longer pull face bones out of place.
+- Long strands leave streaks too, with their tail. Room for 240 streaks instead of 180, and wide ones
+  follow curved skin instead of cutting into it.

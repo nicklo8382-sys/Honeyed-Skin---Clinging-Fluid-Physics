@@ -147,6 +147,43 @@ namespace hs
 		Body out;
 		out.bones = src.bones;
 		out.links = src.links;
+		// Meshes are not all modelled in the same place: some start at the head, some at the feet. Bones
+		// they share with the ones before tell how far off they are, and then place their other bones.
+		std::vector<bool> placed(out.bones.size(), false);
+		for (const auto& mesh : src.meshes) {
+			std::unordered_map<std::uint32_t, float> used;  // links, and how much hangs on each
+			for (std::size_t i = 0; i < mesh.points.size(); ++i) {
+				for (std::size_t k = 0; k < 4; ++k) {
+					if (mesh.weight[i][k] > 0) {
+						used[mesh.link[i][k]] += mesh.weight[i][k];
+					}
+				}
+			}
+			const BodySource::Link* by = nullptr;
+			float                   most = 0;
+			for (const auto& [l, w] : used) {
+				if (placed[src.links[l].bone] && w > most) {
+					by = &src.links[l];
+					most = w;
+				}
+			}
+			for (const auto& [l, w] : used) {
+				const auto b = src.links[l].bone;
+				if (placed[b]) {
+					continue;
+				}
+				placed[b] = true;
+				// Where this mesh has the bone, then where the common pose has that.
+				const auto& to = src.links[l].toBone;
+				const auto  way = [&](const Vec3& v) { return by ? out.bones[by->bone].rest.turn * (by->toBone.turn * to.turn.Back(v)) : to.turn.Back(v); };
+				const Vec3  in = to.In({ 0, 0, 0 });
+				auto&       rest_ = out.bones[b].rest;
+				const Vec3  x = way({ 1, 0, 0 }), y = way({ 0, 1, 0 }), z = way({ 0, 0, 1 });
+				rest_.at = by ? out.bones[by->bone].rest.Out(by->toBone.Out(in)) : in;
+				rest_.scale = (by ? out.bones[by->bone].rest.scale * by->toBone.scale : 1.0f) / to.scale;
+				rest_.turn = { { { x.x, y.x, z.x }, { x.y, y.y, z.y }, { x.z, y.z, z.z } } };
+			}
+		}
 		out.heldBy.assign(out.bones.size(), -1);
 		{
 			const auto lower = [](std::string n) {
@@ -208,7 +245,7 @@ namespace hs
 					p.weight[k] = w[k] / sum;
 					if (p.weight[k] > 0) {
 						const auto& l = src.links[p.link[k]];
-						at += src.bones[l.bone].rest.Out(l.toBone.Out(mesh.points[i])) * p.weight[k];
+						at += out.bones[l.bone].rest.Out(l.toBone.Out(mesh.points[i])) * p.weight[k];
 					}
 				}
 				p.mesh = m;
@@ -421,6 +458,23 @@ namespace hs
 			std::sort(group.beyond.begin(), group.beyond.end());
 			group.beyond.erase(std::unique(group.beyond.begin(), group.beyond.end()), group.beyond.end());
 		}
+		for (std::uint32_t i = 0; i < out.tris.size(); ++i) {
+			const auto&   t = out.tris[i];
+			std::uint64_t key = src.meshes[out.points[t.p[0]].mesh].id * 0x9E3779B97F4A7C15ull;
+			for (const auto q : t.p) {
+				key = (key ^ out.points[q].index) * 0x100000001B3ull;
+				key ^= key >> 29;
+			}
+			out.keys.push_back(key);
+			out.byKey.push_back({ key, i });
+		}
+		std::sort(out.byKey.begin(), out.byKey.end());
 		return out;
+	}
+
+	int Body::Find(std::uint64_t key) const
+	{
+		const auto at = std::lower_bound(byKey.begin(), byKey.end(), std::pair<std::uint64_t, std::uint32_t>{ key, 0 });
+		return at != byKey.end() && at->first == key ? static_cast<int>(at->second) : -1;
 	}
 }

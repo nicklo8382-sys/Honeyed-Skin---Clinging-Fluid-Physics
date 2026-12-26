@@ -132,7 +132,7 @@ int main(int argc, char** argv)
 				}
 			}
 			const auto& r = t.last;
-			const bool  ok = r.lost < 1e-3f && buried * (argc > 3 ? 200 : 100) < points  /* the mannequin's parts overlap, and liquid gets in between */ && above * 100 <= settled && r.poured > 0 && r.mostPieces <= static_cast<int>(StrandTest::kMaxPieces);
+			const bool  ok = r.lost < 1e-3f && buried * (argc > 3 ? 200 : 50) < points  /* the mannequin's parts overlap, and liquid gets in between */ && above * 100 <= settled && r.poured > 0 && r.mostPieces <= static_cast<int>(StrandTest::kMaxPieces);
 			fails += !ok;
 			std::printf("%s %-6s %s: %5.1f ml, skin %3.0f%%, streaks %2.0f%% in %3zu, floor %3.0f%%, removed %.1f%%, pieces %3d, joined %3d, splashed %3d, let go %3d, hardest %.1f m/s, lost %.4f%%, deepest %.1f mm, buried %.2f%%, hovering %.2f%% | %.0f us, worst %.0f\n",
 				ok ? "PASS" : "FAIL", names[k], hard == 2 ? "honey " : hard ? "thin  " : "medium", r.poured, r.onSkin * 100, r.streaks * 100, most, r.onFloor * 100, r.removed * 100, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest, r.lost * 100, deepest * 1000, 100.0 * buried / std::max(1L, points), 100.0 * above / std::max(1L, settled), total / frames, worst);

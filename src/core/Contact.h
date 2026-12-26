@@ -98,6 +98,8 @@ namespace hs
 		std::size_t Triangles() const;
 		// The spot of the skin under a point, as it is at the end of the frame. After Look. False if there is none.
 		bool Stick(const Vec3& a_p, Anchor& a_out) const;
+		// The same on a triangle that is known already.
+		void On(int a_tri, const Vec3& a_p, Anchor& a_out) const;
 		// Where a spot is at the end of the frame, and which way is out of the skin there.
 		void Where(const Anchor& a_a, Vec3& a_at, Vec3& a_out) const;
 

@@ -28,7 +28,7 @@ namespace hs
 	// Streaks on the skin: flat ribbons, a shape of their own because the first one is full.
 	struct StreakKind
 	{
-		static constexpr std::uint32_t streaks = 180, rings = 34, across = 5;
+		static constexpr std::uint32_t streaks = 240, rings = 34, across = 5;
 		static constexpr std::uint32_t kEach = rings * across;
 		static constexpr std::uint32_t kVerts = streaks * kEach;
 		static constexpr std::uint32_t kTriangles = streaks * (rings - 1) * (across - 1) * 2;
@@ -54,12 +54,14 @@ namespace hs
 	// A tube nobody can see.
 	void HideTube(const TubeKind& a_kind, Vertex* a_out);
 
-	// One place along a streak: three points on the skin, the way out of it, how high the liquid
-	// stands there and how solid it looks (0..1).
+	// One place along a streak: points on the skin from one side to the other, the way out of it, how
+	// high the liquid stands there and how solid it looks (0..1).
 	struct Rib
 	{
-		Vec3  left, middle, right, out;
+		Vec3  at[StreakKind::across], out;
 		float high = 0, solid = 0;
+
+		const Vec3& Middle() const { return at[StreakKind::across / 2]; }
 	};
 	// Fills one streak. Its texture runs from clear to solid, so the texture coordinate is the opacity.
 	void BuildStreak(Vertex* a_out, std::span<const Rib> a_ribs);

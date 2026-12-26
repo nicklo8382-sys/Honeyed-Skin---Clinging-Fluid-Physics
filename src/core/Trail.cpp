@@ -31,6 +31,44 @@ namespace hs
 		return id >= 0 && at != ids.end() ? &lines[static_cast<std::size_t>(at - ids.begin())] : nullptr;
 	}
 
+	void Trails::Move(const Body& from, const Body& to)
+	{
+		if (wetUntil.size() != from.tris.size()) {
+			return Clear();
+		}
+		const auto there = [&](int tri) { return tri >= 0 && static_cast<std::size_t>(tri) < from.keys.size() ? to.Find(from.keys[static_cast<std::size_t>(tri)]) : -1; };
+		const auto put = [&](Mark& m) {
+			bool all = true;
+			for (auto& a : m.at) {
+				a.tri = there(a.tri);
+				all = all && a.tri >= 0;
+			}
+			return all;
+		};
+		for (std::size_t i = lines.size(); i-- > 0;) {
+			auto& l = lines[i];
+			bool  all = put(l.tip);
+			for (auto& m : l.marks) {
+				all = put(m) && all;
+			}
+			if (!all) {
+				Drop(i);
+			}
+		}
+		std::vector<float> until(to.tris.size(), 0.0f);
+		std::vector<int>   by(to.tris.size(), -1);
+		for (std::size_t i = 0; i < wetUntil.size(); ++i) {
+			if (wetUntil[i] > clock) {
+				if (const int t = there(static_cast<int>(i)); t >= 0) {
+					until[static_cast<std::size_t>(t)] = wetUntil[i];
+					by[static_cast<std::size_t>(t)] = wetBy[i];
+				}
+			}
+		}
+		wetUntil = std::move(until);
+		wetBy = std::move(by);
+	}
+
 	int Trails::Start(const Mark& at, bool fresh)
 	{
 		Line l;
@@ -76,12 +114,12 @@ namespace hs
 		const auto add = [&](const Mark& m, float layer) {
 			Rib  r;
 			Vec3 unused;
-			bodies.Where(m.middle, r.middle, r.out);
-			bodies.Where(m.left, r.left, unused);
-			bodies.Where(m.right, r.right, unused);
+			for (std::size_t k = 0; k < std::size(r.at); ++k) {
+				bodies.Where(m.at[k], r.at[k], k == std::size(r.at) / 2 ? r.out : unused);
+			}
 			// Real layers are too thin to see from the side, so a little is added while there is any.
 			const float some = (std::min)(1.0f, layer / 2e-5f);
-			r.high = 0.0002f + 0.00025f * some + 1.5f * layer;
+			r.high = 0.0002f + 0.00025f * some + 0.03f * m.wide + 1.5f * layer;  // a wide one spans more of a curve
 			r.solid = some * (0.45f + 0.5f * (std::min)(1.0f, layer / 4e-4f));
 			out.push_back(r);
 		};
@@ -94,14 +132,16 @@ namespace hs
 		for (std::size_t i = 0; i < m.size(); ++i) {
 			add(m[i], 0.12f * (layer(i > 1 ? i - 2 : 0) + layer(i + 2)) + 0.24f * (layer(i > 0 ? i - 1 : 0) + layer(i + 1)) + 0.28f * layer(i));
 		}
-		const Vec3 last = out.back().middle;
+		const Vec3 last = out.back().Middle();
 		add(line.tip, layer(m.size() - 1));
-		if (out.size() > 2 && Length(out.back().middle - last) < 0.0008f) {
+		if (out.size() > 2 && Length(out.back().Middle() - last) < 0.0008f) {
 			out.erase(out.end() - 2);  // the drop has only just left a mark there
 		}
 		const auto round = [](Rib& r, float share) {
-			r.left = r.middle + (r.left - r.middle) * share;
-			r.right = r.middle + (r.right - r.middle) * share;
+			const Vec3 middle = r.Middle();
+			for (auto& p : r.at) {
+				p = middle + (p - middle) * share;
+			}
 			r.solid *= share;
 		};
 		if (line.fresh) {  // a rounded start, not a cut-off one
@@ -122,15 +162,47 @@ namespace hs
 			}
 			t.trail = -1;
 		};
-		if (!t.bead || t.hangs || t.Segments() != 2 || t.touch[1].shape < 0 || f.coat <= 0) {
+		// A drop lays its streak where it sits. A strand does it with its tail: the end of what lies on
+		// skin that the rest runs away from.
+		int i = -1;
+		if (f.coat > 0 && !t.hangs) {
+			const auto n = static_cast<int>(t.Segments());
+			if (t.bead && n == 2) {
+				i = t.touch[1].shape >= 0 ? 1 : -1;
+			} else if (n >= 1) {
+				float best = -0.001f;  // m/s
+				for (const int way : { 1, -1 }) {
+					int k = way > 0 ? 0 : n;
+					while (k >= 0 && k <= n && t.touch[static_cast<std::size_t>(k)].shape < 0) {
+						k += way;
+					}
+					if (k < 0 || k > n || k + way < 0 || k + way > n || (k == 0 && t.held[0]) || (k == n && t.held[1])) {
+						continue;
+					}
+					const auto  u = static_cast<std::size_t>(k);
+					const Vec3  off = t.pos[u] - t.pos[static_cast<std::size_t>(k + way)];
+					const float runs = Dot(t.touch[u].slide, off) / (std::max)(1e-6f, Length(off));
+					if (runs < best) {
+						best = runs;
+						i = k;
+					}
+				}
+				if (i < 0 && Find(t.trail)) {  // it lies still: nothing new, but the streak is not done yet
+					Find(t.trail)->seen = true;
+					return;
+				}
+			}
+		}
+		if (i < 0) {
 			return leave();
 		}
+		const auto        on_ = static_cast<std::size_t>(i);
 		const std::size_t skin = bodies.Triangles();
 		if (wetUntil.size() != skin) {
 			wetUntil.assign(skin, 0.0f);
 			wetBy.assign(skin, -1);
 		}
-		const auto& c = t.touch[1];
+		const auto& c = t.touch[on_];
 		const float quick = Length(c.slide);
 		Line*       line = Find(t.trail);
 		if (line) {
@@ -141,17 +213,31 @@ namespace hs
 		}
 
 		// Where it is on the skin, and across which way it runs.
-		Mark now;
-		const Vec3 middle = t.pos[1];
-		bodies.Look(t, dt);
-		if (!bodies.Stick(middle, now.middle)) {
-			return leave();
-		}
+		constexpr std::size_t kCentre = StreakKind::across / 2;
+		Mark                  now;
+		bodies.On(c.shape, t.pos[on_], now.at[kCentre]);
 		Vec3 at, out;
-		bodies.Where(now.middle, at, out);
+		bodies.Where(now.Middle(), at, out);
+		if (line) {
+			Vec3 tip, unused;
+			bodies.Where(line->tip.Middle(), tip, unused);
+			const float gone = Length(at - tip);
+			if (gone < 0.0005f) {
+				return;  // nothing worth drawing
+			}
+			if (gone > 0.02f) {  // it let go in between, or another end leads now
+				return leave();
+			}
+		}
+		bodies.Look(t, dt);
 		Vec3 way = c.slide;
 		if (quick < 0.0005f) {
-			way = t.pos[2] - t.pos[0];
+			way = t.pos[on_ > 0 ? on_ - 1 : 0] - t.pos[(std::min)(on_ + 1, t.pos.size() - 1)];
+		}
+		if (line) {  // the way it really came, not the way it leans at this moment
+			Vec3 last, unused;
+			bodies.Where(line->marks.back().Middle(), last, unused);
+			way = Length(at - last) > 0.001f ? at - last : way;
 		}
 		Vec3        across = Cross(out, way);
 		const float l = Length(across);
@@ -159,13 +245,15 @@ namespace hs
 			return;
 		}
 		across = across * (1 / l);
+		now.wide = std::clamp(0.95f * t.PointRadius(on_), 0.0006f, 0.012f);
+		now.born = clock;
 		if (line) {
 			// It turns gradually, or the ribbon folds over itself. Running back the way it came lays
 			// nothing new: that is a wet path like any other.
 			const auto& m = line->marks.back();
 			Vec3        a, b, unused;
-			bodies.Where(m.left, a, unused);
-			bodies.Where(m.right, b, unused);
+			bodies.Where(m.at[0], a, unused);
+			bodies.Where(m.at[4], b, unused);
 			const Vec3  before = b - a;
 			const float wide = Length(before);
 			if (wide > 1e-6f) {
@@ -176,18 +264,18 @@ namespace hs
 				across = across - out * Dot(across, out);
 				across = across * (1 / (std::max)(1e-6f, Length(across)));
 			}
+			now.wide = std::clamp(now.wide, 0.75f * m.wide, 1.3f * m.wide);
 		}
-		const float r = t.PointRadius(1);
-		now.wide = 0.95f * r;
-		now.born = clock;
-		if (!bodies.Stick(at - across * now.wide, now.left) || !bodies.Stick(at + across * now.wide, now.right)) {
-			return leave();
+		for (std::size_t k = 0; k < StreakKind::across; ++k) {
+			if (k != kCentre && !bodies.Stick(at + across * (now.wide * (static_cast<float>(k) / kCentre - 1)), now.at[k])) {
+				return leave();
+			}
 		}
 
 		// Half on a wet path counts as on it, or it would lay a second one along the first.
-		auto under = static_cast<std::size_t>(now.middle.tri);
-		for (const auto* a : { &now.left, &now.right }) {
-			if (const auto on = static_cast<std::size_t>(a->tri); wetUntil[under] <= clock && wetUntil[on] > clock) {
+		auto under = static_cast<std::size_t>(now.Middle().tri);
+		for (const auto& a : now.at) {
+			if (const auto on = static_cast<std::size_t>(a.tri); wetUntil[under] <= clock && wetUntil[on] > clock) {
 				under = on;
 			}
 		}
@@ -221,8 +309,8 @@ namespace hs
 
 		line->tip = now;
 		Vec3 last, n;
-		bodies.Where(line->marks.back().middle, last, n);
-		const float gone = Length(at - last), space = std::clamp(0.9f * now.wide, 0.0025f, 0.007f);
+		bodies.Where(line->marks.back().Middle(), last, n);
+		const float gone = Length(at - last), space = std::clamp(0.9f * now.wide, 0.0025f, 0.009f);
 		if (gone < space) {
 			return;
 		}

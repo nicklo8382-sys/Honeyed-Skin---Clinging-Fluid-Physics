@@ -50,6 +50,7 @@ namespace hs
 			std::vector<std::array<std::uint16_t, 4>> link;    // into links
 			std::vector<std::array<float, 4>>         weight;  // all 0: a point that is not used
 			std::vector<std::uint32_t>                tris;
+			std::uint64_t                             id = 0;  // the same for the same mesh when he is read again
 		};
 		std::vector<Bone> bones;
 		std::vector<Link> links;
@@ -100,6 +101,10 @@ namespace hs
 		std::vector<Patch>            patches;
 		std::vector<Group>            groups;
 		std::size_t                   hidden = 0;   // triangles left out: under another layer
+		std::vector<std::uint64_t>    keys;    // each triangle's own number, the same in every body made with that mesh
+		std::vector<std::pair<std::uint64_t, std::uint32_t>> byKey;  // sorted
+
+		int Find(std::uint64_t a_key) const;  // -1: not in this body
 	};
 
 	// Joins seams, leaves out skin that lies under another layer and sorts the rest into patches.

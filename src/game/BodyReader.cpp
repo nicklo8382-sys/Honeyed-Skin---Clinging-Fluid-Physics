@@ -304,6 +304,7 @@ namespace hs::BodyReader
 			if (mesh.tris.empty()) {
 				return;
 			}
+			mesh.id = std::hash<std::string>{}(from.name) ^ (static_cast<std::uint64_t>(vertexCount) << 40);
 			if (!moving.empty()) {
 				Ready::Face face;
 				face.geom.reset(a_geom);
@@ -425,25 +426,31 @@ namespace hs::BodyReader
 		g_last = now;
 
 		std::vector<RE::BSGeometry*> found;
-		std::uint64_t                signature = reinterpret_cast<std::uintptr_t>(a_root);
+		std::uint64_t                signature = reinterpret_cast<std::uintptr_t>(a_root), big = signature;
 		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
 			if (a_geom && Counts(a_geom, a_ours)) {
 				found.push_back(a_geom);
 				// By name and size, not by address: some mods replace the same body many times a minute.
 				const auto count = a_geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount;
-				// And not the small loose bits: some of those come and go all the time in a scene.
+				const auto part = (std::hash<std::string>{}(a_geom->name.c_str() ? a_geom->name.c_str() : "") ^ count) * 1099511628211ull;
+				signature += part;
 				if (count >= kSmallPiece) {
-					signature += (std::hash<std::string>{}(a_geom->name.c_str() ? a_geom->name.c_str() : "") ^ count) * 1099511628211ull;
+					big += part;
 				}
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
 		// While the game is putting him together again pieces are missing for a moment: wait until
 		// he looks the same twice.
-		const bool steady = signature == std::exchange(g_seen, signature);
+		// Small loose bits can come and go all the time in a scene: those get a little longer.
+		static int           same = 0;
+		static std::uint64_t bigBefore = 0;
+		same = signature == std::exchange(g_seen, signature) ? same + 1 : 0;
+		const bool steady = same >= (big == bigBefore ? 3 : 1);
 		if (found.empty() || (!forget && (signature == g_signature || !steady))) {
 			return;
 		}
+		bigBefore = big;
 		g_signature = signature;
 		g_forget = false;
 		std::string names;

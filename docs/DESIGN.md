@@ -73,10 +73,22 @@ Seen in eleven reference clips (26 Dec 2026), two of them honey on a face.
 A running drop leaves a layer behind and shrinks by exactly that much. The layer is held by the skin's own
 triangles, so it bends with him. Skin remembers that it is wet and which streak lies there: a later drop is
 drawn to it, runs faster on it, and only tops it up, so it keeps more of itself. Streaks dry after a while.
-Not yet: streaks that run or widen by themselves, and strands that leave one.
+A strand lays its streak with its tail. Not yet: streaks that run or widen by themselves.
+When he puts something on or takes it off, liquid stays on skin that is still there, and falls if it lay
+on what is gone: every triangle has a number that is the same each time that mesh is read.
 
 A splash needs speed and distance: above a speed that rises for smaller drops, and after a minimum fall.
 A drop splashes once, and what flew off never splashes again.
+
+## Papers for the next steps (only the ideas, never code)
+- Film: *Dripping Thin Films for Real-time Digital Painting* (Herson, Paris, Michel, 2026). Pairwise flow
+  that never goes negative, clamped instead of damped (damping stops drips forming), and separate controls
+  for the width, speed and length of drips. Written for a flat canvas.
+- When film falls: *Real-time High-fidelity Surface Flow Simulation* (Ren et al., 2017). Over a depth, the
+  excess leaves as a drop and takes a little from its neighbours.
+- Press and part: *Fingering instability of a viscous liquid bridge* (Brulin et al., 2020): how many strings.
+- Hair: *Liquid-Hair Interactions* (Fei et al., 2017): how much a hair holds, how wet hairs pull together.
+- Holding still until pushed: *Strands with Shear-Dependent Liquid* (Fei et al., 2019).
 
 ## One physics, many liquids
 The code knows no particular liquid. A liquid is a small text file of numbers, so anyone can add one

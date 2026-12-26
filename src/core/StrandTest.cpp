@@ -92,6 +92,23 @@ namespace hs
 		pieces.push_back(std::move(t));
 	}
 
+	void StrandTest::NewBody(const Body& from, const Body& to)
+	{
+		trails.Move(from, to);
+		bodies.Clear();
+		for (auto& t : pieces) {
+			for (auto& c : t.touch) {
+				const int tri = c.shape >= 0 && static_cast<std::size_t>(c.shape) < from.keys.size() ? to.Find(from.keys[static_cast<std::size_t>(c.shape)]) : -1;
+				c.clear = 0;
+				if (tri >= 0) {
+					c.shape = tri;
+				} else if (c.shape >= 0) {
+					c = {};
+				}
+			}
+		}
+	}
+
 	void StrandTest::Begin(const TestSettings& set, const TestPlace& place, const Vec3& a, const Vec3& b, const Vec3& va, const Vec3& vb)
 	{
 		pieces.clear();

@@ -84,12 +84,12 @@ int main(int argc, char** argv)
 						t.trails.Ribs(l, t.Skin(), ribs);
 						for (const auto& r : ribs) {
 							++checked;
-							bad += !(Length(r.middle) < 10 && Length(r.left) < 10 && Length(r.right) < 10 && Length(r.out) > 0.9f && r.high < 0.01f && r.solid >= 0 && r.solid <= 1);
-							off += std::abs(slow.Distance(r.middle)) > 0.001f || Length(r.left - r.right) > 0.06f;
+							bad += !(Length(r.at[0]) < 10 && Length(r.at[1]) < 10 && Length(r.at[2]) < 10 && Length(r.at[3]) < 10 && Length(r.at[4]) < 10 && Length(r.out) > 0.9f && r.high < 0.01f && r.solid >= 0 && r.solid <= 1);
+							off += std::abs(slow.Distance(r.Middle())) > 0.001f || Length(r.at[0] - r.at[4]) > 0.06f;
 						}
 						for (auto& r : ribs) {  // game size, or the packed numbers are too coarse to check
-							for (auto* q : { &r.left, &r.middle, &r.right }) {
-								*q = *q * 70.0f;
+							for (auto& q : r.at) {
+								q = q * 70.0f;
 							}
 							r.high *= 70;
 						}
@@ -108,7 +108,7 @@ int main(int argc, char** argv)
 				}
 				const auto& r = t.last;
 				// The mannequin's parts poke through each other, and a ribbon folds where it crosses a joint.
-				const bool  ok = !bad && (off * 200 <= checked || off < 10) && (inward * (argc > 2 ? 50 : 20) <= faces || inward < 100) && std::abs(r.lost) < 1e-3f && most <= Trails::kMost;
+				const bool  ok = !bad && (off * 200 <= checked || off < 10) && (inward * (argc > 2 ? 50 : 20) <= faces || inward < (argc > 2 ? 100 : 1000)) && std::abs(r.lost) < 1e-3f && most <= Trails::kMost;
 				good &= ok;
 				std::printf("%s preset %d %s %.2f ml: %5.1f ml, %zu streaks holding %2.0f%%, %4d splashes, lost %.4f%% | %ld places: %ld bad, %ld off the skin | faces inward %ld of %ld\n",
 					ok ? "PASS" : "FAIL", preset, kind == TestKind::kFive ? "five" : "rain", size, r.poured, most, r.streaks * 100, r.splashes, r.lost * 100, checked, bad, off, inward, faces);

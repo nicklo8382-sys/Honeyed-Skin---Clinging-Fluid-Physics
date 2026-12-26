@@ -120,11 +120,10 @@ namespace hs
 		for (std::uint32_t i = 0; i < rings; ++i) {
 			const std::size_t j = (std::min)(static_cast<std::size_t>(i), most - 1);  // rings left over fold up on the last
 			const Rib&        r = ribs[j];
-			const Vec3        along = Unit(ribs[(std::min)(j + 1, most - 1)].middle - ribs[j > 0 ? j - 1 : 0].middle, { 0, 0, -1 });
-			const Vec3        side = Unit(r.right - r.left, AnySide(along));
-			const Vec3        at[5] = { r.left, (r.left + r.middle) * 0.5f, r.middle, (r.right + r.middle) * 0.5f, r.right };
+			const Vec3        along = Unit(ribs[(std::min)(j + 1, most - 1)].Middle() - ribs[j > 0 ? j - 1 : 0].Middle(), { 0, 0, -1 });
+			const Vec3        side = Unit(r.at[4] - r.at[0], AnySide(along));
 			for (int k = 0; k < 5; ++k, ++v) {
-				const Vec3 p = at[k] + r.out * (r.high * height[k]);
+				const Vec3 p = r.at[k] + r.out * (r.high * height[k]);
 				const Vec3 n = Unit(r.out + side * lean[k], r.out);
 				v->pos[0] = p.x;
 				v->pos[1] = p.y;

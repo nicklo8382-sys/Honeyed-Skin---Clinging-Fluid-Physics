@@ -126,7 +126,12 @@ namespace hs::DrawTest
 			auto&      figure = g_test.figure;
 			const bool fresh = !g_body || g_body->serial != latest->serial;
 			if (fresh) {
-				g_test.Restart();
+				// The liquid stays on the skin that is still there. What lay on clothes he took off falls.
+				if (g_body) {
+					g_test.NewBody(g_body->body, latest->body);
+				} else {
+					g_test.Restart();
+				}
 				g_body = latest;
 				g_bones.clear();
 				figure.body = &g_body->body;
@@ -363,9 +368,9 @@ namespace hs::DrawTest
 					static thread_local std::vector<Rib> ribs;
 					g_test.trails.Ribs(lines[static_cast<std::size_t>(a_index)], g_test.Skin(), ribs);
 					for (auto& r : ribs) {
-						for (auto* p : { &r.left, &r.middle, &r.right }) {
-							const auto l = turn * (ToWorld(*p) - world.translate) * shrink;
-							*p = { l.x, l.y, l.z };
+						for (auto& p : r.at) {
+							const auto l = turn * (ToWorld(p) - world.translate) * shrink;
+							p = { l.x, l.y, l.z };
 						}
 						const auto n = turn * RE::NiPoint3{ r.out.x, r.out.y, r.out.z };
 						r.out = { n.x, n.y, n.z };

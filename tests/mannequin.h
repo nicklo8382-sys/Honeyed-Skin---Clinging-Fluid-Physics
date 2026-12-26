@@ -110,6 +110,7 @@ namespace hs
 			f.read(reinterpret_cast<char*>(mesh.weight.data()), static_cast<std::streamsize>(points * 16));
 			f.read(reinterpret_cast<char*>(index.data()), static_cast<std::streamsize>(points * 16));
 			f.read(reinterpret_cast<char*>(mesh.tris.data()), static_cast<std::streamsize>(tris * 12));
+			mesh.id = out.meshes.size() + 1;
 			const auto first = static_cast<std::uint32_t>(out.links.size());
 			for (std::uint32_t i = 0; i < points; ++i) {
 				mesh.points[i] = mesh.points[i] * unit;

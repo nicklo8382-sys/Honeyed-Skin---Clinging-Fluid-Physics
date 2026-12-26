@@ -109,6 +109,8 @@ namespace hs
 			bodies.Clear();  // the next body may be another one
 			again = true;
 		}
+		// The body was read again: liquid stays where the same skin is still there.
+		void NewBody(const Body& a_from, const Body& a_to);
 
 	private:
 		struct Jet

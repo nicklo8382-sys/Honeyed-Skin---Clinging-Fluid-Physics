@@ -4,7 +4,7 @@ Sizes must match src/core/TubeMesh.h."""
 import math, os, struct, sys
 
 KINDS = [(24, 65, 10), (132, 17, 8)]  # tubes, rings, sides: long, then short
-STREAKS = (180, 34, 5)  # streaks, rings, points across: the second shape
+STREAKS = (240, 34, 5)  # streaks, rings, points across: the second shape
 
 
 def pack(v):

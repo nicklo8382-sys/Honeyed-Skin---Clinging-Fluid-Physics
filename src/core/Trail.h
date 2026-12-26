@@ -11,16 +11,18 @@ namespace hs
 {
 	struct Trails
 	{
-		static constexpr std::size_t kMost = 180;  // streaks, as many as can be drawn
+		static constexpr std::size_t kMost = StreakKind::streaks;  // streaks, as many as can be drawn
 		static constexpr std::size_t kMarks = 32;  // in each; a longer one goes on in the next
 
 		struct Mark
 		{
-			Anchor middle, left, right;
+			Anchor at[StreakKind::across];  // from one side to the other
 			float  wide = 0;    // half its width when laid
 			float  volume = 0;  // m3 lying here
 			float  length = 0;  // to the mark before it
 			float  born = 0;
+
+			const Anchor& Middle() const { return at[StreakKind::across / 2]; }
 		};
 		struct Line
 		{
@@ -41,6 +43,8 @@ namespace hs
 		float              clock = 0;
 
 		void  Clear();
+		// He put something on or took it off: what lies on skin that is still there stays.
+		void  Move(const Body& a_from, const Body& a_to);
 		// After the strands have moved, one drop at a time: takes from it what it leaves behind.
 		void  Follow(Thread& a_t, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
 		// Once a frame, after all drops: dries, and gives up the oldest when there are too many.

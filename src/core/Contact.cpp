@@ -308,10 +308,15 @@ namespace hs
 		if (tri < 0) {
 			return false;
 		}
+		On(tri, p, a);
+		return true;
+	}
+
+	void Bodies::On(int tri, const Vec3& p, Anchor& a) const
+	{
 		a.tri = tri;
 		const auto& t = body->tris[static_cast<std::size_t>(tri)];
 		ClosestOn(p, Spot(t.p[0], 1), Spot(t.p[1], 1), Spot(t.p[2], 1), a.w);
-		return true;
 	}
 
 	void Bodies::Where(const Anchor& a, Vec3& at, Vec3& out_) const
