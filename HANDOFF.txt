@@ -1,9 +1,9 @@
-Honeyed Skin 0.1.2 - safer attaching (changes since the 0.1.1 build)
+Honeyed Skin 0.1.3 - one tube only (changes since the 0.1.2 build)
 
 FIXED
-After a save was loaded, 0.1.1 attached the tube from a background thread, and the game
-froze about half a second later. Not proven to be the cause, but it was unsafe. The tube is
-now only attached on the main thread, at least 2 seconds after a load.
+- Every save load left the old tube on the player, frozen, and added another. The game keeps
+  his skeleton through a load, so the tube is now kept too. Any leftovers are removed first.
+- Nothing is written while a loading screen is up, because another thread draws those.
 
 UPLOAD (each into its own folder, replacing the old one)
   xmake.lua
@@ -13,10 +13,11 @@ UPLOAD (each into its own folder, replacing the old one)
 The workflow has not changed. Put the built zip in _Claude tools.
 
 TEST
-Load a save, wait for the tube, load again. Do that 5 times, once straight after a scene.
+Load a save 5 times, once straight after a scene, then go through a door.
+There should only ever be one tube, and its bead should always be moving.
 
 MD5
-ff9deb6a54028589fe80516d4f883a23  xmake.lua
-97d40131a22ee69d7b14fa2b843d35b6  src/game/main.cpp
-c3a8504df415b789486e0a20880f2342  src/render/DrawTest.cpp
-a553497ec2c8c358838d64ca3c980930  data/SKSE/Plugins/HoneyedSkin.ini
+3165cce169409f3f3b5d0920e39ee73d  xmake.lua
+d1283bc1af379786238efdf78ac3969b  src/game/main.cpp
+042211e8e5d436c0a7631e44c53bd3c1  src/render/DrawTest.cpp
+47e65ec31d08ff2c025d8d04dde39d06  data/SKSE/Plugins/HoneyedSkin.ini

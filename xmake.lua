@@ -3,7 +3,7 @@ set_xmakever("3.0.0")
 includes("lib/commonlibsse-ng")
 
 set_project("HoneyedSkin")
-set_version("0.1.2")
+set_version("0.1.3")
 set_license("MIT")
 set_languages("c++23")
 set_warnings("allextra")

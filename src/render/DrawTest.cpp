@@ -69,11 +69,10 @@ namespace hs::DrawTest
 		std::atomic<std::uint32_t>   g_drawThread{ 0 };
 		std::atomic<std::int64_t>    g_loadedMs{ 0 };  // when a save last finished loading
 		std::atomic<std::uint32_t>   g_sinceAttach{ 0 };  // frames drawn since the last attach
-		std::atomic<bool>            g_attaching{ false };
 		std::atomic<bool>            g_failed{ false };
-		std::atomic<RE::NiAVObject*> g_parent{ nullptr };  // compared only, never followed
+		std::atomic<bool>            g_justLoaded{ false };
 
-		// Only touched while g_attaching is set.
+		// Main thread only: see TryAttach.
 		RE::NiPointer<RE::NiNode> g_node;
 		RE::NiPointer<RE::NiNode> g_oldNode;  // kept one attach longer, in case a frame still uses it
 
@@ -218,6 +217,23 @@ namespace hs::DrawTest
 			g_failed = true;
 		}
 
+		// Takes any tube of ours off him. A save load usually keeps his skeleton, and everything on it.
+		void RemoveOld(RE::NiNode* a_root)
+		{
+			std::vector<RE::NiPointer<RE::NiAVObject>> old;
+			for (auto& child : a_root->GetChildren()) {
+				if (child && child->name == "HoneyedSkinTestTube"sv) {
+					old.push_back(child);
+				}
+			}
+			for (auto& tube : old) {
+				a_root->DetachChild(tube.get());
+			}
+			if (!old.empty()) {
+				SKSE::log::info("took {} old tube(s) off the player first", old.size());
+			}
+		}
+
 		// Only ever on the main thread, between frames: see TryAttach.
 		void Attach(const char* a_from)
 		{
@@ -243,6 +259,7 @@ namespace hs::DrawTest
 				return Fail("the test mesh has no shape in it");
 			}
 
+			RemoveOld(parent);
 			g_geom = nullptr;
 			g_oldNode = g_node;
 			g_node.reset(node);
@@ -258,15 +275,20 @@ namespace hs::DrawTest
 			RE::NiUpdateData data{};
 			node->Update(data);
 
-			g_parent = root;
 			g_sinceAttach = 0;
 			g_geom = geom;
 			SKSE::log::info("test tube attached to the player (from {}, thread {}, time {})", a_from, ThreadId(), ++g_attaches);
 		}
 
-		bool NeedsAttach(RE::NiAVObject* a_root)
+		// Looks for our own tube among his children, rather than trusting what we remember.
+		bool IsOnHim(RE::NiNode* a_root)
 		{
-			return a_root && (a_root != g_parent.load() || !g_geom.load());
+			for (auto& child : a_root->GetChildren()) {
+				if (child && child.get() == g_node.get()) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		// Adding to his skeleton from any other thread can corrupt it while the game is using it.
@@ -278,16 +300,28 @@ namespace hs::DrawTest
 			if (g_failed || ThreadId() != g_drawThread.load() || NowMs() - g_loadedMs.load() < settleMs) {
 				return;
 			}
-			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!player || !NeedsAttach(player->Get3D(false)) || g_attaching.exchange(true)) {
+			static std::uint32_t lastFrame = 0xFFFFFFFF;  // once a frame is enough
+			if (g_frame.load() == lastFrame) {
 				return;
 			}
+			lastFrame = g_frame.load();
+
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* root = player ? player->Get3D(false) : nullptr;
+			auto* parent = root ? root->AsNode() : nullptr;
 			auto* ui = RE::UI::GetSingleton();
-			if (ui && !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) {
-				g_geom = nullptr;
-				Attach(a_from);
+			if (!parent || !ui || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) {
+				return;
 			}
-			g_attaching = false;
+			const bool loaded = g_justLoaded.exchange(false);
+			if (g_geom.load() && IsOnHim(parent)) {
+				if (loaded) {
+					SKSE::log::info("the tube is still on the player after the load: kept, not attached again");
+					g_sinceAttach = 0;
+				}
+				return;
+			}
+			Attach(a_from);
 		}
 
 		// Once a frame, just before the first thing of that frame is drawn. Unlike the player's
@@ -300,8 +334,10 @@ namespace hs::DrawTest
 			const double step = std::chrono::duration<double>(now - g_lastBeat).count();
 			g_lastBeat = now;
 
+			// Loading screens are drawn from another thread while the main one swaps the world out:
+			// touch nothing then.
 			auto* ui = RE::UI::GetSingleton();
-			g_pausedNow = ui && ui->GameIsPaused();
+			g_pausedNow = g_drawThread.load() != g_updateThread.load() || (ui && ui->GameIsPaused());
 			if (!g_pausedNow) {
 				g_time += (std::min)(step, 0.1);
 				if (auto* geom = g_geom.load()) {
@@ -401,8 +437,8 @@ namespace hs::DrawTest
 
 	void OnSaveLoad()
 	{
-		g_geom = nullptr;
 		g_loadedMs = NowMs();
-		SKSE::log::info("save loaded: the tube will be attached again once the game has settled");
+		g_justLoaded = true;
+		SKSE::log::info("save loaded: checking the tube once the game has settled");
 	}
 }
