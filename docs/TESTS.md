@@ -30,3 +30,6 @@ skin and on the ground, pieces joined, splashed and let go, hardest hit, and wha
 bent over, head turned) and compares every point of liquid with the real skin, worked out separately.
 It fails if liquid sinks in (over 3 mm, 0.5% of points) or rests in the air (1% of points).
 Run it with helper threads at least once: with a single core some faults can't show.
+
+`tests/trail_test.cpp` runs small and big drops with every thickness and checks the streaks: always on the
+skin, never folded over, nothing lost, never more of them than can be drawn.

@@ -95,6 +95,7 @@ namespace hs
 	void StrandTest::Begin(const TestSettings& set, const TestPlace& place, const Vec3& a, const Vec3& b, const Vec3& va, const Vec3& vb)
 	{
 		pieces.clear();
+		trails.Clear();
 		jets.clear();
 		time = 0;
 		poured = drained = removed = 0;
@@ -342,7 +343,8 @@ namespace hs
 				for (const auto& t : pieces) {
 					skin += t.Touching() ? t.TotalVolume() : 0;
 				}
-				run.onSkin = skin / poured;
+				run.streaks = (trails.Volume() + trails.dried) / poured;
+				run.onSkin = skin / poured + run.streaks;
 				run.onFloor = drained / poured;
 				run.removed = removed / poured;
 			}
@@ -388,6 +390,7 @@ namespace hs
 			}
 		}
 		bodies.Cut(steps);
+		bodies.Wet(&trails.wetUntil, trails.clock);
 
 		struct Result
 		{
@@ -476,9 +479,13 @@ namespace hs
 		}
 		if (body) {
 			Combine();
+			for (auto& t : pieces) {
+				trails.Follow(t, set.fluid, bodies, dt);
+			}
+			trails.Age(set.fluid, dt);
 		}
 		run.mostPieces = (std::max)(run.mostPieces, static_cast<int>(pieces.size()));
-		float left = 0;
+		float left = trails.Volume() + trails.dried;
 		for (const auto& t : pieces) {
 			left += t.TotalVolume();
 		}

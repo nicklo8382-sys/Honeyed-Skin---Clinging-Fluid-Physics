@@ -46,7 +46,7 @@ namespace hs::Menu
 		constexpr unsigned kDrops = Bit(TestKind::kDrop) | Bit(TestKind::kFive) | Bit(TestKind::kRain);
 		constexpr unsigned kJets = Bit(TestKind::kFace) | Bit(TestKind::kShaft) | Bit(TestKind::kStress);
 
-		std::array<Slider, 29> Sliders(Settings& s)
+		std::array<Slider, 33> Sliders(Settings& s)
 		{
 			auto& t = s.test;
 			auto& f = t.fluid;
@@ -76,6 +76,10 @@ namespace hs::Menu
 				{ "Skin", "Resists sliding over skin", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.skin, kSkin },
 				{ "Grip", "How hard it clings", "%.0f Pa", 5.0f, 500.0f, 32, 1.0f, &f.grip, kSkin },
 				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
+				{ "SplashSpeed", "Splashes only when it hits faster than (small drops need more)", "%.1f m/s", 0.5f, 12.0f, 0, 1.0f, &f.splashSpeed, kSkin },
+				{ "SplashFlight", "Splashes only after falling at least", "%.0f cm", 0.0f, 200.0f, 0, 100.0f, &f.splashFlight, kSkin },
+				{ "Coat", "Layer a running drop leaves behind (0 = no streaks)", "%.2f mm", 0.0f, 1.0f, 0, 1000.0f, &f.coat, kSkin },
+				{ "Stay", "Streaks dry after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
 				{ "Shine", "Highlight strength", "%.1f", 0.0f, 15.0f, 0, 1.0f, &s.shine, kAll },
 				{ "Sharpness", "Highlight sharpness (higher looks wetter)", "%.0f", 10.0f, 600.0f, 32, 1.0f, &s.sharpness, kAll },
 				{ "Reflection", "Reflection strength", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.reflection, kAll },
@@ -104,6 +108,7 @@ namespace hs::Menu
 				thin.grip = 25;
 				thin.splatter = 0.8f;
 				thin.surfaceTension = 0.05f;
+				thin.coat = 0.00008f;
 				honey.viscosity = 1500;
 				honey.runny = 40;
 				honey.thinning = 0.2f;
@@ -112,6 +117,7 @@ namespace hs::Menu
 				honey.grip = 150;
 				honey.splatter = 0.1f;
 				honey.surfaceTension = 0.05f;
+				honey.coat = 0.0005f;
 				return std::array<Preset, 3>{ { { "Thin", thin }, { "Medium", medium }, { "Honey-thick", honey } } };
 			}();
 			return presets;
@@ -132,7 +138,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.3.6 - test bench. Read when the game starts and each time a save loads.\n"
+			out << "; Honeyed Skin 0.3.7 - test bench. Read when the game starts and each time a save loads.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

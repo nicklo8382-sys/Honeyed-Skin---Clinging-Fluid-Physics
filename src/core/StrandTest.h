@@ -2,6 +2,7 @@
 
 #include "core/Contact.h"
 #include "core/Strand.h"
+#include "core/Trail.h"
 
 #include <array>
 #include <vector>
@@ -71,6 +72,7 @@ namespace hs
 		float    onFloor = 0;      // share that reached the ground
 		float    removed = 0;      // share taken away because there were too many pieces
 		int      merged = 0;
+		float    streaks = 0;      // share left behind in streaks
 		int      splashes = 0;
 		int      letGo = 0;
 		float    hardest = 0;      // m/s
@@ -85,6 +87,7 @@ namespace hs
 		static constexpr std::size_t kMaxPieces = 156;  // as many as can be drawn
 
 		std::vector<Thread> pieces;
+		Trails              trails;  // what they left on the skin
 		Figure              figure;  // the body, filled in by the caller before each update
 		float               time = 0;
 		float               slowMotion = 1;  // how fast time runs for the liquid: his body does not slow down
@@ -102,6 +105,7 @@ namespace hs
 		void  Restart()
 		{
 			pieces.clear();
+			trails.Clear();
 			bodies.Clear();  // the next body may be another one
 			again = true;
 		}

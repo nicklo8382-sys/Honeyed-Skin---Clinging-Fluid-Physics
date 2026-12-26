@@ -123,6 +123,7 @@ namespace hs
 			between.slide = (between.slide + b.slide) * 0.5f;
 			between.carry = (between.carry + b.carry) * 0.5f;
 		}
+		between.flown = (std::max)(touch[s].flown, touch[s + 1].flown);
 		touch.insert(touch.begin() + at + 1, between);
 		for (auto* v : { &len, &rest, &volume }) {
 			const float half = (*v)[s] * 0.5f;
@@ -184,7 +185,14 @@ namespace hs
 		const float half = std::clamp(extent, 0.6f * r, 1.3f * r);
 		pos = { c - way * half, c, c + way * half };
 		vel.assign(3, v);
+		float flown = 0;
+		for (const auto& k : touch) {
+			flown = (std::max)(flown, k.flown);
+		}
 		touch.assign(3, Touch{});
+		for (auto& k : touch) {
+			k.flown = flown;
+		}
 		rot.assign(2, FromTo(kX, way));
 		len.assign(2, half);
 		rest = len;

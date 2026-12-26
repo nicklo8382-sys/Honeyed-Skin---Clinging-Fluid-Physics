@@ -69,6 +69,15 @@ Seen in eleven reference clips (26 Dec 2026), two of them honey on a face.
 7. **It folds and coils where it lands** in a pile, which slowly sinks flat.
 8. **See-through:** thin parts are pale, thick parts dark, with sharp bright highlights.
 
+## Streaks (0.3.7, the first part of the film)
+A running drop leaves a layer behind and shrinks by exactly that much. The layer is held by the skin's own
+triangles, so it bends with him. Skin remembers that it is wet and which streak lies there: a later drop is
+drawn to it, runs faster on it, and only tops it up, so it keeps more of itself. Streaks dry after a while.
+Not yet: streaks that run or widen by themselves, and strands that leave one.
+
+A splash needs speed and distance: above a speed that rises for smaller drops, and after a minimum fall.
+A drop splashes once, and what flew off never splashes again.
+
 ## One physics, many liquids
 The code knows no particular liquid. A liquid is a small text file of numbers, so anyone can add one
 without touching the code. No rule may ever test which liquid it is dealing with.

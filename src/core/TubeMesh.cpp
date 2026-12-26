@@ -104,6 +104,47 @@ namespace hs
 		}
 	}
 
+	void BuildStreak(Vertex* v, std::span<const Rib> ribs)
+	{
+		constexpr auto  rings = StreakKind::rings;
+		constexpr float height[5] = { 0.15f, 0.8f, 1.0f, 0.8f, 0.15f };  // a low dome
+		constexpr float lean[5] = { -0.55f, -0.28f, 0.0f, 0.28f, 0.55f };
+		constexpr float solid[5] = { 0.0f, 0.85f, 1.0f, 0.85f, 0.0f };
+		if (ribs.size() < 2) {
+			for (std::uint32_t i = 0; i < StreakKind::kEach; ++i, ++v) {
+				*v = { { 0, 0, 0 }, 0.0f, { 0, 0 }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128 };
+			}
+			return;
+		}
+		const std::size_t most = (std::min)(ribs.size(), static_cast<std::size_t>(rings));
+		for (std::uint32_t i = 0; i < rings; ++i) {
+			const std::size_t j = (std::min)(static_cast<std::size_t>(i), most - 1);  // rings left over fold up on the last
+			const Rib&        r = ribs[j];
+			const Vec3        along = Unit(ribs[(std::min)(j + 1, most - 1)].middle - ribs[j > 0 ? j - 1 : 0].middle, { 0, 0, -1 });
+			const Vec3        side = Unit(r.right - r.left, AnySide(along));
+			const Vec3        at[5] = { r.left, (r.left + r.middle) * 0.5f, r.middle, (r.right + r.middle) * 0.5f, r.right };
+			for (int k = 0; k < 5; ++k, ++v) {
+				const Vec3 p = at[k] + r.out * (r.high * height[k]);
+				const Vec3 n = Unit(r.out + side * lean[k], r.out);
+				v->pos[0] = p.x;
+				v->pos[1] = p.y;
+				v->pos[2] = p.z;
+				// Half a texel in, so the ends never wrap round to the other side.
+				v->uv[0] = Half(0.01f + 0.98f * std::clamp(r.solid * solid[k], 0.0f, 1.0f));
+				v->uv[1] = Half(0.5f);
+				v->normal[0] = Pack(n.x);
+				v->normal[1] = Pack(n.y);
+				v->normal[2] = Pack(n.z);
+				v->tangent[0] = Pack(side.x);
+				v->tangent[1] = Pack(side.y);
+				v->tangent[2] = Pack(side.z);
+				v->bitangentX = along.x;
+				v->bitangentY = Pack(along.y);
+				v->bitangentZ = Pack(along.z);
+			}
+		}
+	}
+
 	void BuildTube(const TubeKind& kind, Vertex* v, std::span<const Vec3> pts, std::span<const float> radii, std::span<const Vec3> press)
 	{
 		const Table& table = For(kind);

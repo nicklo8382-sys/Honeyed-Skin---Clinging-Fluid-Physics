@@ -49,6 +49,13 @@ namespace hs
 		~Figure();
 	};
 
+	// A spot on the skin that stays with it.
+	struct Anchor
+	{
+		int   tri = 0;
+		float w[3] = { 1, 0, 0 };  // how much of each corner
+	};
+
 	struct ContactStats
 	{
 		int   splashes = 0;
@@ -88,6 +95,15 @@ namespace hs
 
 		int BentPoints() const { return bentPoints; }
 
+		std::size_t Triangles() const;
+		// The spot of the skin under a point, as it is at the end of the frame. After Look. False if there is none.
+		bool Stick(const Vec3& a_p, Anchor& a_out) const;
+		// Where a spot is at the end of the frame, and which way is out of the skin there.
+		void Where(const Anchor& a_a, Vec3& a_at, Vec3& a_out) const;
+
+		// Which skin is wet: until when, for each triangle, on the clock given. Liquid runs more easily there.
+		void Wet(const std::vector<float>* a_until, float a_now) { wetUntil = a_until, wetNow = a_now; }
+
 	private:
 		struct Ball  // around everything a part does during the frame
 		{
@@ -115,6 +131,9 @@ namespace hs
 		std::uint32_t              frame = 0;
 		int                        steps = 1;
 		int                        bentPoints = 0;
+		const Figure*              figure_ = nullptr;  // only during a frame
+		const std::vector<float>*  wetUntil = nullptr;
+		float                      wetNow = 0;
 		float                      start = 0;
 		float                      quickest = 0;
 
@@ -124,6 +143,7 @@ namespace hs
 		Pose  Frame(int a_tri, float a_f) const;
 		Pose  At(int a_tri, int a_when) const { return Frame(a_tri, When(a_when)); }
 		bool  Known(int a_tri) const;
+		bool  IsWet(int a_tri) const { return wetUntil && a_tri >= 0 && static_cast<std::size_t>(a_tri) < wetUntil->size() && (*wetUntil)[static_cast<std::size_t>(a_tri)] > wetNow; }
 		// The nearest triangle of skin and the distance to it (negative inside), if within reach.
 		// a_n: the way out from there. a_smooth: the same without the corners between triangles.
 		int   Nearest(const Vec3& a_p, float a_f, const Beside& a_some, float& a_d, Vec3& a_n, Vec3* a_smooth = nullptr, float a_within = 0.03f) const;

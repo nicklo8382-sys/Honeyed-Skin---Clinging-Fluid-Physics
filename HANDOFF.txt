@@ -1,19 +1,25 @@
-HONEYED SKIN 0.3.6 - no more invisible collider at the face        (changes since 0.3.5)
+HONEYED SKIN 0.3.7 - streaks, and no more explosions        (changes since 0.3.6)
 
 UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
-  xmake.lua
+  xmake.lua, README.md
   data\SKSE\Plugins\HoneyedSkin.ini
-  src\core\BodyShape.h, BodyShape.cpp, Contact.cpp
-  src\game\main.cpp, BodyReader.h, BodyReader.cpp
+  data\meshes\HoneyedSkin\TestTube.nif          (must match the DLL)
+  data\textures\HoneyedSkin\Streak.dds          (new)
+  docs\DESIGN.md, TESTS.md
+  src\core\Trail.h, Trail.cpp                   (new)
+  src\core\Contact.h, Contact.cpp, Strand.h, Strand.cpp, StrandTest.h, StrandTest.cpp, TubeMesh.h, TubeMesh.cpp
+  src\game\main.cpp, BodyReader.cpp
   src\render\DrawTest.cpp
   src\ui\Menu.cpp
+  tests\body_test.cpp, trail_test.cpp (new)
+  tools\make_test_mesh.py
 The build workflow has not changed.
 
 THEN: put the built HoneyedSkin.zip in _Claude tools.
 
 WHAT CHANGED
-- His face hangs on small bones that the game often replaces. The mod kept following the old ones, which
-  stayed behind and stretched invisible skin through the air. It now checks them every frame, also during
-  scenes, and finds the new ones. Any face bone that still strays is put back on his head.
-- Clothes coming off during a scene are noticed too. The test starts again when that happens.
-- A thick string that lands in a heap draws together into a drop instead of lying there crumpled.
+- A drop only splashes above a speed AND after falling a distance, both sliders (3 m/s and 20 cm). Smaller
+  drops need more speed. Each drop splashes once, and what flew off never splashes again.
+- Running drops leave a see-through streak and shrink by that much. Later drops follow the wet path, run
+  faster on it and lose less. Sliders: the layer left behind (0 = no streaks) and how long it takes to dry.
+- Small loose pieces that come and go in a scene no longer make the test start again.

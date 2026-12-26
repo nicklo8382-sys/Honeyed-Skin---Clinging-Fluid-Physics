@@ -400,6 +400,11 @@ namespace hs::BodyReader
 		return g_ready;
 	}
 
+	namespace
+	{
+		constexpr std::uint32_t kSmallPiece = 400;  // points
+	}
+
 	void Check(RE::NiAVObject* a_root, const RE::BSGeometry* a_ours)
 	{
 		const auto now = Clock::now();
@@ -426,7 +431,10 @@ namespace hs::BodyReader
 				found.push_back(a_geom);
 				// By name and size, not by address: some mods replace the same body many times a minute.
 				const auto count = a_geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount;
-				signature += (std::hash<std::string>{}(a_geom->name.c_str() ? a_geom->name.c_str() : "") ^ count) * 1099511628211ull;
+				// And not the small loose bits: some of those come and go all the time in a scene.
+				if (count >= kSmallPiece) {
+					signature += (std::hash<std::string>{}(a_geom->name.c_str() ? a_geom->name.c_str() : "") ^ count) * 1099511628211ull;
+				}
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
@@ -438,6 +446,11 @@ namespace hs::BodyReader
 		}
 		g_signature = signature;
 		g_forget = false;
+		std::string names;
+		for (const auto* geom : found) {
+			names += std::format("{}{} ({})", names.empty() ? "" : ", ", geom->name.c_str() ? geom->name.c_str() : "?", geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount);
+		}
+		SKSE::log::info("body: reading {}", names);
 
 		auto gathered = std::make_shared<Gathered>();
 		for (auto* geom : found) {

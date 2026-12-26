@@ -54,6 +54,9 @@ namespace hs::DrawTest
 
 		std::mutex          g_lock;  // everything in this block
 		std::vector<Vertex> g_verts;
+		std::vector<Vertex> g_streakVerts;
+		std::uint32_t       g_shownStreaks = StreakKind::streaks;
+		std::size_t         g_mostStreaks = 0;
 		Stats               g_minute;
 		Stats               g_total;
 		Clock::time_point   g_lastLog = Clock::now();
@@ -74,6 +77,7 @@ namespace hs::DrawTest
 
 		std::atomic<std::uint32_t>   g_frame{ 0xFFFFFFFF };
 		std::atomic<RE::BSGeometry*> g_geom{ nullptr };
+		std::atomic<RE::BSGeometry*> g_streaks{ nullptr };  // the second shape, in the same node
 		std::atomic<std::uint64_t>   g_writeSerial{ 0 };
 		std::atomic<std::uint64_t>   g_updates{ 0 };
 		std::atomic<std::uint32_t>   g_updateThread{ 0 };
@@ -263,6 +267,7 @@ namespace hs::DrawTest
 				if (r.kind == TestKind::kStress) {
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
+				line += std::format(", {:.0f}% left in up to {} streaks", r.streaks * 100.0f, std::exchange(g_mostStreaks, 0));
 				if (r.removed > 0.001f) {
 					line += std::format(", {:.0f}% taken away (too many pieces)", r.removed * 100.0f);
 				}
@@ -280,8 +285,9 @@ namespace hs::DrawTest
 			if (++g_snapsLogged <= 300) {
 				const auto& f = t.fluid;
 				SKSE::log::info("{} | {}", line, cost);
-				SKSE::log::info("    viscosity {:.0f}, runny {:.1f}, thinning {:.2f}, spring {:.0f}, breaks {:.2f} mm, tension {:.3f}, skin {:.1f}, grip {:.0f}, splatter {:.2f} | strand {:.1f} ml, blob {:.0f} ml, drops {:.2f} ml at {:.1f} a second, shots {:.1f} ml at {:.1f} m/s, {:.0f} spurts, speed {:.2f}",
-					f.viscosity, f.runny, f.thinning, f.spring, f.breakRadius * 1000.0f, f.surfaceTension, f.skin, f.grip, f.splatter, t.amount, t.blob, t.dropSize, t.dropRate, t.jetAmount, t.strength, t.spurts, a_set.speed);
+				SKSE::log::info("    viscosity {:.0f}, runny {:.1f}, thinning {:.2f}, spring {:.0f}, breaks {:.2f} mm, tension {:.3f}, skin {:.1f}, grip {:.0f}, splatter {:.2f} | strand {:.1f} ml, blob {:.0f} ml, drops {:.2f} ml at {:.1f} a second, shots {:.1f} ml at {:.1f} m/s, {:.0f} spurts, speed {:.2f} | splash above {:.1f} m/s and {:.0f} cm, leaves {:.2f} mm, dry in {:.0f} s",
+					f.viscosity, f.runny, f.thinning, f.spring, f.breakRadius * 1000.0f, f.surfaceTension, f.skin, f.grip, f.splatter, t.amount, t.blob, t.dropSize, t.dropRate, t.jetAmount, t.strength, t.spurts, a_set.speed,
+					f.splashSpeed, f.splashFlight * 100.0f, f.coat * 1000.0f, f.stay);
 			}
 		}
 
@@ -334,6 +340,51 @@ namespace hs::DrawTest
 			env->specularColorScale = a_set.shine;
 			env->specularPower = a_set.sharpness;
 			env->envMapScale = a_set.reflection;
+		}
+
+		// The streaks, after the strands. Drawing thread, with g_lock held.
+		void WriteStreaks(const Menu::Settings& a_set, bool a_visible, REX::W32::ID3D11DeviceContext* a_context, double& a_upload)
+		{
+			auto* geom = g_streaks.load();
+			auto* tri = geom ? geom->GetGeometryRuntimeData().rendererData : nullptr;
+			if (!tri || !tri->vertexBuffer) {
+				return;
+			}
+			SetSurface(geom, a_set);
+			std::uint32_t used = 0;
+			if (a_visible) {
+				const auto& lines = g_test.trails.lines;
+				const auto& world = geom->world;
+				const auto  turn = world.rotate.Transpose();
+				const float shrink = 1.0f / world.scale;
+				used = (std::min)(static_cast<std::uint32_t>(lines.size()), StreakKind::streaks);
+				g_mostStreaks = (std::max)(g_mostStreaks, lines.size());
+				Jobs::Run(static_cast<int>(used), [&](int a_index) {
+					static thread_local std::vector<Rib> ribs;
+					g_test.trails.Ribs(lines[static_cast<std::size_t>(a_index)], g_test.Skin(), ribs);
+					for (auto& r : ribs) {
+						for (auto* p : { &r.left, &r.middle, &r.right }) {
+							const auto l = turn * (ToWorld(*p) - world.translate) * shrink;
+							*p = { l.x, l.y, l.z };
+						}
+						const auto n = turn * RE::NiPoint3{ r.out.x, r.out.y, r.out.z };
+						r.out = { n.x, n.y, n.z };
+						r.high *= kMetre * shrink;
+					}
+					BuildStreak(g_streakVerts.data() + static_cast<std::size_t>(a_index) * StreakKind::kEach, ribs);
+				});
+			}
+			const auto most = (std::max)(used, g_shownStreaks);  // also clears those no longer used
+			for (auto n = used; n < most; ++n) {
+				BuildStreak(g_streakVerts.data() + n * StreakKind::kEach, {});
+			}
+			g_shownStreaks = used;
+			if (most > 0) {
+				const auto                t0 = Clock::now();
+				const REX::W32::D3D11_BOX box{ 0, 0, 0, static_cast<std::uint32_t>(most * StreakKind::kEach * sizeof(Vertex)), 1, 1 };
+				a_context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(tri->vertexBuffer), 0, &box, g_streakVerts.data(), 0, 0);
+				a_upload += std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+			}
 		}
 
 		// Drawing thread, with g_lock held.
@@ -406,6 +457,8 @@ namespace hs::DrawTest
 			for (auto n = usedShort; n < sendShort; ++n) {
 				HideTube(kShort, g_verts.data() + kLong.Verts() + n * kShort.TubeVerts());
 			}
+			double streakUpload = 0;
+			WriteStreaks(a_set, visible, context, streakUpload);
 			const auto t2 = Clock::now();
 			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
 				if (a_count > 0) {
@@ -424,8 +477,8 @@ namespace hs::DrawTest
 			++g_writeSerial;
 			++g_minute.writes;
 			g_minute.solveUs += us(t1 - t0);
-			g_minute.buildUs += us(t2 - t1);
-			g_minute.uploadUs += us(t3 - t2);
+			g_minute.buildUs += us(t2 - t1) - streakUpload;
+			g_minute.uploadUs += us(t3 - t2) + streakUpload;
 			g_minute.worst = (std::max)(g_minute.worst, us(t3 - t0));
 			g_minute.over += us(t3 - t0) > 100.0;
 			g_runUs += us(t3 - t0);
@@ -459,7 +512,7 @@ namespace hs::DrawTest
 			SKSE::log::info("threads: player update {}, draw {} | attached {} times", g_updateThread.load(), g_drawThread.load(), g_attaches.load());
 		}
 
-		bool CheckMesh(RE::BSGeometry* a_geom)
+		bool CheckMesh(RE::BSGeometry* a_geom, std::uint32_t a_verts)
 		{
 			auto* shape = a_geom->AsTriShape();
 			auto* tri = a_geom->GetGeometryRuntimeData().rendererData;
@@ -472,9 +525,9 @@ namespace hs::DrawTest
 			buffer->GetDesc(&desc);
 			const auto verts = shape->GetTrishapeRuntimeData().vertexCount;
 			SKSE::log::info("test mesh: {} vertices, buffer {} bytes, usage {}, cpu access {}", verts, desc.byteWidth, static_cast<int>(desc.usage), desc.cpuAccessFlags);
-			constexpr std::uint32_t bytes = kVerts * sizeof(Vertex);
-			if (verts != kVerts || desc.byteWidth != bytes) {
-				SKSE::log::error("test mesh does not match this DLL (expected {} vertices, {} bytes)", kVerts, bytes);
+			const auto bytes = static_cast<std::uint32_t>(a_verts * sizeof(Vertex));
+			if (verts != a_verts || desc.byteWidth != bytes) {
+				SKSE::log::error("test mesh does not match this DLL (expected {} vertices, {} bytes)", a_verts, bytes);
 				return false;
 			}
 			if (desc.usage == REX::W32::D3D11_USAGE_DEFAULT) {
@@ -483,13 +536,9 @@ namespace hs::DrawTest
 
 			// This buffer can't be written, so swap in one of ours. The mesh is only ever used by us.
 			auto* device = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().forwarder;
-			std::vector<Vertex> verts0;
-			verts0.resize(kVerts);
-			for (std::uint32_t n = 0; n < kLong.tubes; ++n) {
-				HideTube(kLong, verts0.data() + n * kLong.TubeVerts());
-			}
-			for (std::uint32_t n = 0; n < kShort.tubes; ++n) {
-				HideTube(kShort, verts0.data() + kLong.Verts() + n * kShort.TubeVerts());
+			std::vector<Vertex> verts0(a_verts);  // all in one point, so nothing shows until it is filled
+			for (std::uint32_t n = 0; n < a_verts / StreakKind::kEach; ++n) {
+				BuildStreak(verts0.data() + n * StreakKind::kEach, {});
 			}
 			desc.usage = REX::W32::D3D11_USAGE_DEFAULT;
 			desc.cpuAccessFlags = 0;
@@ -506,16 +555,18 @@ namespace hs::DrawTest
 			return true;
 		}
 
-		RE::BSGeometry* FindGeometry(RE::NiNode* a_node)
+		// The strands' shape comes first, then the streaks'.
+		std::array<RE::BSGeometry*, 2> FindGeometry(RE::NiNode* a_node)
 		{
+			std::array<RE::BSGeometry*, 2> found{};
+			std::size_t                    n = 0;
 			for (auto& child : a_node->GetChildren()) {
-				if (child) {
-					if (auto* geom = child->AsGeometry()) {
-						return geom;
-					}
+				auto* geom = child ? child->AsGeometry() : nullptr;
+				if (geom && n < found.size()) {
+					found[n++] = geom;
 				}
 			}
-			return nullptr;
+			return found;
 		}
 
 		void Fail(const char* a_why)
@@ -571,22 +622,26 @@ namespace hs::DrawTest
 			}
 			auto* copy = model->Clone();
 			auto* node = copy ? copy->AsNode() : nullptr;
-			auto* geom = node ? FindGeometry(node) : nullptr;
-			if (!geom) {
-				return Fail("the test mesh has no shape in it");
+			const auto shapes = node ? FindGeometry(node) : std::array<RE::BSGeometry*, 2>{};
+			auto*      geom = shapes[0];
+			if (!geom || !shapes[1]) {
+				return Fail("the test mesh is from another version: it needs two shapes");
 			}
 
 			RemoveOld(parent);
 			g_geom = nullptr;
+			g_streaks = nullptr;
 			g_oldNode = g_node;
 			g_node.reset(node);
-			if (!CheckMesh(geom)) {
+			if (!CheckMesh(geom, kVerts) || !CheckMesh(shapes[1], StreakKind::kVerts)) {
 				return Fail("the test mesh can't be used");
 			}
 
-			geom->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 260.0f };
-			if (auto* prop = geom->GetGeometryRuntimeData().shaderProperty.get()) {
-				prop->fadeNode = root->AsFadeNode();
+			for (auto* shape : shapes) {
+				shape->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 260.0f };
+				if (auto* prop = shape->GetGeometryRuntimeData().shaderProperty.get()) {
+					prop->fadeNode = root->AsFadeNode();
+				}
 			}
 			parent->AttachChild(node, true);
 			RE::NiUpdateData data{};
@@ -597,12 +652,15 @@ namespace hs::DrawTest
 				const std::scoped_lock lock(g_lock);
 				g_shownLong = kLong.tubes;
 				g_shownShort = kShort.tubes;
+				g_shownStreaks = StreakKind::streaks;
 				g_verts.resize(kVerts);
+				g_streakVerts.resize(StreakKind::kVerts);
 				g_test.Restart();
 				g_bones.clear();
 				g_hands[0].reset(hands[0]);
 				g_hands[1].reset(hands[1]);
 			}
+			g_streaks = shapes[1];
 			g_geom = geom;
 			SKSE::log::info("test strand attached to the player (from {}, thread {}, time {})", a_from, ThreadId(), ++g_attaches);
 		}
@@ -625,7 +683,7 @@ namespace hs::DrawTest
 		{
 			static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* a_this, RE::BSGeometry* a_geometry, std::uint32_t a_arg2, RE::BSShaderAccumulator* a_accumulator)
 			{
-				if (a_geometry && a_geometry == g_geom.load(std::memory_order_relaxed) && a_this->effectData) {
+				if (a_geometry && (a_geometry == g_geom.load(std::memory_order_relaxed) || a_geometry == g_streaks.load(std::memory_order_relaxed)) && a_this->effectData) {
 					a_this->SetEffectShaderData(RE::BSTSmartPointer<RE::BSEffectShaderData>{});
 					static std::atomic<std::uint32_t> count{ 0 };
 					if (++count <= 3) {

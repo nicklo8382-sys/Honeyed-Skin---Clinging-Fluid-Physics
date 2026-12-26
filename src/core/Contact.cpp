@@ -4,6 +4,8 @@
 #include "core/Jobs.h"
 
 #include <algorithm>
+#include <cmath>
+#include <utility>
 #include <xmmintrin.h>
 
 namespace hs
@@ -13,6 +15,7 @@ namespace hs
 		constexpr float kSit = 0.2f;      // a point rests this much of its radius above the skin
 		constexpr float kSitBead = 0.05f;  // a drop is a dome: its middle is at the skin
 		constexpr float kFastest = 1.0f;  // m/s over skin
+		constexpr float kWetEase = 1.7f;  // how much quicker it runs over wet skin
 		constexpr int   kPatience = 12;   // steps before liquid that let go may stick again
 
 		// How easily quick movement throws liquid off each part. Torso and head: never.
@@ -138,8 +141,14 @@ namespace hs
 		}
 	}
 
+	namespace
+	{
+		std::vector<Matrix> oldLinks, nowLinks;  // of the body in use
+	}
+
 	void Bodies::Clear()
 	{
+		figure_ = nullptr;
 		body = nullptr;
 		live.clear();
 		quickest = 0;
@@ -163,12 +172,12 @@ namespace hs
 			frame = 1;
 		}
 		++frame;
+		figure_ = &figure;
 		start = 0;
 		steps = 1;
 		std::swap(was, is);
 
 		// By reference: a helper thread would otherwise see its own, empty lists.
-		static std::vector<Matrix> oldLinks, nowLinks;
 		auto &old = oldLinks, &now = nowLinks;
 		old.clear();
 		now.clear();
@@ -287,6 +296,44 @@ namespace hs
 				}
 			}
 		}
+	}
+
+	std::size_t Bodies::Triangles() const { return body ? body->tris.size() : 0; }
+
+	bool Bodies::Stick(const Vec3& p, Anchor& a) const
+	{
+		float     d;
+		Vec3      n;
+		const int tri = Nearest(p, 1, Found(), d, n, nullptr, 0.03f);
+		if (tri < 0) {
+			return false;
+		}
+		a.tri = tri;
+		const auto& t = body->tris[static_cast<std::size_t>(tri)];
+		ClosestOn(p, Spot(t.p[0], 1), Spot(t.p[1], 1), Spot(t.p[2], 1), a.w);
+		return true;
+	}
+
+	void Bodies::Where(const Anchor& a, Vec3& at, Vec3& out_) const
+	{
+		at = out_ = {};
+		if (!body || !figure_ || static_cast<std::size_t>(a.tri) >= body->tris.size()) {
+			return;
+		}
+		const auto& t = body->tris[static_cast<std::size_t>(a.tri)];
+		const bool  known = bent[t.group] == frame;
+		for (int k = 0; k < 3; ++k) {
+			const auto i = t.p[k];
+			if (known) {
+				at += Vec3{ is.x[i], is.y[i], is.z[i] } * a.w[k];
+				out_ += Out(i) * a.w[k];
+			} else if (a.w[k] > 0) {
+				const auto m = Mix(body->points[i], nowLinks);
+				at += Get(_mm_add_ps(Turn(m, figure_->rest[i]), m.at)) * a.w[k];
+				out_ += Get(Turn(m, body->points[i].normal)) * a.w[k];
+			}
+		}
+		out_ = out_ * (1 / (std::max)(1e-9f, Length(out_)));
 	}
 
 	bool Bodies::Known(int tri) const
@@ -725,6 +772,7 @@ namespace hs
 		c.idle = 0;
 
 		// Which way is out, as something of this size feels it.
+		Vec3  towards;
 		Vec3  out;
 		float d;
 		{
@@ -738,11 +786,15 @@ namespace hs
 			}();
 			const Vec3 y = Cross(first, x);
 			out = first;
+			const bool here = IsWet(c.shape);
 			for (const Vec3& side : { x, y, x * -1.0f, y * -1.0f }) {
 				Vec3  around_;
 				float gap;
-				if (Nearest(carried + side * (0.8f * big), When(step + 1), some, gap, n, &around_, 0.02f + big) >= 0 && std::abs(gap - d) < 1.5f * big) {
+				if (const int tri = Nearest(carried + side * (0.8f * big), When(step + 1), some, gap, n, &around_, 0.02f + big); tri >= 0 && std::abs(gap - d) < 1.5f * big) {
 					out += around_ * 0.7f;
+					if (!here && IsWet(tri)) {
+						towards += side;  // a wet path beside it
+					}
 				}
 			}
 			const float sure = Length(out);
@@ -849,6 +901,11 @@ namespace hs
 		t.hangs = false;
 
 		Vec3 want = (force - out * weight) * (big / (3 * f.skin * area));
+		if (IsWet(c.shape)) {
+			want = want * kWetEase;  // it goes on over what is there already
+		} else if (const float l = Length(towards); l > 0.1f) {
+			want += towards * (0.7f * Length(want) / l);  // and is drawn to it
+		}
 		if (const float w = Length(want); w > kFastest) {
 			want = want * (kFastest / w);
 		}
@@ -1070,6 +1127,9 @@ namespace hs
 			if (const float w = Length(want); w > kFastest) {
 				want = want * (kFastest / w);
 			}
+			if (IsWet(c.shape)) {
+				want = want * kWetEase;
+			}
 			if (t.hangs) {
 				want = want * 0.2f;  // what swings from it does not drag the spot it hangs from about
 			}
@@ -1150,6 +1210,11 @@ namespace hs
 		const Beside& some = Found();
 		// How far any skin moves in this step.
 		const float moved = quickest * (1 - start) / static_cast<float>(steps);
+		for (std::size_t i = 0; i < t.touch.size(); ++i) {
+			if (t.touch[i].shape < 0) {
+				t.touch[i].flown += Length(t.pos[i] - from[i]);
+			}
+		}
 		if (some.empty()) {
 			return;
 		}
@@ -1226,6 +1291,7 @@ namespace hs
 				continue;
 			}
 			stats.hardest = (std::max)(stats.hardest, into);
+			c.clear = 0;
 			c.shape = best;
 			c.normal = normal;
 			c.local = At(best, step + 1).ToLocal(p);
@@ -1236,13 +1302,20 @@ namespace hs
 			}
 			t.vel[i] = under + c.slide;
 
-			// A hard hit knocks some of it loose.
-			constexpr float gentle = 1.2f;
-			if (f.splatter <= 0 || into < gentle) {
+			// A hard hit knocks some of it loose. Not a drip that only fell a little way, nor a small drop
+			// that surface tension holds together, and what flew off a splash does not splash again.
+			const float       flown = std::exchange(c.flown, 0.0f);
+			const std::size_t seg = i < n ? i : n - 1;
+			const bool        drop_ = n <= 2;
+			const float       size_ = drop_ ? t.TotalVolume() : t.volume[seg];
+			const float       gentle = f.splashSpeed * std::clamp(std::pow(2e-7f / (std::max)(1e-12f, size_), size_ < 2e-7f ? 1 / 3.0f : 1 / 6.0f), 0.6f, 2.5f);
+			if (f.splatter <= 0 || t.spray || into < gentle || flown < f.splashFlight) {
 				continue;
 			}
-			const std::size_t seg = i < n ? i : n - 1;
-			const float       share = f.splatter * (std::min)(0.6f, ((std::min)(into, 8.0f) - gentle) / 6.0f);
+			if (drop_) {
+				t.spray = true;  // one splash is all it makes
+			}
+			const float       share = f.splatter * (std::min)(0.5f, 0.05f + (into - gentle) / 8.0f);
 			const int         drops = into > 3 ? 2 : 1;
 			const float       each = t.volume[seg] * share / drops;
 			if (each < 5e-10f) {
@@ -1256,6 +1329,7 @@ namespace hs
 				const Vec3  v = under + c.slide * 0.5f + side * (0.45f * into * quick) + normal * (0.25f * into * quick);
 				const float size = std::cbrt(each * 0.24f);
 				Thread      drop = MakeDrop(p + normal * (size * 2 + r) + side * size, v, each);
+				drop.spray = true;
 				for (auto& w : drop.touch) {
 					w.wait = kPatience;
 				}
