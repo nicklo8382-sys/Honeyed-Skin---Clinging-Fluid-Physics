@@ -2,13 +2,13 @@
 
 #include "render/DrawTest.h"
 
+#include "core/StrandTest.h"
 #include "core/TubeMesh.h"
+#include "ui/Menu.h"
 
 #include <atomic>
 #include <chrono>
-#include <fstream>
 #include <mutex>
-#include <thread>
 
 namespace hs::DrawTest
 {
@@ -16,10 +16,7 @@ namespace hs::DrawTest
 	{
 		using Clock = std::chrono::steady_clock;
 
-		struct Settings
-		{
-			bool enable = true;
-		} g_set;
+		constexpr float kMetre = 100.0f / 1.42875f;  // game units
 
 		struct Stats
 		{
@@ -28,11 +25,13 @@ namespace hs::DrawTest
 			std::uint64_t still = 0;     // of those, not paused but the shape had not moved - must stay 0
 			std::uint64_t midFrame = 0;  // shape changed between two draws of one frame
 			std::uint64_t writes = 0;
-			std::uint64_t slow = 0;     // uploads over 0.3 ms
 			std::uint64_t updates = 0;  // player updates, for comparison: the game stops these in some scenes
-			double        buildUs = 0.0;
-			double        uploadUs = 0.0;
-			double        uploadMax = 0.0;
+			double        solveUs = 0.0;   // the strand's physics
+			double        buildUs = 0.0;   // turning it into vertices
+			double        uploadUs = 0.0;  // giving those to the graphics card
+			double        worst = 0.0;     // all three together
+			std::uint64_t over = 0;        // frames over 0.1 ms
+			std::uint64_t snaps = 0;
 
 			void Add(const Stats& a_o)
 			{
@@ -41,11 +40,13 @@ namespace hs::DrawTest
 				still += a_o.still;
 				midFrame += a_o.midFrame;
 				writes += a_o.writes;
-				slow += a_o.slow;
+				over += a_o.over;
+				snaps += a_o.snaps;
+				solveUs += a_o.solveUs;
 				updates += a_o.updates;
 				buildUs += a_o.buildUs;
 				uploadUs += a_o.uploadUs;
-				uploadMax = (std::max)(uploadMax, a_o.uploadMax);
+				worst = (std::max)(worst, a_o.worst);
 			}
 		};
 
@@ -55,7 +56,10 @@ namespace hs::DrawTest
 		Stats               g_total;
 		Clock::time_point   g_lastLog = Clock::now();
 		Clock::time_point   g_lastBeat = Clock::now();
-		double              g_time = 0.0;  // seconds the shape has been moving; stands still while paused
+		StrandTest          g_test;
+		RE::NiPoint3        g_origin;         // the strand's own zero, in the world
+		std::uint32_t       g_shownTubes = kTubes;  // tubes the graphics card still shows
+		std::uint64_t       g_snapsLogged = 0;
 		bool                g_pausedNow = false;
 		std::uint64_t       g_lastDrawnWrite = 0;
 		std::uint32_t       g_lastDrawnFrame = 0xFFFFFFFF;
@@ -75,6 +79,7 @@ namespace hs::DrawTest
 		// Main thread only: see TryAttach.
 		RE::NiPointer<RE::NiNode> g_node;
 		RE::NiPointer<RE::NiNode> g_oldNode;  // kept one attach longer, in case a frame still uses it
+		RE::NiPointer<RE::NiAVObject> g_hands[2];  // right, left
 
 		std::uint32_t ThreadId()
 		{
@@ -82,36 +87,51 @@ namespace hs::DrawTest
 			return id;
 		}
 
-		double Micro(Clock::time_point a_from)
-		{
-			return std::chrono::duration<double, std::micro>(Clock::now() - a_from).count();
-		}
-
-		void ReadSettings()
-		{
-			std::ifstream in("Data/SKSE/Plugins/HoneyedSkin.ini");
-			std::string   line;
-			while (std::getline(in, line)) {
-				std::erase_if(line, [](unsigned char a_c) { return std::isspace(a_c); });
-				const auto eq = line.find('=');
-				if (line.empty() || line[0] == ';' || line[0] == '[' || eq == std::string::npos) {
-					continue;
-				}
-				const auto key = line.substr(0, eq);
-				const auto val = line.substr(eq + 1);
-				if (key == "Enable") {
-					g_set.enable = val != "0";
-				}
-			}
-		}
-
 		std::int64_t NowMs()
 		{
 			return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
 		}
 
+		RE::NiPoint3 ToWorld(const Vec3& a_p) { return g_origin + RE::NiPoint3{ a_p.x, a_p.y, a_p.z } * kMetre; }
+		Vec3         FromWorld(const RE::NiPoint3& a_p)
+		{
+			const auto d = (a_p - g_origin) / kMetre;
+			return { d.x, d.y, d.z };
+		}
+
+		// Moves the strand on. Drawing thread, with g_lock held.
+		bool Simulate(const Menu::Settings& a_set, float a_dt)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* root = player ? player->Get3D(false) : nullptr;
+			if (!root || !g_hands[0] || !g_hands[1]) {
+				return false;
+			}
+			const RE::NiPoint3 front{ root->world.rotate.entry[0][1], root->world.rotate.entry[1][1], root->world.rotate.entry[2][1] };
+			const auto         right = g_hands[0]->world.translate + front * 8.0f;
+			const auto         left = g_hands[1]->world.translate + front * 8.0f;
+			if (Menu::RestartWanted()) {
+				g_test.Restart();
+			}
+			// Positions far from the world's middle are coarse, so the strand counts from where he stands.
+			if (g_test.pieces.empty() || right.GetDistance(g_origin) > 2000.0f) {
+				g_test.Restart();
+				g_origin = right;
+			}
+			if (g_test.Update(a_set.test, FromWorld(right), FromWorld(left), { front.x, front.y, front.z }, a_dt)) {
+				++g_minute.snaps;
+				const auto line = std::format("Snapped after {:.1f} s, with its ends {:.0f} cm apart.", g_test.snapTime, g_test.snapLength * 100.0f);
+				Menu::SetStatus(line);
+				if (++g_snapsLogged <= 40) {
+					SKSE::log::info("{} (viscosity {:.0f}, breaks at {:.2f} mm, tension {:.3f}, {:.1f} ml, pull {:.1f} s)", line, a_set.test.fluid.viscosity,
+						a_set.test.fluid.breakRadius * 1000.0f, a_set.test.fluid.surfaceTension, a_set.test.amount, a_set.test.pullSeconds);
+				}
+			}
+			return true;
+		}
+
 		// Drawing thread, with g_lock held.
-		void Write(RE::BSGeometry* a_geom)
+		void Write(RE::BSGeometry* a_geom, const Menu::Settings& a_set, float a_dt)
 		{
 			auto* tri = a_geom->GetGeometryRuntimeData().rendererData;
 			auto* context = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().context;
@@ -119,27 +139,61 @@ namespace hs::DrawTest
 				return;
 			}
 			const auto t0 = Clock::now();
-			BuildTube(g_verts, static_cast<float>(std::fmod(g_time, 3600.0)), true);
-			g_minute.buildUs += Micro(t0);
-
+			const bool visible = a_set.show && Simulate(a_set, a_dt);
 			const auto t1 = Clock::now();
-			context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(tri->vertexBuffer), 0, nullptr, g_verts.data(), 0, 0);
-			const double us = Micro(t1);
+
+			std::uint32_t used = 0;
+			if (visible) {
+				static std::vector<Vec3>  points;
+				static std::vector<float> radii;
+				const auto&               world = a_geom->world;
+				const auto                turn = world.rotate.Transpose();
+				const float               shrink = 1.0f / world.scale;
+				for (const auto& piece : g_test.pieces) {
+					if (used == kTubes) {
+						break;
+					}
+					points.clear();
+					for (const auto& p : piece.pos) {
+						const auto l = turn * (ToWorld(p) - world.translate) * shrink;
+						points.push_back({ l.x, l.y, l.z });
+					}
+					PointRadii(piece, radii);
+					for (float& r : radii) {
+						r *= kMetre * shrink;
+					}
+					BuildTube(g_verts.data() + used++ * kTubeVerts, points, radii);
+				}
+			}
+			const auto send = (std::max)(used, g_shownTubes);  // also clears tubes that are no longer used
+			for (auto n = used; n < send; ++n) {
+				HideTube(g_verts.data() + n * kTubeVerts);
+			}
+			const auto t2 = Clock::now();
+			if (send > 0) {
+				const REX::W32::D3D11_BOX box{ 0, 0, 0, send * kTubeVerts * static_cast<std::uint32_t>(sizeof(Vertex)), 1, 1 };
+				context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(tri->vertexBuffer), 0, &box, g_verts.data(), 0, 0);
+			}
+			const auto t3 = Clock::now();
+			g_shownTubes = used;
+
+			const auto us = [](Clock::duration a_d) { return std::chrono::duration<double, std::micro>(a_d).count(); };
 			++g_writeSerial;
 			++g_minute.writes;
-			g_minute.uploadUs += us;
-			g_minute.uploadMax = (std::max)(g_minute.uploadMax, us);
-			if (us > 300.0) {
-				++g_minute.slow;
-			}
+			g_minute.solveUs += us(t1 - t0);
+			g_minute.buildUs += us(t2 - t1);
+			g_minute.uploadUs += us(t3 - t2);
+			g_minute.worst = (std::max)(g_minute.worst, us(t3 - t0));
+			g_minute.over += us(t3 - t0) > 100.0;
 		}
 
 		void LogLine(const char* a_label, const Stats& a_s)
 		{
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, a_s.writes));
-			SKSE::log::info("{}: drawn {} frames ({} paused), stood still {}, changed mid-frame {} | {} writes, upload {:.0f} us average, {:.0f} us worst, {} over 300 us | build {:.0f} us average | player updates {}",
-				a_label, a_s.frames, a_s.paused, a_s.still, a_s.midFrame, a_s.writes,
-				a_s.uploadUs / n, a_s.uploadMax, a_s.slow, a_s.buildUs / n, a_s.updates);
+			SKSE::log::info("{}: cost a frame {:.0f} us = strand {:.0f} + shape {:.0f} + upload {:.0f} | worst {:.0f} us, {} of {} frames over 100 us | {} snaps",
+				a_label, (a_s.solveUs + a_s.buildUs + a_s.uploadUs) / n, a_s.solveUs / n, a_s.buildUs / n, a_s.uploadUs / n, a_s.worst, a_s.over, a_s.writes, a_s.snaps);
+			SKSE::log::info("{}: drawn {} frames ({} paused), stood still {}, changed mid-frame {} | player updates {}",
+				a_label, a_s.frames, a_s.paused, a_s.still, a_s.midFrame, a_s.updates);
 		}
 
 		// With g_lock held.
@@ -183,7 +237,10 @@ namespace hs::DrawTest
 			// This buffer can't be written, so swap in one of ours. The mesh is only ever used by us.
 			auto* device = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().forwarder;
 			std::vector<Vertex> verts0;
-			BuildTube(verts0, 0.0f, false);
+			verts0.resize(kVerts);
+			for (std::uint32_t n = 0; n < kTubes; ++n) {
+				HideTube(verts0.data() + n * kTubeVerts);
+			}
 			desc.usage = REX::W32::D3D11_USAGE_DEFAULT;
 			desc.cpuAccessFlags = 0;
 			REX::W32::D3D11_SUBRESOURCE_DATA init{};
@@ -213,7 +270,7 @@ namespace hs::DrawTest
 
 		void Fail(const char* a_why)
 		{
-			SKSE::log::error("drawing test stopped: {}", a_why);
+			SKSE::log::error("strand test stopped: {}", a_why);
 			g_failed = true;
 		}
 
@@ -244,6 +301,16 @@ namespace hs::DrawTest
 				return;
 			}
 
+			static constexpr const char* names[2] = { "NPC R Hand [RHnd]", "NPC L Hand [LHnd]" };
+			RE::NiAVObject*              hands[2] = { root->GetObjectByName(names[0]), root->GetObjectByName(names[1]) };
+			if (!hands[0] || !hands[1]) {
+				static bool said = false;
+				if (!std::exchange(said, true)) {
+					SKSE::log::info("waiting: he has no hand bones right now");
+				}
+				return;
+			}
+
 			RE::NiPointer<RE::NiNode>               model;
 			const RE::BSModelDB::DBTraits::ArgsType args{};
 			if (RE::BSModelDB::Demand("HoneyedSkin\\TestTube.nif", model, args) != RE::BSResource::ErrorCode::kNone || !model) {
@@ -267,7 +334,7 @@ namespace hs::DrawTest
 				return Fail("the test mesh can't be used");
 			}
 
-			node->local.translate = { 40.0f, 0.0f, 115.0f };  // to the player's right, from about head height
+			geom->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 260.0f };
 			if (auto* prop = geom->GetGeometryRuntimeData().shaderProperty.get()) {
 				prop->fadeNode = root->AsFadeNode();
 			}
@@ -276,8 +343,16 @@ namespace hs::DrawTest
 			node->Update(data);
 
 			g_sinceAttach = 0;
+			{
+				const std::scoped_lock lock(g_lock);
+				g_shownTubes = kTubes;
+				g_verts.resize(kVerts);
+				g_test.Restart();
+				g_hands[0].reset(hands[0]);
+				g_hands[1].reset(hands[1]);
+			}
 			g_geom = geom;
-			SKSE::log::info("test tube attached to the player (from {}, thread {}, time {})", a_from, ThreadId(), ++g_attaches);
+			SKSE::log::info("test strand attached to the player (from {}, thread {}, time {})", a_from, ThreadId(), ++g_attaches);
 		}
 
 		// Looks for our own tube among his children, rather than trusting what we remember.
@@ -289,6 +364,20 @@ namespace hs::DrawTest
 				}
 			}
 			return false;
+		}
+
+		// Dirt, blood and frost put their own layer on everything he wears or carries. Not on us.
+		// Main thread, between frames.
+		void KeepClean()
+		{
+			auto* prop = g_geom.load()->GetGeometryRuntimeData().shaderProperty.get();
+			if (prop && prop->effectData) {
+				prop->SetEffectShaderData(RE::BSTSmartPointer<RE::BSEffectShaderData>{});
+				static std::uint32_t count = 0;
+				if (++count <= 3) {
+					SKSE::log::info("took a dirt or blood layer off the strand");
+				}
+			}
 		}
 
 		// Adding to his skeleton from any other thread can corrupt it while the game is using it.
@@ -316,9 +405,10 @@ namespace hs::DrawTest
 			const bool loaded = g_justLoaded.exchange(false);
 			if (g_geom.load() && IsOnHim(parent)) {
 				if (loaded) {
-					SKSE::log::info("the tube is still on the player after the load: kept, not attached again");
+					SKSE::log::info("the strand is still on the player after the load: kept, not attached again");
 					g_sinceAttach = 0;
 				}
+				KeepClean();
 				return;
 			}
 			Attach(a_from);
@@ -337,11 +427,11 @@ namespace hs::DrawTest
 			// Loading screens are drawn from another thread while the main one swaps the world out:
 			// touch nothing then.
 			auto* ui = RE::UI::GetSingleton();
-			g_pausedNow = g_drawThread.load() != g_updateThread.load() || (ui && ui->GameIsPaused());
+			const bool loading = g_drawThread.load() != g_updateThread.load() || !ui || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+			g_pausedNow = loading || (ui->GameIsPaused() && !Menu::PageOpen());  // our own menu page keeps it moving
 			if (!g_pausedNow) {
-				g_time += (std::min)(step, 0.1);
 				if (auto* geom = g_geom.load()) {
-					Write(geom);
+					Write(geom, Menu::Get(), static_cast<float>((std::min)(step, 0.1)));
 				}
 			}
 			MinuteLog();
@@ -418,9 +508,10 @@ namespace hs::DrawTest
 
 	void Install()
 	{
-		ReadSettings();
-		SKSE::log::info("drawing test: enabled {}, writes once a frame before drawing starts", g_set.enable);
-		if (!g_set.enable) {
+		Menu::Install();
+		const auto set = Menu::Get();
+		SKSE::log::info("strand test: enabled {}, viscosity {}, pull {}", set.enable, set.test.fluid.viscosity, set.test.pull);
+		if (!set.enable) {
 			return;
 		}
 
@@ -432,13 +523,14 @@ namespace hs::DrawTest
 		PlayerUpdate::func = player.write_vfunc(REL::Relocate(0xAD, 0xAD, 0xAF), PlayerUpdate::thunk);
 		REL::Relocation<std::uintptr_t> character{ RE::VTABLE_Character[0] };
 		CharacterUpdate::func = character.write_vfunc(REL::Relocate(0xAD, 0xAD, 0xAF), CharacterUpdate::thunk);
-		SKSE::log::info("drawing test: hooks in place");
+		SKSE::log::info("strand test: hooks in place");
 	}
 
 	void OnSaveLoad()
 	{
+		Menu::ReadIni();
 		g_loadedMs = NowMs();
 		g_justLoaded = true;
-		SKSE::log::info("save loaded: checking the tube once the game has settled");
+		SKSE::log::info("save loaded: checking the strand once the game has settled");
 	}
 }

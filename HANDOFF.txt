@@ -1,23 +1,26 @@
-Honeyed Skin 0.1.3 - one tube only (changes since the 0.1.2 build)
+HONEYED SKIN 0.2.0 - stage 1: the first real strand        (changes since 0.1.3)
 
-FIXED
-- Every save load left the old tube on the player, frozen, and added another. The game keeps
-  his skeleton through a load, so the tube is now kept too. Any leftovers are removed first.
-- Nothing is written while a loading screen is up, because another thread draws those.
+UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
+  README.md, THIRD_PARTY.md, xmake.lua
+  data\SKSE\Plugins\HoneyedSkin.ini
+  data\meshes\HoneyedSkin\TestTube.nif          (new shape - must match the new DLL)
+  data\textures\HoneyedSkin\TestTube.dds, TestTube_n.dds
+  src\pch.h
+  src\core\Strand.h, Strand.cpp                 (new)
+  src\core\StrandTest.h, StrandTest.cpp         (new)
+  src\core\TubeMesh.h, TubeMesh.cpp
+  src\game\main.cpp
+  src\render\DrawTest.h, DrawTest.cpp
+  src\ui\Menu.h, Menu.cpp                       (new)
+  tests\strand_test.cpp (new), tests\tube_test.cpp
+  tools\make_test_mesh.py
+The build workflow has not changed.
 
-UPLOAD (each into its own folder, replacing the old one)
-  xmake.lua
-  src/game/main.cpp
-  src/render/DrawTest.cpp
-  data/SKSE/Plugins/HoneyedSkin.ini
-The workflow has not changed. Put the built zip in _Claude tools.
+THEN: put the built HoneyedSkin.zip in _Claude tools.
 
-TEST
-Load a save 5 times, once straight after a scene, then go through a door.
-There should only ever be one tube, and its bead should always be moving.
+IN GAME
+  One strand on the player, pulled from the right hand towards the left, over and over.
+  Settings: SKSE Menu Framework menu, "Honeyed Skin", "Strand test". Or edit the ini and load a save.
 
-MD5
-3165cce169409f3f3b5d0920e39ee73d  xmake.lua
-d1283bc1af379786238efdf78ac3969b  src/game/main.cpp
-042211e8e5d436c0a7631e44c53bd3c1  src/render/DrawTest.cpp
-47e65ec31d08ff2c025d8d04dde39d06  data/SKSE/Plugins/HoneyedSkin.ini
+PASS: visibly stretches, thins, necks and snaps, clearly better than OStrands, under 0.1 ms a frame.
+NOT IN THIS BUILD: contact with the body or floor (stage 2 and later).

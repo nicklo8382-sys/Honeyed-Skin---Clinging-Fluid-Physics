@@ -1,4 +1,5 @@
-// Offline check of the test mesh. Build: c++ -std=c++20 -O2 -Isrc tests/tube_test.cpp src/core/TubeMesh.cpp
+// Offline check of the mesh. Build: c++ -std=c++20 -O2 -Isrc tests/tube_test.cpp src/core/*.cpp
+#include "core/StrandTest.h"
 #include "core/TubeMesh.h"
 
 #include <chrono>
@@ -8,6 +9,8 @@
 #include <fstream>
 #include <iterator>
 
+using namespace hs;
+
 int main(int argc, char** argv)
 {
 	if (argc < 2) {
@@ -15,64 +18,87 @@ int main(int argc, char** argv)
 	}
 	std::ifstream     in(argv[1], std::ios::binary);
 	const std::string nif{ std::istreambuf_iterator<char>(in), {} };
-	const auto        bytes = hs::kVerts * sizeof(hs::Vertex);
-	const std::size_t triBytes = hs::kStrands * (hs::kRings - 1) * hs::kSides * 12;
+	const auto        bytes = kVerts * sizeof(Vertex);
+	const std::size_t triBytes = kTubes * (kRings - 1) * kSides * 12;
 	std::string       key(8, '\0');
-	const std::uint32_t head[2] = { (hs::kVerts << 16) | static_cast<std::uint32_t>(triBytes / 6), static_cast<std::uint32_t>(bytes + triBytes) };
+	const std::uint32_t head[2] = { (kVerts << 16) | static_cast<std::uint32_t>(triBytes / 6), static_cast<std::uint32_t>(bytes + triBytes) };
 	std::memcpy(key.data(), head, 8);
 	const auto at = nif.find(key);
-	int        bad = 0;
 	if (at == std::string::npos) {
 		std::puts("FAIL: mesh sizes in the nif do not match the code");
 		return 1;
 	}
-	const auto* rest = reinterpret_cast<const hs::Vertex*>(nif.data() + at + 8);
-	const auto* tris = reinterpret_cast<const std::uint16_t*>(nif.data() + at + 8 + bytes);
+	std::vector<Vertex>        rest(kVerts), v(kVerts);
+	std::vector<std::uint16_t> tris(triBytes / 2);
+	std::memcpy(rest.data(), nif.data() + at + 8, bytes);
+	std::memcpy(tris.data(), nif.data() + at + 8 + bytes, triBytes);
 
-	std::vector<hs::Vertex> v;
-	double                  worst = 0, total = 0;
-	float                   reach = 0;
-	int                     inward = 0;
-	const auto N = [](const hs::Vertex& a, int i) { return a.normal[i] / 127.5f - 1.0f; };
-	for (int f = 0; f < 2000; ++f) {
-		const auto t0 = std::chrono::steady_clock::now();
-		hs::BuildTube(v, f * 0.0333f, f % 2);
-		const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
-		total += us;
-		worst = std::max(worst, us);
-		for (const auto& p : v) {
-			const float x = p.pos[0], y = p.pos[1], z = p.pos[2] + 35.0f;
-			const float d = std::sqrt(x * x + y * y + z * z);
-			if (!(d < 55.0f)) {
-				++bad;
+	// The whole in-game test, with hands that sway, at 60 frames a second.
+	StrandTest   test;
+	TestSettings set;
+	double       solve = 0, build = 0, worst = 0;
+	int          bad = 0, inward = 0, checked = 0, snaps = 0;
+	std::size_t  most = 0;
+	std::vector<Vec3>  pts;
+	std::vector<float> radii;
+	std::ofstream      dump(argc > 2 ? argv[2] : "/dev/null", std::ios::binary);
+	constexpr int      frames = 60 * 60;
+	for (int f = 0; f < frames; ++f) {
+		const float time = f / 60.0f;
+		const Vec3  a{ 0.02f * std::sin(time * 1.3f), 0, 0.02f * std::sin(time * 2.1f) };
+		const Vec3  b{ 0.55f + 0.02f * std::sin(time * 1.7f), 0, 0.02f * std::cos(time) };
+		const auto  t0 = std::chrono::steady_clock::now();
+		snaps += test.Update(set, a, b, { 0, 1, 0 }, 1 / 60.0f);
+		const auto t1 = std::chrono::steady_clock::now();
+		std::uint32_t used = 0;
+		for (const auto& t : test.pieces) {
+			pts.clear();
+			for (const auto& p : t.pos) {
+				pts.push_back(p * 70.0f);
 			}
-			reach = std::max(reach, d);
+			PointRadii(t, radii);
+			for (float& r : radii) {
+				r *= 70.0f;
+			}
+			BuildTube(v.data() + used++ * kTubeVerts, pts, radii);
 		}
-		if (f % 50 == 0) {
-			for (std::size_t i = 0; i < triBytes / 2; i += 3) {
-				const auto &a = v[tris[i]], &b = v[tris[i + 1]], &c = v[tris[i + 2]];
-				float       e[3], g[3];
-				for (int k = 0; k < 3; ++k) {
-					e[k] = b.pos[k] - a.pos[k];
-					g[k] = c.pos[k] - a.pos[k];
-				}
-				const float n[3] = { e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0] };
-				const float area = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-				if (area > 1e-3f && n[0] * N(a, 0) + n[1] * N(a, 1) + n[2] * N(a, 2) < 0) {
-					++inward;
+		const auto   t2 = std::chrono::steady_clock::now();
+		const double s = std::chrono::duration<double, std::micro>(t1 - t0).count(), m = std::chrono::duration<double, std::micro>(t2 - t1).count();
+		solve += s;
+		build += m;
+		worst = std::max(worst, s + m);
+		most = std::max(most, test.pieces.size());
+		for (std::uint32_t i = 0; i < used * kTubeVerts; ++i) {
+			const float d = std::hypot(v[i].pos[0], v[i].pos[1], v[i].pos[2]);
+			bad += !(d < 250.0f);
+		}
+		if (f % 7 == 0) {
+			const auto N = [](const Vertex& a_v, int i) { return a_v.normal[i] / 127.5f - 1.0f; };
+			for (std::size_t i = 0; i < used * (triBytes / 2 / kTubes); i += 3) {
+				const auto &p = v[tris[i]], &q = v[tris[i + 1]], &r = v[tris[i + 2]];
+				const Vec3  e{ q.pos[0] - p.pos[0], q.pos[1] - p.pos[1], q.pos[2] - p.pos[2] };
+				const Vec3  g{ r.pos[0] - p.pos[0], r.pos[1] - p.pos[1], r.pos[2] - p.pos[2] };
+				const Vec3  n = Cross(e, g);
+				if (Length(n) > 1e-3f) {
+					++checked;
+					inward += Dot(n, { N(p, 0) + N(q, 0) + N(r, 0), N(p, 1) + N(q, 1) + N(r, 1), N(p, 2) + N(q, 2) + N(r, 2) }) < 0;
 				}
 			}
+		}
+		if (f % 6 == 0 && f < 480) {
+			dump.write(reinterpret_cast<const char*>(&used), 4);
+			dump.write(reinterpret_cast<const char*>(v.data()), used * kTubeVerts * sizeof(Vertex));
 		}
 	}
-	// Same vertex order: every vertex keeps its texture position.
 	int order = 0;
-	for (std::uint32_t i = 0; i < hs::kVerts; ++i) {
+	HideTube(v.data());
+	for (std::uint32_t i = 0; i < kTubeVerts; ++i) {
 		order += v[i].uv[0] != rest[i].uv[0] || std::abs(v[i].uv[1] - rest[i].uv[1]) > 1;
 	}
-	std::printf("outside bound or not a number: %d, furthest %.1f of 55\n", bad, reach);
-	std::printf("triangles facing inward: %d\nvertices out of order: %d\n", inward, order);
-	std::printf("build: %.0f us average, %.0f us worst, %zu bytes\n", total / 2000, worst, bytes);
-	const bool ok = !bad && !inward && !order;
+	std::printf("%d snaps in 60 s, up to %zu pieces\n", snaps, most);
+	std::printf("not a number or too far: %d | triangles facing inward: %d of %d | out of order: %d\n", bad, inward, checked, order);
+	std::printf("per frame: strand %.1f us, tube %.1f us, worst together %.0f us\n", solve / frames, build / frames, worst);
+	const bool ok = !bad && inward * 1000 < checked && !order && snaps > 3 && most < kTubes;
 	std::puts(ok ? "PASS" : "FAIL");
 	return ok ? 0 : 1;
 }

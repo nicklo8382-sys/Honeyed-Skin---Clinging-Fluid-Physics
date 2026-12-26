@@ -8,13 +8,8 @@ namespace hs
 {
 	namespace
 	{
-		constexpr float kLength = 70.0f;
-		constexpr float kPi = 3.14159265f;
-
-		struct V3
-		{
-			float x, y, z;
-		};
+		constexpr float         kPi = 3.14159265f;
+		constexpr std::uint32_t kCap = 6;  // rings spent on each rounded end
 
 		std::uint8_t Pack(float a_v)
 		{
@@ -33,75 +28,119 @@ namespace hs
 			return static_cast<std::uint16_t>(((e + 14) << 10) + bits);
 		}
 
-		V3 Centre(float a_t, float a_time)
+		struct Uv
 		{
-			const float swing = a_t * a_t;
-			return { 9.0f * swing * std::sin(a_time * 2.1f - a_t * 1.5f),
-				7.0f * swing * std::sin(a_time * 1.4f - a_t),
-				-kLength * a_t };
+			std::array<std::uint16_t, kRingVerts> u{};
+			std::array<std::uint16_t, kRings>     v{};
+			std::array<float, kRingVerts>         c{}, s{};
+			Uv()
+			{
+				for (std::uint32_t k = 0; k < kRingVerts; ++k) {
+					u[k] = Half(static_cast<float>(k) / kSides);
+					const float a = 2.0f * kPi * static_cast<float>(k % kSides) / kSides;
+					c[k] = std::cos(a);
+					s[k] = std::sin(a);
+				}
+				for (std::uint32_t i = 0; i < kRings; ++i) {
+					v[i] = Half(static_cast<float>(i) / (kRings - 1));
+				}
+			}
+		};
+		const Uv kTable;
+
+		Vec3 Unit(const Vec3& a, const Vec3& other)
+		{
+			const float l = Length(a);
+			return l > 1e-6f ? a * (1.0f / l) : other;
 		}
 
-		float Radius(float a_t, float a_time, bool a_bead)
+		Vec3 AnySide(const Vec3& d)
 		{
-			// Rounded ends, thinner in the middle, like a hanging string of thick liquid.
-			const float ends = std::sqrt((std::max)(0.0f, 1.0f - std::pow(std::abs(2.0f * a_t - 1.0f), 12.0f)));
-			float       r = 1.4f + 1.2f * a_t * a_t;
-			if (a_bead) {
-				const float at = std::fmod(a_time * 0.25f, 1.0f);
-				const float d = (a_t - at) / 0.06f;
-				r += 2.2f * std::exp(-d * d);
-			}
-			return r * ends;
+			const Vec3 pick = std::abs(d.x) < 0.7f ? Vec3{ 1, 0, 0 } : Vec3{ 0, 1, 0 };
+			return Unit(pick - d * Dot(pick, d), { 0, 0, 1 });
 		}
 	}
 
-	void BuildTube(std::vector<Vertex>& a_out, float a_time, bool a_bead)
+	void PointRadii(const Thread& t, std::vector<float>& out)
 	{
-		a_out.resize(kVerts);
-
-		std::array<float, kRingVerts> c{}, s{};
-		for (std::uint32_t k = 0; k < kRingVerts; ++k) {
-			const float a = 2.0f * kPi * static_cast<float>(k % kSides) / kSides;
-			c[k] = std::cos(a);
-			s[k] = std::sin(a);
+		const std::size_t n = t.Segments();
+		out.resize(n + 1);
+		for (std::size_t i = 0; i <= n; ++i) {
+			const std::size_t a = i ? i - 1 : 0;
+			const std::size_t b = i < n ? i : n - 1;
+			out[i] = std::sqrt((t.volume[a] + t.volume[b]) / (kPi * (t.len[a] + t.len[b])));
 		}
+	}
 
-		Vertex* v = a_out.data();
-		for (std::uint32_t n = 0; n < kStrands; ++n) {
-			for (std::uint32_t i = 0; i < kRings; ++i) {
-				const float t = static_cast<float>(i) / (kRings - 1);
-				const V3    p = Centre(t, a_time);
-				const V3    a = Centre((std::max)(0.0f, t - 0.01f), a_time);
-				const V3    b = Centre((std::min)(1.0f, t + 0.01f), a_time);
-				V3          d{ b.x - a.x, b.y - a.y, b.z - a.z };
-				const float dl = 1.0f / std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-				d = { d.x * dl, d.y * dl, d.z * dl };
+	void HideTube(Vertex* v)
+	{
+		for (std::uint32_t i = 0; i < kRings; ++i) {
+			for (std::uint32_t k = 0; k < kRingVerts; ++k, ++v) {
+				*v = { { 0, 0, 0 }, 0.0f, { kTable.u[k], kTable.v[i] }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128 };
+			}
+		}
+	}
 
-				// The tube always hangs, so the X axis is never along it.
-				V3          u{ 1.0f - d.x * d.x, -d.x * d.y, -d.x * d.z };
-				const float ul = 1.0f / std::sqrt(u.x * u.x + u.y * u.y + u.z * u.z);
-				u = { u.x * ul, u.y * ul, u.z * ul };
-				const V3 w{ d.y * u.z - d.z * u.y, d.z * u.x - d.x * u.z, d.x * u.y - d.y * u.x };
+	void BuildTube(Vertex* v, std::span<const Vec3> pts, std::span<const float> radii)
+	{
+		if (pts.size() < 2) {
+			return HideTube(v);
+		}
+		const auto  last = static_cast<int>(pts.size()) - 1;
+		const auto  at = [&](int i) { return pts[static_cast<std::size_t>(std::clamp(i, 0, last))]; };
+		const Vec3  first = Unit(pts[1] - pts[0], { 0, 0, -1 });
+		const Vec3  final = Unit(pts[static_cast<std::size_t>(last)] - pts[static_cast<std::size_t>(last) - 1], first);
 
-				const float r = Radius(t, a_time, a_bead) * (n == 0 ? 1.0f : 0.15f);
-				for (std::uint32_t k = 0; k < kRingVerts; ++k, ++v) {
-					const V3 o{ u.x * c[k] + w.x * s[k], u.y * c[k] + w.y * s[k], u.z * c[k] + w.z * s[k] };
-					v->pos[0] = p.x + o.x * r;
-					v->pos[1] = p.y + o.y * r;
-					v->pos[2] = p.z + o.z * r;
-					v->uv[0] = Half(static_cast<float>(k) / kSides);
-					v->uv[1] = Half(t);
-					v->normal[0] = Pack(o.x);
-					v->normal[1] = Pack(o.y);
-					v->normal[2] = Pack(o.z);
-					const V3 g{ -u.x * s[k] + w.x * c[k], -u.y * s[k] + w.y * c[k], -u.z * s[k] + w.z * c[k] };
-					v->tangent[0] = Pack(g.x);
-					v->tangent[1] = Pack(g.y);
-					v->tangent[2] = Pack(g.z);
-					v->bitangentX = d.x;
-					v->bitangentY = Pack(d.y);
-					v->bitangentZ = Pack(d.z);
-				}
+		Vec3 dir = first;
+		Vec3 side = AnySide(dir);
+		for (std::uint32_t i = 0; i < kRings; ++i) {
+			Vec3  p, d;
+			float r, slope;  // slope: how fast the radius changes along the strand
+			if (i < kCap || i >= kRings - kCap) {
+				const bool  start = i < kCap;
+				const float a = 0.5f * kPi * static_cast<float>(start ? kCap - i : i - (kRings - kCap - 1)) / kCap;
+				const float R = start ? radii.front() : radii[static_cast<std::size_t>(last)];
+				d = start ? first : final;
+				p = (start ? pts[0] : pts[static_cast<std::size_t>(last)]) + d * ((start ? -R : R) * std::sin(a));
+				r = R * std::cos(a);
+				slope = (start ? 1.0f : -1.0f) * (std::min)(50.0f, std::tan((std::min)(a, 1.55f)));
+			} else {
+				const float x = static_cast<float>(i - kCap) / (kRings - 2 * kCap - 1) * static_cast<float>(last);
+				const int   j = (std::min)(static_cast<int>(x), last - 1);
+				const float f = x - static_cast<float>(j), f2 = f * f, f3 = f2 * f;
+				const Vec3  a = at(j - 1), b = at(j), c = at(j + 1), e = at(j + 2);
+				p = (b * 2.0f + (c - a) * f + (a * 2.0f - b * 5.0f + c * 4.0f - e) * f2 + (b * 3.0f - a - c * 3.0f + e) * f3) * 0.5f;
+				d = Unit(((c - a) + (a * 2.0f - b * 5.0f + c * 4.0f - e) * (2.0f * f) + (b * 3.0f - a - c * 3.0f + e) * (3.0f * f2)) * 0.5f, dir);
+				const float ra = radii[static_cast<std::size_t>(j)], rb = radii[static_cast<std::size_t>(j) + 1];
+				const float gap = (std::max)(1e-5f, Length(c - b));
+				r = ra + (rb - ra) * (3.0f * f2 - 2.0f * f3);
+				slope = std::clamp((rb - ra) * 6.0f * (f - f2) / gap, -4.0f, 4.0f);
+			}
+			// Carry the previous ring's side along, so the tube never twists.
+			side = side - d * Dot(side, d);
+			side = Length(side) > 0.05f ? Unit(side, side) : AnySide(d);
+			dir = d;
+			const Vec3  w = Cross(d, side);
+			const float nl = 1.0f / std::sqrt(1.0f + slope * slope);
+			for (std::uint32_t k = 0; k < kRingVerts; ++k, ++v) {
+				const Vec3 o = side * kTable.c[k] + w * kTable.s[k];
+				const Vec3 g = w * kTable.c[k] - side * kTable.s[k];
+				const Vec3 n = (o - d * slope) * nl;
+				const Vec3 b = (d + o * slope) * nl;
+				v->pos[0] = p.x + o.x * r;
+				v->pos[1] = p.y + o.y * r;
+				v->pos[2] = p.z + o.z * r;
+				v->uv[0] = kTable.u[k];
+				v->uv[1] = kTable.v[i];
+				v->normal[0] = Pack(n.x);
+				v->normal[1] = Pack(n.y);
+				v->normal[2] = Pack(n.z);
+				v->tangent[0] = Pack(g.x);
+				v->tangent[1] = Pack(g.y);
+				v->tangent[2] = Pack(g.z);
+				v->bitangentX = b.x;
+				v->bitangentY = Pack(b.y);
+				v->bitangentZ = Pack(b.z);
 			}
 		}
 	}

@@ -1,17 +1,21 @@
 #pragma once
 
+#include "core/Strand.h"
+
 #include <cstdint>
+#include <span>
 #include <vector>
 
-// Builds the test mesh as raw vertices. No Skyrim code here, so it can be tested offline.
+// Turns strands into raw vertices. No Skyrim code here, so it can be tested offline.
 // The layout must match tools/make_test_mesh.py.
 namespace hs
 {
-	inline constexpr std::uint32_t kStrands = 64;  // one visible tube, 63 thin ones hidden inside it
-	inline constexpr std::uint32_t kRings = 33;
-	inline constexpr std::uint32_t kSides = 8;
+	inline constexpr std::uint32_t kTubes = 24;  // a strand, plus the pieces it breaks into
+	inline constexpr std::uint32_t kRings = 65;
+	inline constexpr std::uint32_t kSides = 10;
 	inline constexpr std::uint32_t kRingVerts = kSides + 1;  // the last repeats the first, for the texture seam
-	inline constexpr std::uint32_t kVerts = kStrands * kRings * kRingVerts;
+	inline constexpr std::uint32_t kTubeVerts = kRings * kRingVerts;
+	inline constexpr std::uint32_t kVerts = kTubes * kTubeVerts;
 
 	struct Vertex  // the game's static mesh layout, 28 bytes
 	{
@@ -25,6 +29,13 @@ namespace hs
 	};
 	static_assert(sizeof(Vertex) == 28);
 
-	// a_time in seconds. a_bead adds a moving bead, so the two write modes look different.
-	void BuildTube(std::vector<Vertex>& a_out, float a_time, bool a_bead);
+	// Fills one tube (kTubeVerts vertices) from a strand's points and the radius at each.
+	// Both ends are rounded.
+	void BuildTube(Vertex* a_out, std::span<const Vec3> a_points, std::span<const float> a_radii);
+
+	// A tube nobody can see.
+	void HideTube(Vertex* a_out);
+
+	// The radius at each point of a strand, from the segments either side.
+	void PointRadii(const Thread& a_t, std::vector<float>& a_out);
 }

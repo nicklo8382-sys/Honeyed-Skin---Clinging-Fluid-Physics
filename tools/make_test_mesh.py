@@ -3,9 +3,8 @@
 Sizes must match src/core/TubeMesh.h."""
 import math, os, struct, sys
 
-STRANDS, RINGS, SIDES = 64, 33, 8
+TUBES, RINGS, SIDES = 24, 65, 10
 RV = SIDES + 1
-LENGTH = 70.0
 
 
 def pack(v):
@@ -13,19 +12,12 @@ def pack(v):
 
 
 def mesh():
+    """Every tube starts folded up into one point: the DLL fills in the ones it uses."""
     verts, tris = bytearray(), bytearray()
-    for n in range(STRANDS):
+    for n in range(TUBES):
         for i in range(RINGS):
-            t = i / (RINGS - 1)
-            r = (1.4 + 1.2 * t * t) * math.sqrt(max(0.0, 1 - abs(2 * t - 1) ** 12)) * (1 if n == 0 else 0.15)
             for k in range(RV):
-                a = 2 * math.pi * (k % SIDES) / SIDES
-                # hanging straight down: u = +X, w = down x u = -Y
-                o = (math.cos(a), -math.sin(a), 0.0)
-                g = (-math.sin(a), -math.cos(a), 0.0)
-                verts += struct.pack('<4f2e4B4B', o[0] * r, o[1] * r, -LENGTH * t, 0.0, k / SIDES, t,
-                                     pack(o[0]), pack(o[1]), pack(o[2]), pack(0), pack(g[0]), pack(g[1]), pack(g[2]), pack(-1))
-    for n in range(STRANDS):
+                verts += struct.pack('<4f2e4B4B', 0, 0, 0, 0, k / SIDES, i / (RINGS - 1), 128, 128, 255, 128, 255, 128, 128, 128)
         base = n * RINGS * RV
         for i in range(RINGS - 1):
             for k in range(SIDES):
@@ -42,13 +34,14 @@ def nif(path):
     av = lambda name: struct.pack('<iIiI', name, 0, -1, 0x8000E) + ident + struct.pack('<i', -1)
     root = av(0) + struct.pack('<IiI', 1, 1, 0)
     desc = 7 | (4 << 8) | (5 << 16) | (6 << 20) | (0x1B << 44)
-    nv = STRANDS * RINGS * RV
-    shape = av(1) + struct.pack('<4f', 0, 0, -LENGTH / 2, 55.0) + struct.pack('<iii', -1, 2, -1)
+    nv = TUBES * RINGS * RV
+    shape = av(1) + struct.pack('<4f', 0, 0, 64, 260.0) + struct.pack('<iii', -1, 2, -1)
     shape += struct.pack('<QHHI', desc, len(tris) // 6, nv, len(verts) + len(tris)) + verts + tris + struct.pack('<I', 0)
-    # type 0 (default), specular + shadows + own emit + remappable + z test / z write + envmap light fade
-    prop = struct.pack('<IiIi', 0, -1, 0, -1) + struct.pack('<II4f', 0x82400301, 0x00008001, 0, 0, 1, 1)
-    prop += struct.pack('<i4fI', 3, 0, 0, 0, 1, 3) + struct.pack('<4f4f', 1, 0, 80, 1, 1, 1, 2, 0.3) + struct.pack('<f', 2)
-    tex = [r'textures\HoneyedSkin\TestTube.dds', r'textures\HoneyedSkin\TestTube_n.dds'] + [''] * 7
+    # type 1 (reflections), specular + reflections + shadows + own emit + remappable + z test / z write + envmap light fade
+    prop = struct.pack('<IiIi', 1, -1, 0, -1) + struct.pack('<II4f', 0x82400381, 0x00008001, 0, 0, 1, 1)
+    prop += struct.pack('<i4fI', 3, 0, 0, 0, 1, 3) + struct.pack('<4f4f', 1, 0, 120, 1, 1, 1, 3, 0.3) + struct.pack('<ff', 2, 0.45)
+    tex = [r'textures\HoneyedSkin\TestTube.dds', r'textures\HoneyedSkin\TestTube_n.dds', '', '',
+           r'textures\cubemaps\QuickSkyDark_e.dds'] + [''] * 4  # the game's own reflection, not shipped
     texset = struct.pack('<I', 9) + b''.join(struct.pack('<I', len(x)) + x.encode() for x in tex)
 
     blocks = [('BSFadeNode', root), ('BSTriShape', shape), ('BSLightingShaderProperty', prop), ('BSShaderTextureSet', texset)]
@@ -78,5 +71,5 @@ if __name__ == '__main__':
     os.makedirs(m, exist_ok=True)
     os.makedirs(t, exist_ok=True)
     nif(os.path.join(m, 'TestTube.nif'))
-    dds(os.path.join(t, 'TestTube.dds'), (205, 226, 236, 255))    # pale honey
+    dds(os.path.join(t, 'TestTube.dds'), (214, 230, 236, 255))    # pale honey
     dds(os.path.join(t, 'TestTube_n.dds'), (255, 128, 128, 255))  # flat, fully glossy
