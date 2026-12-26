@@ -63,9 +63,10 @@ namespace hs::DrawTest
 		std::uint32_t       g_shownLong = kLong.tubes, g_shownShort = kShort.tubes;  // tubes the graphics card still shows
 		// Looking a bone up by name searches his whole skeleton, so each is looked up once a body.
 		std::vector<std::pair<const char*, RE::NiPointer<RE::NiAVObject>>> g_bones;
-		std::shared_ptr<const BodyReader::Ready> g_body;
+		std::shared_ptr<BodyReader::Ready> g_body;
 		double              g_runUs = 0.0, g_runWorst = 0.0;  // cost of the test run going on
 		std::uint64_t       g_runFrames = 0, g_runOver = 0;
+		int                 g_bentMost = 0, g_held = 0;  // points of skin worked out at once; bones put back on his face
 		std::uint64_t       g_snapsLogged = 0;
 		bool                g_pausedNow = false;
 		std::uint64_t       g_lastDrawnWrite = 0;
@@ -107,8 +108,13 @@ namespace hs::DrawTest
 		}
 
 		// His body, where its bones are now. False while there is no body yet.
-		bool PlaceBody()
+		bool PlaceBody(RE::NiAVObject* a_root)
 		{
+			// Here and not in his update: that stops during scenes.
+			if (Menu::RereadWanted()) {
+				BodyReader::Forget();
+			}
+			BodyReader::Check(a_root, g_geom.load());
 			auto latest = BodyReader::Latest();
 			if (!latest) {
 				return false;
@@ -123,6 +129,8 @@ namespace hs::DrawTest
 				figure.rest = g_body->body.rest;
 				figure.now.assign(g_body->nodes.size(), {});
 			}
+			static std::vector<std::uint32_t> changed;
+			BodyReader::Follow(*g_body, a_root, g_geom.load(), changed);
 			figure.before = figure.now;
 			for (std::size_t i = 0; i < g_body->nodes.size(); ++i) {
 				const auto& world = g_body->nodes[i]->world;
@@ -135,8 +143,13 @@ namespace hs::DrawTest
 					}
 				}
 			}
+			const int held = HoldFace(g_body->body, figure.now);
+			g_held = (std::max)(g_held, held);
 			if (fresh || g_test.pieces.empty()) {
 				figure.before = figure.now;
+			}
+			for (const auto i : changed) {
+				figure.before[i] = figure.now[i];  // another bone: it did not travel from there to here
 			}
 			BodyReader::FollowFaces(*g_body, figure.rest);
 			return true;
@@ -259,10 +272,11 @@ namespace hs::DrawTest
 			}
 			line += std::format(", {:.2f}% lost", r.lost * 100.0f);
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, g_runFrames));
-			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us, {} points of skin in use", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_test.Skin().BentPoints());
+			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us, up to {} points of skin in use, {} face bones held", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_bentMost, g_held);
 			Menu::SetStatus("Last run - " + line + "\n" + cost);
 			g_runUs = g_runWorst = 0.0;
 			g_runFrames = g_runOver = 0;
+			g_bentMost = g_held = 0;
 			if (++g_snapsLogged <= 300) {
 				const auto& f = t.fluid;
 				SKSE::log::info("{} | {}", line, cost);
@@ -288,7 +302,7 @@ namespace hs::DrawTest
 				g_origin = root->world.translate;
 				g_test.pieces.clear();
 			}
-			if (UsesBody(a_set.test.kind) && !PlaceBody()) {
+			if (UsesBody(a_set.test.kind) && !PlaceBody(root)) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return false;
 			}
@@ -299,6 +313,7 @@ namespace hs::DrawTest
 			}
 			g_test.slowMotion = a_set.speed;
 			const auto event = g_test.Update(a_set.test, place, a_dt * a_set.speed);
+			g_bentMost = (std::max)(g_bentMost, g_test.Skin().BentPoints());
 			if (event == StrandTest::kFirstSnap) {
 				++g_minute.snaps;
 			} else if (event == StrandTest::kRunEnded) {

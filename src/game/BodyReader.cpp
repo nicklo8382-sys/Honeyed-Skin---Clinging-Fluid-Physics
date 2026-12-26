@@ -2,6 +2,7 @@
 
 #include "game/BodyReader.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -15,10 +16,10 @@ namespace hs::BodyReader
 	{
 		using Clock = std::chrono::steady_clock;
 		constexpr float kUnit = 0.0142875f;     // metres in a game unit
-		constexpr auto  kEvery = std::chrono::seconds(2);
+		constexpr auto  kEvery = std::chrono::milliseconds(500);
 
 		std::mutex                   g_lock;
-		std::shared_ptr<const Ready> g_ready;    // swapped on the main thread only, so old nodes are let go there
+		std::shared_ptr<Ready>       g_ready;    // swapped on the main thread only, so old nodes are let go there
 		std::shared_ptr<Ready>       g_making;   // the helper is at work on it while busy; main thread only
 		std::atomic<bool>            g_busy{ false };
 		std::atomic<bool>            g_forget{ true };
@@ -27,6 +28,8 @@ namespace hs::BodyReader
 		// Main thread only.
 		Clock::time_point g_last{};
 		std::uint64_t     g_signature = 0;
+		std::uint64_t     g_seen = 0;  // the last one, whether read or not
+		Clock::time_point g_searched{};
 
 		std::string Lower(const char* a_text)
 		{
@@ -85,6 +88,7 @@ namespace hs::BodyReader
 			BodySource                                 source;
 			std::map<std::string, std::uint32_t>       known;  // bones by name
 			std::vector<RE::NiPointer<RE::NiAVObject>> nodes;  // one for each bone
+			std::vector<Ready::Mesh>                   meshes;
 			std::vector<Ready::Face>                   faces;
 			std::size_t                                points = 0;
 		};
@@ -164,6 +168,10 @@ namespace hs::BodyReader
 			mesh.weight.resize(vertexCount);
 			std::vector<std::uint32_t> slots(boneCount, 0xFFFFFFFF);  // links of this mesh
 			std::vector<bool>          taken(vertexCount, false);
+			Ready::Mesh                from;
+			from.geom.reset(a_geom);
+			from.name = a_geom->name.c_str() ? a_geom->name.c_str() : "";
+			from.count = vertexCount;
 			for (std::uint32_t q = 0; q < parts->numPartitions; ++q) {
 				const auto& part = parts->partitions[q];
 				const auto* buffer = part.buffData;
@@ -274,6 +282,7 @@ namespace hs::BodyReader
 							// Bones without a name are told apart by where they are.
 							const auto [it, added] = a_out.known.try_emplace(name.empty() ? std::to_string(reinterpret_cast<std::uintptr_t>(node)) : name, static_cast<std::uint32_t>(a_out.nodes.size()));
 							if (added) {
+								from.bones.push_back({ static_cast<std::uint32_t>(a_out.nodes.size()), b });
 								a_out.nodes.emplace_back(node);
 								a_out.source.bones.push_back({ name, RestPose(toBone_) });
 							}
@@ -302,7 +311,70 @@ namespace hs::BodyReader
 				face.count = vertexCount;
 				a_out.faces.push_back(std::move(face));
 			}
+			a_out.meshes.push_back(std::move(from));
 			a_out.source.meshes.push_back(std::move(mesh));
+		}
+	}
+
+	void Follow(Ready& a_ready, RE::NiAVObject* a_root, const RE::BSGeometry* a_ours, std::vector<std::uint32_t>& a_new)
+	{
+		a_new.clear();
+		const auto current = [&](const Ready::Mesh& m) {
+			const RE::NiAVObject* up = m.geom.get();
+			while (up && up != a_root) {
+				up = up->parent;
+			}
+			const auto* skin = up ? m.geom->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+			if (!skin || !skin->skinData || !skin->bones) {
+				return false;
+			}
+			const auto count = skin->skinData->GetBoneCount();
+			return std::all_of(m.bones.begin(), m.bones.end(), [&](const auto& b) { return b[1] < count && skin->bones[b[1]] == a_ready.nodes[b[0]].get(); });
+		};
+		std::vector<Ready::Mesh*> lost;
+		for (auto& m : a_ready.meshes) {
+			if (!current(m)) {
+				lost.push_back(&m);
+			}
+		}
+		if (lost.empty() || Clock::now() - g_searched < std::chrono::milliseconds(50)) {
+			return;
+		}
+		g_searched = Clock::now();
+		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
+			if (!a_geom || !Counts(a_geom, a_ours)) {
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
+			auto*      skin = a_geom->GetGeometryRuntimeData().skinInstance.get();
+			const auto count = skin->skinPartition->vertexCount;
+			const auto bones = skin->skinData->GetBoneCount();
+			const auto it = std::find_if(lost.begin(), lost.end(), [&](const Ready::Mesh* m) { return m && m->count == count && m->name == (a_geom->name.c_str() ? a_geom->name.c_str() : ""); });
+			if (it == lost.end()) {
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
+			auto& m = **it;
+			// All of its bones or none: half a set would tear the skin.
+			if (std::any_of(m.bones.begin(), m.bones.end(), [&](const auto& b) { return b[1] >= bones || !skin->bones[b[1]]; })) {
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
+			for (const auto& b : m.bones) {
+				if (a_ready.nodes[b[0]].get() != skin->bones[b[1]]) {
+					a_ready.nodes[b[0]].reset(skin->bones[b[1]]);
+					a_new.push_back(b[0]);
+				}
+			}
+			for (auto& f : a_ready.faces) {
+				if (f.geom == m.geom && f.count == count) {
+					f.geom.reset(a_geom);
+				}
+			}
+			m.geom.reset(a_geom);
+			*it = nullptr;
+			return RE::BSVisit::BSVisitControl::kContinue;
+		});
+		static int said = 0;
+		if (!a_new.empty() && ++said <= 40) {
+			SKSE::log::info("body: the game made parts of him anew: {} bones found again", a_new.size());
 		}
 	}
 
@@ -322,7 +394,7 @@ namespace hs::BodyReader
 
 	void Forget() { g_forget = true; }
 
-	std::shared_ptr<const Ready> Latest()
+	std::shared_ptr<Ready> Latest()
 	{
 		const std::scoped_lock lock(g_lock);
 		return g_ready;
@@ -332,7 +404,7 @@ namespace hs::BodyReader
 	{
 		const auto now = Clock::now();
 		const bool forget = g_forget.load();
-		std::shared_ptr<const Ready> old;
+		std::shared_ptr<Ready>       old;
 		{
 			const std::scoped_lock lock(g_lock);
 			if (g_making && !g_busy) {
@@ -358,7 +430,10 @@ namespace hs::BodyReader
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
-		if (found.empty() || (!forget && signature == g_signature)) {
+		// While the game is putting him together again pieces are missing for a moment: wait until
+		// he looks the same twice.
+		const bool steady = signature == std::exchange(g_seen, signature);
+		if (found.empty() || (!forget && (signature == g_signature || !steady))) {
 			return;
 		}
 		g_signature = signature;
@@ -378,6 +453,7 @@ namespace hs::BodyReader
 		// it hands back is taken over at a later check, on this thread again.
 		auto ready = std::make_shared<Ready>();
 		ready->nodes = std::move(gathered->nodes);
+		ready->meshes = std::move(gathered->meshes);
 		ready->faces = std::move(gathered->faces);
 		g_making = ready;
 		g_busy = true;

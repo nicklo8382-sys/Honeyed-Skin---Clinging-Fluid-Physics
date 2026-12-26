@@ -91,6 +91,7 @@ namespace hs
 			std::vector<Ball> balls;  // one for each bone that moves it
 		};
 		std::vector<BodySource::Bone> bones;
+		std::vector<int>              heldBy;  // for the small bones of a face: the head's own. Others: -1
 		std::vector<BodySource::Link> links;
 		std::vector<Point>            points;
 		std::vector<Vec3>             rest;  // where each point is in its mesh
@@ -103,6 +104,11 @@ namespace hs
 
 	// Joins seams, leaves out skin that lies under another layer and sorts the rest into patches.
 	Body MakeBody(const BodySource& a_source);
+
+	// The small bones of a face are often replaced, and an old one stays behind where he was. Any that
+	// is further from its place on the head than a face can stretch is put back there.
+	// Returns how many were.
+	int HoldFace(const Body& a_body, std::vector<BonePose>& a_bones);
 
 	// The closest spot of a triangle to a point; a_w: how much of each corner.
 	Vec3 ClosestOn(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c, float (&a_w)[3]);

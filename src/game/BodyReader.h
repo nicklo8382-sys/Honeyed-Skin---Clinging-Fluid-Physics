@@ -15,8 +15,16 @@ namespace hs::BodyReader
 			std::uint32_t                 count = 0;                      // points in the mesh
 			std::vector<std::array<std::uint32_t, 2>> points;             // in the body, and in the mesh
 		};
+		struct Mesh  // where the skin came from, to notice when the game swaps it for a new copy
+		{
+			RE::NiPointer<RE::BSGeometry>             geom;
+			std::string                               name;
+			std::uint32_t                             count = 0;
+			std::vector<std::array<std::uint32_t, 2>> bones;  // the ones it was first to use: in the body, and in the mesh
+		};
 		Body                                       body;
 		std::vector<RE::NiPointer<RE::NiAVObject>> nodes;
+		std::vector<Mesh>                          meshes;
 		std::vector<Face>                          faces;
 		std::uint32_t                              serial = 0;
 	};
@@ -28,8 +36,12 @@ namespace hs::BodyReader
 	// a_ours: geometry of our own, to leave out.
 	void Check(RE::NiAVObject* a_root, const RE::BSGeometry* a_ours);
 
+	// Once a frame, same thread. When the game has made his face or body anew, finds the new bones, which
+	// carry on where the old ones were. a_new: the bones that changed.
+	void Follow(Ready& a_ready, RE::NiAVObject* a_root, const RE::BSGeometry* a_ours, std::vector<std::uint32_t>& a_new);
+
 	void Forget();  // read again at the next check
 
 	// The latest body, or null while there is none yet.
-	std::shared_ptr<const Ready> Latest();
+	std::shared_ptr<Ready> Latest();
 }

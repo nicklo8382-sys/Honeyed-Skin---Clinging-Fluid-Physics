@@ -1,22 +1,19 @@
-HONEYED SKIN 0.3.5 - liquid touches his real skin        (changes since 0.3.4)
+HONEYED SKIN 0.3.6 - no more invisible collider at the face        (changes since 0.3.5)
 
 UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
   xmake.lua
   data\SKSE\Plugins\HoneyedSkin.ini
-  docs\DESIGN.md, TESTS.md
-  src\core\BodyShape.h, BodyShape.cpp, Contact.h, Contact.cpp, Strand.h, StrandTest.h, StrandTest.cpp
+  src\core\BodyShape.h, BodyShape.cpp, Contact.cpp
   src\game\main.cpp, BodyReader.h, BodyReader.cpp
   src\render\DrawTest.cpp
   src\ui\Menu.cpp
-  tests\body_test.cpp, mannequin.h
-All of them are needed: they only build together. The build workflow has not changed.
+The build workflow has not changed.
 
 THEN: put the built HoneyedSkin.zip in _Claude tools.
 
 WHAT CHANGED
-- The rounded shapes around each bone are gone. Liquid now touches the real skin, triangle by triangle,
-  bent by the bones the way the game bends it. This is for the ledge behind the neck, the clipping at the
-  shoulder and the chin, and strands that hung in the air from nose to chin.
-- It follows the face as it moves (expressions, open mouth), and his eyes are solid.
-- The drop on the hand starts beside the skin, 1 cm away. New slider: Distance from the hand (0 to 15 cm).
-- Splashes that land stretched out draw together into drops instead of lying there as little sticks.
+- His face hangs on small bones that the game often replaces. The mod kept following the old ones, which
+  stayed behind and stretched invisible skin through the air. It now checks them every frame, also during
+  scenes, and finds the new ones. Any face bone that still strays is put back on his head.
+- Clothes coming off during a scene are noticed too. The test starts again when that happens.
+- A thick string that lands in a heap draws together into a drop instead of lying there crumpled.

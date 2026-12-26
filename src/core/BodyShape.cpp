@@ -73,6 +73,33 @@ namespace hs
 		return Region::kTorso;
 	}
 
+	int HoldFace(const Body& body, std::vector<BonePose>& bones)
+	{
+		constexpr float stretch = 0.12f;  // m
+		int             put = 0;
+		for (std::size_t i = 0; i < bones.size() && i < body.heldBy.size(); ++i) {
+			const int h = body.heldBy[i];
+			if (h < 0) {
+				continue;
+			}
+			const auto &head = bones[static_cast<std::size_t>(h)], &headRest = body.bones[static_cast<std::size_t>(h)].rest, &rest = body.bones[i].rest;
+			const Vec3  at = head.Out(headRest.In(rest.at));
+			if (Length(bones[i].at - at) <= stretch * head.scale / headRest.scale) {
+				continue;
+			}
+			bones[i].at = at;
+			bones[i].scale = head.scale * rest.scale / headRest.scale;
+			for (int j = 0; j < 3; ++j) {
+				const Vec3 way = head.turn * headRest.turn.Back({ rest.turn.m[0][j], rest.turn.m[1][j], rest.turn.m[2][j] });
+				bones[i].turn.m[0][j] = way.x;
+				bones[i].turn.m[1][j] = way.y;
+				bones[i].turn.m[2][j] = way.z;
+			}
+			++put;
+		}
+		return put;
+	}
+
 	Vec3 ClosestOn(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c, float (&w)[3])
 	{
 		const Vec3  ab = b - a, ac = c - a, ap = p - a;
@@ -120,6 +147,28 @@ namespace hs
 		Body out;
 		out.bones = src.bones;
 		out.links = src.links;
+		out.heldBy.assign(out.bones.size(), -1);
+		{
+			const auto lower = [](std::string n) {
+				for (char& c : n) {
+					c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+				}
+				return n;
+			};
+			int head = -1;
+			for (std::size_t i = 0; i < out.bones.size(); ++i) {
+				const auto n = lower(out.bones[i].name);
+				head = n == "head" || n.find("[head]") != std::string::npos ? static_cast<int>(i) : head;
+			}
+			for (std::size_t i = 0; head >= 0 && i < out.bones.size(); ++i) {
+				const auto n = lower(out.bones[i].name);
+				const auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
+				const bool body_ = has("[neck]") || has("spine") || has("[spn") || has("clavicle") || has("arm") || has("breast");
+				if (static_cast<int>(i) != head && !body_ && Length(out.bones[i].rest.at - out.bones[static_cast<std::size_t>(head)].rest.at) < 0.2f) {
+					out.heldBy[i] = head;
+				}
+			}
+		}
 
 		// Points that share a place are one: texture seams split the skin on paper only.
 		std::vector<Body::Point> points;

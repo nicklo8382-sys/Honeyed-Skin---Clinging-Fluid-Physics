@@ -995,6 +995,11 @@ namespace hs
 		n = t.Segments();
 		t.move.assign(n + 1, Vec3{});
 		on = t.Touching();
+		// A strand that landed in a heap draws its ends in until it is one drop: folded up on itself it
+		// has no reason to stay a string.
+		float      extent;
+		const Vec3 centre_ = t.Middle(extent);
+		const bool heap = !t.held[0] && !t.held[1] && !t.feeding && !t.hangs && static_cast<std::size_t>(on) * 10 >= (n + 1) * 7 && extent < 0.36f * t.TotalLength();
 		for (std::size_t i = 0; i <= n; ++i) {
 			auto& c = t.touch[i];
 			if (c.shape < 0) {
@@ -1087,6 +1092,11 @@ namespace hs
 					away = l > 1e-5f ? away * (1 / l) : Cross(c.normal, { 0.6f, 0.8f, 0 }) * (side ? 1.0f : -1.0f);
 					want += away * (std::min)(0.15f, 12 * room);
 				}
+			}
+			if (heap) {
+				Vec3 in = centre_ - t.pos[i];
+				in = in - c.normal * Dot(in, c.normal);
+				want += in * (6 * (std::min)(1.0f, 0.05f / (std::max)(1e-4f, 6 * Length(in))));
 			}
 			const float ease = 1 - std::exp(-h * 3 * f.skin / (f.density * r * r));
 			c.slide += (want - c.slide) * ease;
