@@ -114,7 +114,16 @@ namespace hs
 		const auto at = static_cast<std::ptrdiff_t>(s);
 		pos.insert(pos.begin() + at + 1, (pos[s] + pos[s + 1]) * 0.5f);
 		vel.insert(vel.begin() + at + 1, (vel[s] + vel[s + 1]) * 0.5f);
-		touch.insert(touch.begin() + at + 1, Touch{});
+		Touch between;
+		if (touch[s].shape >= 0 && touch[s].shape == touch[s + 1].shape) {
+			// Between two points that lie on skin: this one lies there too, instead of dropping on to it.
+			const Touch& b = touch[s + 1];
+			between = touch[s];
+			between.local = (between.local + b.local) * 0.5f;
+			between.slide = (between.slide + b.slide) * 0.5f;
+			between.carry = (between.carry + b.carry) * 0.5f;
+		}
+		touch.insert(touch.begin() + at + 1, between);
 		for (auto* v : { &len, &rest, &volume }) {
 			const float half = (*v)[s] * 0.5f;
 			(*v)[s] = half;
@@ -127,6 +136,63 @@ namespace hs
 		const Quat q = rot[s];
 		rot.insert(rot.begin() + at, q);
 	}
+	float Thread::BallRadius() const { return std::cbrt(TotalVolume() * 3 / (4 * kPi)); }
+
+	Vec3 Thread::Middle(float& extent) const
+	{
+		Vec3  c;
+		float all = 0;
+		for (std::size_t s = 0; s < volume.size(); ++s) {
+			c += (pos[s] + pos[s + 1]) * (0.5f * volume[s]);
+			all += volume[s];
+		}
+		c = c * (1 / (std::max)(1e-15f, all));
+		extent = 0;
+		for (const auto& p : pos) {
+			extent = (std::max)(extent, Length(p - c));
+		}
+		return c;
+	}
+
+	void Thread::Straighten()
+	{
+		for (std::size_t s = 0; s < rot.size(); ++s) {
+			const Vec3 d = pos[s + 1] - pos[s];
+			if (const float l = Length(d); l > 1e-7f) {
+				rot[s] = FromTo(kX, d * (1 / l));
+			}
+		}
+	}
+
+	void Thread::RoundOff()
+	{
+		float       extent;
+		const Vec3  c = Middle(extent);
+		const float all = TotalVolume(), r = BallRadius();
+		Vec3        way{ 0, 0, -1 };
+		float       furthest = 1e-5f;
+		for (const auto& p : pos) {
+			if (const float l = Length(p - c); l > furthest) {
+				furthest = l;
+				way = (p - c) * (1 / l);
+			}
+		}
+		Vec3 v;
+		for (std::size_t s = 0; s < volume.size(); ++s) {
+			v += (vel[s] + vel[s + 1]) * (0.5f * volume[s] / all);
+		}
+		const float half = std::clamp(extent, 0.6f * r, 1.3f * r);
+		pos = { c - way * half, c, c + way * half };
+		vel.assign(3, v);
+		touch.assign(3, Touch{});
+		rot.assign(2, FromTo(kX, way));
+		len.assign(2, half);
+		rest = len;
+		volume.assign(2, 0.5f * all);
+		pull.assign(2, 0.0f);
+		rate.assign(2, 0.0f);
+	}
+
 	void Thread::DropFirst()
 	{
 		pos.erase(pos.begin());
@@ -211,9 +277,11 @@ namespace hs
 		if (n == 0) {
 			return;
 		}
-		static thread_local std::vector<float> kss, kbt, mass, diag, off, mu, start;
+		static thread_local std::vector<float>  kss, kbt, mass, off, mu, start;
+		static thread_local std::vector<double> own, pivot;
+		static thread_local std::vector<std::array<double, 3>> sum;
 		static thread_local std::vector<Quat>  rest;
-		static thread_local std::vector<Vec3>  y, dx, rhs;
+		static thread_local std::vector<Vec3>  y, dx;
 		kss.resize(n);
 		mu.resize(n);
 		start.resize(n);
@@ -222,9 +290,10 @@ namespace hs
 		mass.assign(n + 1, 0.0f);
 		y.resize(n + 1);
 		dx.resize(n + 1);
-		diag.resize(n + 1);
+		own.resize(n + 1);
+		pivot.resize(n + 1);
+		sum.resize(n + 1);
 		off.resize(n + 1);
-		rhs.resize(n + 1);
 
 		// Viscous thread: the shape it has now is its rest shape, so it only resists CHANGE.
 		for (std::size_t s = 0; s < n; ++s) {
@@ -311,46 +380,62 @@ namespace hs
 		for (int p = 0; p < passes; ++p) {
 			if (how == Positions::kExact) {
 				// With the orientations fixed, positions are a linear chain: solve it in one sweep.
+				// own: what holds a point apart from the points it is solved with.
 				for (std::size_t i = 0; i <= n; ++i) {
+					auto& r = sum[i];
+					off[i] = 0;
 					if (fixed(i)) {
-						diag[i] = 1;
-						rhs[i] = dx[i];
-						off[i] = 0;
+						own[i] = 1;
+						r = { dx[i].x, dx[i].y, dx[i].z };
 						continue;
 					}
-					diag[i] = mass[i] * ih2;
-					rhs[i] = y[i] * (mass[i] * ih2);
-					off[i] = 0;
-					if (i < n) {
-						const float w = kss[i] / (t.len[i] * t.len[i]);
-						const Vec3  c = (t.pos[i + 1] - t.pos[i]) - Rotate(t.rot[i], kX) * t.len[i];
-						diag[i] += w;
-						rhs[i] += c * w;
-						if (fixed(i + 1)) {
-							rhs[i] += dx[i + 1] * w;
-						} else {
-							off[i] = -w;
+					const double heavy = static_cast<double>(mass[i]) * ih2;
+					own[i] = heavy;
+					r = { y[i].x * heavy, y[i].y * heavy, y[i].z * heavy };
+					const auto join = [&](std::size_t s, std::size_t o, float sign) {
+						const double w = kss[s] / (static_cast<double>(t.len[s]) * t.len[s]);
+						const Vec3   c = ((t.pos[s + 1] - t.pos[s]) - Rotate(t.rot[s], kX) * t.len[s]) * sign;
+						r[0] += c.x * w;
+						r[1] += c.y * w;
+						r[2] += c.z * w;
+						if (fixed(o)) {
+							own[i] += w;
+							r[0] += dx[o].x * w;
+							r[1] += dx[o].y * w;
+							r[2] += dx[o].z * w;
+						} else if (o > i) {
+							off[i] = static_cast<float>(-w);
 						}
+					};
+					if (i < n) {
+						join(i, i + 1, 1);
 					}
 					if (i > 0) {
-						const float w = kss[i - 1] / (t.len[i - 1] * t.len[i - 1]);
-						const Vec3  c = (t.pos[i] - t.pos[i - 1]) - Rotate(t.rot[i - 1], kX) * t.len[i - 1];
-						diag[i] += w;
-						rhs[i] += c * -w;
-						if (fixed(i - 1)) {
-							rhs[i] += dx[i - 1] * w;
-						}
+						join(i - 1, i - 1, -1);
 					}
 				}
-				for (std::size_t i = 1; i <= n; ++i) {
-					const float low = off[i - 1];  // symmetric; 0 next to a fixed point
-					const float m = low / diag[i - 1];
-					diag[i] -= m * off[i - 1];
-					rhs[i] += rhs[i - 1] * -m;
+				// A crumpled thick thread has springs millions of times stronger than its weight. Taking
+				// one from the other in the usual sweep leaves nothing, or less than nothing, so this
+				// follows what is left over (`extra`) by adding only, which can never reach zero.
+				double extra = own[0];
+				for (std::size_t i = 0; i <= n; ++i) {
+					const double w = i < n ? -static_cast<double>(off[i]) : 0.0;
+					pivot[i] = extra + w;
+					if (i < n) {
+						const double m = w / pivot[i];
+						sum[i + 1][0] += sum[i][0] * m;
+						sum[i + 1][1] += sum[i][1] * m;
+						sum[i + 1][2] += sum[i][2] * m;
+						extra = own[i + 1] + extra * m;
+					}
 				}
-				dx[n] = rhs[n] * (1 / diag[n]);
-				for (std::size_t i = n; i-- > 0;) {
-					dx[i] = (rhs[i] + dx[i + 1] * -off[i]) * (1 / diag[i]);
+				double last[3] = { 0, 0, 0 };
+				for (std::size_t i = n + 1; i-- > 0;) {
+					const double w = i < n ? -static_cast<double>(off[i]) : 0.0;
+					for (int k = 0; k < 3; ++k) {
+						last[k] = (sum[i][k] + last[k] * w) / pivot[i];
+					}
+					dx[i] = { static_cast<float>(last[0]), static_cast<float>(last[1]), static_cast<float>(last[2]) };
 				}
 			} else {
 				// "iterateVertVBD" in the original.
@@ -384,7 +469,10 @@ namespace hs
 		const float keep = (std::max)(0.0f, 1 - f.drag * h);
 		const float furthest = kFastest * h;
 		for (std::size_t i = 0; i <= n; ++i) {
-			if (const float d = Length(dx[i]); !fixed(i) && d > furthest) {
+			if (const float d = Length(dx[i]); !(d < 100.0f)) {
+				dx[i] = {};  // not a usable number: stay put rather than spread it
+				t.vel[i] = {};
+			} else if (!fixed(i) && d > furthest) {
 				dx[i] = dx[i] * (furthest / d);
 			}
 			t.vel[i] = dx[i] * (fixed(i) ? 1 / h : keep / h);
@@ -405,6 +493,9 @@ namespace hs
 
 	void Drain(Thread& t, const Fluid& f, const Vec3& g, float h)
 	{
+		if (t.bead) {
+			return;
+		}
 		const std::size_t n = t.Segments();
 		if (n < 2) {
 			return;
@@ -444,6 +535,9 @@ namespace hs
 
 	void Remesh(Thread& t, float shortest)
 	{
+		if (t.bead) {
+			return;
+		}
 		const float longest = (std::max)(2.2f * shortest, 1.6f * t.TotalLength() / kMaxSegments);
 		for (std::size_t s = 0; s < t.Segments(); ++s) {
 			if (t.len[s] <= longest || t.Segments() >= kMaxSegments) {
@@ -501,6 +595,9 @@ namespace hs
 
 	int Snap(Thread& t, const Fluid& f, std::vector<Thread>& out)
 	{
+		if (t.bead) {
+			return 0;
+		}
 		// One break at a time, at the thinnest place: its neighbours get its liquid.
 		std::size_t at = t.Segments();
 		// Never more than half of what this piece usually measures, or a thick setting shreds it at once.

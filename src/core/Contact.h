@@ -83,7 +83,11 @@ namespace hs
 		int                steps = 1;
 
 		const Pose& At(int a_shape, int a_when) const { return poses[static_cast<std::size_t>(a_shape * (steps + 1) + a_when)]; }
-		int         Nearest(const Vec3& a_p, int a_when, const std::vector<int>& a_some, float& a_d, Vec3& a_n) const;
+		int         Nearest(const Vec3& a_p, int a_when, const std::vector<int>& a_some, float& a_d, Vec3& a_n, Vec3* a_smooth = nullptr, float a_blend = 0) const;
+		// Moves a point to a height above the skin along a_way. False if there is no skin close by.
+		bool        Rest(Vec3& a_p, const Vec3& a_way, float a_height, int a_when, const std::vector<int>& a_some, int& a_shape) const;
+		// A drop on skin moves as one. False if it is no drop, or hangs too heavy and has to stretch.
+		bool        CarryBead(Thread& a_t, const Fluid& a_f, const Vec3& a_gravity, int a_step, float a_h, const std::vector<int>& a_some) const;
 		void        Around(const Thread& a_t, std::vector<int>& a_out) const;
 	};
 }

@@ -27,7 +27,7 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
-	SKSE::log::info("test bench: Honeyed Skin 0.3.0, game {}", REL::Module::get().version().string("."sv));
+	SKSE::log::info("test bench: Honeyed Skin 0.3.2, game {}", REL::Module::get().version().string("."sv));
 
 	const auto* messaging = SKSE::GetMessagingInterface();
 	if (!messaging || !messaging->RegisterListener(OnMessage)) {

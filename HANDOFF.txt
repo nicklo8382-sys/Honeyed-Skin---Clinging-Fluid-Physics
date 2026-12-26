@@ -1,16 +1,13 @@
-HONEYED SKIN 0.2.1 - strand look and test bench        (changes since 0.2.0)
+HONEYED SKIN 0.3.2 - drops behave, crash fix        (changes since 0.3.0; replaces 0.3.1)
 
 UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
-  README.md, xmake.lua
-  docs\TESTS.md                                  (new)
+  xmake.lua
   data\SKSE\Plugins\HoneyedSkin.ini
-  data\meshes\HoneyedSkin\TestTube.nif
-  src\core\Strand.h, Strand.cpp, StrandTest.h, StrandTest.cpp, TubeMesh.cpp
+  src\core\Strand.h, Strand.cpp, Contact.h, Contact.cpp, BodyShape.h, BodyShape.cpp, TubeMesh.cpp
   src\game\main.cpp
   src\render\DrawTest.cpp
-  src\ui\Menu.h, Menu.cpp
-  tests\strand_test.cpp, tube_test.cpp
-  tools\make_test_mesh.py
+  src\ui\Menu.cpp
+  tests\strand_test.cpp
 The build workflow has not changed.
 
 THEN: put the built HoneyedSkin.zip in _Claude tools.

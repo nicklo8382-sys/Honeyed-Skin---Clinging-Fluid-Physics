@@ -103,39 +103,414 @@ namespace hs
 		}
 	}
 
-	int Bodies::Nearest(const Vec3& p, int when, const std::vector<int>& some, float& d, Vec3& n) const
+	int Bodies::Nearest(const Vec3& p, int when, const std::vector<int>& some, float& d, Vec3& n, Vec3* smooth, float a_blend) const
 	{
-		int best = -1;
+		// The shapes of two bones meet in small ledges that are not on the real skin. The smooth
+		// direction blends the shapes that are about as close, so nothing catches on those.
+		// With a_blend, the size of a drop, both walls of a groove count: what pushes it across the
+		// groove cancels out, so it settles there instead of going back and forth.
+		const bool  walls = a_blend > 0;
+		const float blend = (std::max)(0.003f, a_blend);
+		constexpr int   most = 12;
+		struct Found
+		{
+			float d;
+			Vec3  n;
+		};
+		Found found[most];
+		int   count = 0, best = -1;
 		d = 1e9f;
 		for (const int i : some) {
 			const auto& s = shapes[static_cast<std::size_t>(i)];
 			const Pose& pose = At(i, when);
 			const Vec3  off = p - pose.mid;
-			const float room = s.form->reach * s.now.scale + (std::max)(0.0f, (std::min)(d, 1.0f));
+			const float room = s.form->reach * s.now.scale + (std::max)(0.0f, (std::min)(d, 1.0f)) + (smooth ? 3 * blend : 0.0f);
 			if (Dot(off, off) > room * room) {
 				continue;
 			}
 			Vec3        out;
 			const float here = Distance(pose, *s.form, p, out);
+			if (smooth && here < d + 3 * blend) {
+				if (count == most) {
+					int worst = 0;
+					for (int k = 1; k < most; ++k) {
+						worst = found[k].d > found[worst].d ? k : worst;
+					}
+					if (here < found[worst].d) {
+						found[worst] = { here, out };
+					}
+				} else {
+					found[count++] = { here, out };
+				}
+			}
 			if (here < d) {
 				d = here;
 				n = out;
 				best = i;
 			}
 		}
+		if (smooth) {
+			Vec3 sum;
+			for (int k = 0; k < count; ++k) {
+				const float same = walls ? 1.0f : Dot(found[k].n, n);  // not the other side of a gap
+				if (same > 0 && found[k].d < d + 3 * blend) {
+					sum += found[k].n * (same * std::exp((d - found[k].d) / blend));
+				}
+			}
+			const float l = Length(sum);
+			*smooth = l > (walls ? 0.25f : 1e-4f) ? sum * (1 / l) : n;
+		}
 		return best;
+	}
+
+	bool Bodies::Rest(Vec3& p, const Vec3& way, float height, int when, const std::vector<int>& some, int& shape) const
+	{
+		for (int k = 0; k < 3; ++k) {
+			float     d;
+			Vec3      n;
+			const int found = Nearest(p, when, some, d, n);
+			if (found < 0 || d > 0.02f) {
+				return false;
+			}
+			shape = found;
+			if (std::abs(d - height) < 0.0002f) {
+				break;
+			}
+			const float along = Dot(way, n);
+			if (along < 0.3f) {
+				p += n * (height - d);  // that way leads along the skin or into it: straight out instead
+			} else {
+				p += way * ((height - d) / (std::max)(0.5f, along));
+			}
+		}
+		// Never left inside.
+		for (int k = 0; k < 3; ++k) {
+			float     d;
+			Vec3      n;
+			const int found = Nearest(p, when, some, d, n);
+			if (found < 0 || d > -0.0005f) {
+				break;
+			}
+			shape = found;
+			p += n * (height - d);
+		}
+		return true;
+	}
+
+	bool Bodies::CarryBead(Thread& t, const Fluid& f, const Vec3& g, int step, float h, const std::vector<int>& some) const
+	{
+		if (t.held[0] || t.held[1] || t.feeding || some.empty()) {
+			return false;
+		}
+		float       extent;
+		const Vec3  middle = t.Middle(extent);
+		const float big = t.BallRadius();
+		if (t.hangs && !t.bead) {
+			// A string does not grab the skin right beside the spot it hangs from.
+			for (const auto& k : t.touch) {
+				if (k.shape < 0 || k.shape >= static_cast<int>(shapes.size())) {
+					continue;
+				}
+				const Vec3 root = At(k.shape, step).ToWorld(k.local);
+				for (std::size_t i = 0; i < t.touch.size(); ++i) {
+					if (t.touch[i].shape < 0 && Length(t.pos[i] - root) < 4 * big) {
+						t.touch[i].wait = kPatience;
+					}
+				}
+			}
+		}
+		if (!(extent < (t.bead ? 3.0f : 1.8f) * big)) {
+			return false;
+		}
+		Touch c;
+		float closest = 1e9f, holding = 0;
+		Vec3  slide;
+		for (std::size_t i = 0; i < t.touch.size(); ++i) {
+			const auto& k = t.touch[i];
+			if (k.wait > 0 && !t.hangs) {
+				return false;  // just let go
+			}
+			if (k.shape < 0) {
+				continue;
+			}
+			if (k.shape >= static_cast<int>(shapes.size())) {
+				return false;
+			}
+			slide += k.slide;
+			++holding;
+			if (const float l = Length(t.pos[i] - middle); l < closest) {
+				closest = l;
+				c = k;
+			}
+		}
+		if (holding == 0) {
+			return false;
+		}
+		c.slide = slide * (1 / holding);
+		const bool sags = t.bead && t.hangs;  // still a drop, drawn out from the point it hangs by
+		if (sags) {
+			c = t.touch[0];
+		}
+
+		const auto& s = shapes[static_cast<std::size_t>(c.shape)];
+		const Vec3  start = sags ? t.pos[0] : t.bead ? t.pos[1] : middle;
+		if (!t.bead) {
+			c.local = At(c.shape, step).ToLocal(middle);
+		}
+		const Vec3 carried = At(c.shape, step + 1).ToWorld(c.local);
+		const Vec3 speed = (carried - start) * (1 / h);
+		const Vec3 jolt = (speed - c.carry) * (0.25f / h);
+		c.carry += (speed - c.carry) * 0.25f;
+
+		// Which way is out, as something of this size feels it.
+		Vec3  out;
+		float d;
+		{
+			Vec3 n, first;
+			if (Nearest(carried, step + 1, some, d, n, &first, 0.3f * big) < 0 || d > 0.02f + big) {
+				return false;
+			}
+			const Vec3 x = [&] {
+				const Vec3 v = Cross(first, std::abs(first.z) < 0.8f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 });
+				return v * (1 / Length(v));
+			}();
+			const Vec3 y = Cross(first, x);
+			out = first;
+			for (const Vec3& side : { x, y, x * -1.0f, y * -1.0f }) {
+				Vec3  around;
+				float gap;
+				if (Nearest(carried + side * (0.8f * big), step + 1, some, gap, n, &around, 0.3f * big) >= 0 && std::abs(gap - d) < 1.5f * big) {
+					out += around * 0.7f;
+				}
+			}
+			const float sure = Length(out);
+			out = sure > 0.5f ? out * (1 / sure) : t.bead ? c.normal : first;
+			// It rolls over a corner instead of flipping to the other side of it.
+			if (t.bead) {
+				out = c.normal + (out - c.normal) * (1 - std::exp(-h / 0.03f));
+				out = out * (1 / (std::max)(1e-4f, Length(out)));
+			}
+		}
+
+		const float m = f.density * t.TotalVolume();
+		const float area = 3.8f * big * big;
+		const Vec3  force = g * m;
+		const float weight = Dot(force, out);
+		const float fling = Fling(s.region) * m * (std::max)(0.0f, -Dot(jolt, out));
+		// Kept a little below its limit when it settles, so it does not switch back and forth.
+		if (weight + fling > f.grip * area * (t.hangs ? 0.5f : t.bead ? 1.0f : 0.8f)) {
+			if (t.hangs && !t.bead) {
+				for (auto& k : t.touch) {
+					if (k.shape < 0) {
+						k.wait = kPatience;  // what hangs is not drawn back on to the skin
+					}
+				}
+				return false;
+			}
+			// It sags from one point and is drawn out by its weight. Until it is a real string it is
+			// moved as a whole: so short and fat a string would only thrash about.
+			const float pull = Length(g);
+			const Vec3  down = pull > 0 ? g * (1 / pull) : out;
+			if (!t.hangs) {
+				if (!t.bead) {
+					t.RoundOff();
+				}
+				t.bead = t.hangs = true;
+				t.volume[0] = 0.4f * t.TotalVolume();
+				t.volume[1] = t.volume[0] * 1.5f;
+			}
+			const Vec3 want = (force - out * weight) * (0.2f * big / (3 * f.skin * area));
+			c.slide += (want - c.slide) * (1 - std::exp(-h / 0.05f));
+			c.slide = c.slide - out * Dot(c.slide, out);
+			c.normal = out;
+			c.grown = (std::min)(1.0f, c.grown + h / 0.15f);
+			Vec3 root = carried + c.slide * h;
+			int  shape = c.shape;
+			Rest(root, out, kSit * big, step + 1, some, shape);
+			root = carried + (root - carried) * (std::min)(1.0f, 0.12f * h / (std::max)(1e-9f, Length(root - carried)));
+
+			// The tip follows what it hangs from a little late, and swings back under it.
+			const Vec3  hung = t.pos[2] - t.pos[0];
+			const float was = (std::max)(0.3f * big, Length(hung));
+			Vec3        way = hung * (1 / (std::max)(1e-6f, Length(hung))) - c.carry * (h / was) * 0.5f;
+			const Vec3  to = Dot(down, out) > 0.1f ? down : out * 0.5f + down;
+			way += (to - way) * (1 - std::exp(-h / 0.08f));
+			way = way * (1 / (std::max)(1e-4f, Length(way)));
+			const float speedUp = std::clamp(f.density * pull * was / (3 * f.viscosity), 0.7f, 8.0f);
+			const float length_ = was * (1 + h * speedUp);
+			t.move.assign(3, Vec3{});
+			for (int i = 0; i < 3; ++i) {
+				const auto at = static_cast<std::size_t>(i);
+				Vec3       p = root + way * (0.5f * length_ * static_cast<float>(i));
+				for (int again = 0; i > 0 && again < 2; ++again) {
+					float gap;
+					Vec3  n;
+					const float room = 0.2f * big * static_cast<float>(i);
+					if (Nearest(p, step + 1, some, gap, n) < 0 || gap > room) {
+						break;
+					}
+					p += n * (room - gap);
+				}
+				const Vec3 base = t.pos[at] + c.carry * h;
+				if (const float l = Length(p - base); l > kFastest * h) {
+					p = base + (p - base) * (kFastest * h / l);
+				}
+				auto& k = t.touch[at];
+				k = c;
+				k.shape = shape;
+				k.local = At(shape, step + 1).ToLocal(p);
+				k.grown = i == 0 ? c.grown : 0.0f;
+				t.move[at] = p - t.pos[at];
+			}
+			if (length_ > 3.0f * big) {
+				t.bead = false;  // a string from here on
+				for (int i = 1; i < 3; ++i) {
+					const auto at = static_cast<std::size_t>(i);
+					t.touch[at] = {};
+					t.touch[at].wait = kPatience;
+					t.vel[at] = t.move[at] * (1 / h);
+				}
+				for (std::size_t k = 0; k < 2; ++k) {
+					t.len[k] = (std::max)(1e-4f, Length(t.pos[k + 1] - t.pos[k]));
+				}
+				t.rest = t.len;
+				t.pull.assign(2, 0.0f);
+				t.rate.assign(2, 0.0f);
+				t.Straighten();
+			}
+			return true;
+		}
+		t.hangs = false;
+
+		Vec3 want = (force - out * weight) * (big / (3 * f.skin * area));
+		if (const float w = Length(want); w > kFastest) {
+			want = want * (kFastest / w);
+		}
+		c.slide += (want - c.slide) * (1 - std::exp(-h * 3 * f.skin / (f.density * big * big)));
+		c.slide = c.slide - out * Dot(c.slide, out);
+
+		if (!t.bead) {
+			t.RoundOff();
+			t.bead = true;
+			c.grown = 0;
+		}
+		const float r = t.PointRadius(1), height = kSit * r;
+		c.grown = (std::min)(1.0f, c.grown + h / 0.15f);
+		Vec3 centre = carried + c.slide * h;
+		int  shape = c.shape;
+		if (!Rest(centre, out, height, step + 1, some, shape)) {
+			t.bead = false;
+			for (auto& k : t.touch) {
+				k = {};
+				k.wait = kPatience;
+			}
+			return false;
+		}
+		const auto limit = [&](const Vec3& p, const Vec3& base) {
+			const Vec3  shift = p - base;
+			const float l = Length(shift);
+			return l > kFastest * h ? base + shift * (kFastest * h / l) : p;
+		};
+		{
+			// Up or down on to the skin gently: a step in the shapes, or its own landing, is no jump.
+			const Vec3  at = carried + c.slide * h, shift = centre - at;
+			const float l = Length(shift);
+			const float deep = 1 + (std::max)(0.0f, -d) / 0.002f;  // the deeper it is, the quicker
+			const float part = 1 - std::exp(-h * deep * deep / 0.04f);
+			const float most = (std::min)(kFastest, 0.12f * deep * deep) * h;
+			centre = at + shift * (std::min)(part, most / (std::max)(1e-9f, l));
+		}
+
+		// It points the way it runs, and gets longer the faster it goes.
+		Vec3 way = t.pos[2] - t.pos[0];
+		way = way - out * Dot(way, out);
+		const float quick = Length(c.slide);
+		if (const float l = Length(way); l > 0.1f * big) {
+			way = way * (1 / l);
+		} else {
+			way = quick > 1e-4f ? c.slide * (1 / quick) : Cross(out, std::abs(out.x) < 0.8f ? Vec3{ 1, 0, 0 } : Vec3{ 0, 1, 0 });
+			way = way * (1 / Length(way));
+		}
+		if (quick > 0.002f) {
+			const Vec3 to = c.slide * ((Dot(c.slide, way) < 0 ? -1.0f : 1.0f) / quick);
+			way += (to - way) * (1 - std::exp(-h * (std::min)(8.0f, 200 * quick)));
+			way = way * (1 / Length(way));
+		}
+		const float was = 0.5f * Length(t.pos[2] - t.pos[0]);
+		const float half = was + (big * (0.5f + (std::min)(0.6f, 10 * quick)) - was) * (1 - std::exp(-h * 8));
+
+		const float even = 0.05f * (t.volume[0] - t.volume[1]);
+		t.volume[0] -= even;
+		t.volume[1] += even;
+		t.move.assign(3, Vec3{});
+		c.normal = out;
+		for (int i = 0; i < 3; ++i) {
+			Vec3 p = centre + way * (half * static_cast<float>(i - 1));
+			int  on = shape;
+			if (i != 1) {
+				Vec3 q = p;
+				if (Rest(q, out, height, step + 1, some, on)) {
+					// Over an edge the end stays with the drop instead of reaching down the other side.
+					const Vec3  shift = q - p;
+					const float l = Length(shift);
+					p = l > 0.7f * big ? p + shift * (0.7f * big / l) : q;
+				} else {
+					on = shape;
+				}
+				p = limit(p, t.pos[static_cast<std::size_t>(i)] + c.carry * h);
+				float gap;
+				Vec3  n;
+				if (Nearest(p, step + 1, some, gap, n) >= 0 && gap < -0.001f) {
+					p = centre + (q - centre) * (std::min)(1.0f, 0.5f * big / (std::max)(1e-6f, Length(q - centre)));
+					if (Nearest(p, step + 1, some, gap, n) >= 0 && gap < 0) {
+						p = p - n * gap;
+					}
+				}
+			}
+			auto& k = t.touch[static_cast<std::size_t>(i)];
+			k = c;
+			k.shape = on;
+			k.local = At(on, step + 1).ToLocal(p);
+			t.move[static_cast<std::size_t>(i)] = p - t.pos[static_cast<std::size_t>(i)];
+		}
+		return true;
 	}
 
 	void Bodies::Carry(Thread& t, const Fluid& f, const Vec3& g, int step, float h, ContactStats& stats) const
 	{
-		const std::size_t n = t.Segments();
+		std::size_t n = t.Segments();
 		t.move.assign(n + 1, Vec3{});
 		int on = t.Touching();
 		if (on == 0) {
+			t.bead = t.hangs = false;
+			// A loose drop that has crumpled up in the air is a plain drop again.
+			if (n > 3 && !t.held[0] && !t.held[1] && !t.feeding) {
+				float extent;
+				t.Middle(extent);
+				if (extent < 1.3f * t.BallRadius()) {
+					const auto old = t.touch;
+					int        wait = 0;
+					for (const auto& k : old) {
+						wait = (std::max)(wait, k.wait);
+					}
+					t.RoundOff();
+					for (auto& k : t.touch) {
+						k.wait = wait;
+					}
+					t.move.assign(t.pos.size(), Vec3{});
+				}
+			}
 			return;
 		}
 		static thread_local std::vector<int> some;
 		Around(t, some);
+		if (CarryBead(t, f, g, step, h, some)) {
+			return;
+		}
+		t.bead = false;
+		n = t.Segments();
+		t.move.assign(n + 1, Vec3{});
+		on = t.Touching();
 		for (std::size_t i = 0; i <= n; ++i) {
 			auto& c = t.touch[i];
 			if (c.shape < 0) {
@@ -192,6 +567,9 @@ namespace hs
 			if (const float w = Length(want); w > kFastest) {
 				want = want * (kFastest / w);
 			}
+			if (t.hangs) {
+				want = want * 0.2f;  // what swings from it does not drag the spot it hangs from about
+			}
 			// Surface tension pulls a crooked strand straight along the skin, and a fat short one apart.
 			const float quick = (std::min)(8.0f, (std::max)(0.02f, f.surfaceTension) / (f.skin * (std::max)(5e-4f, r)));
 			if (i > 0 && i < n) {
@@ -220,14 +598,15 @@ namespace hs
 			Vec3      p = carried + c.slide * h;
 			float     d;
 			Vec3      normal;
-			const int near_ = Nearest(p, step + 1, some, d, normal);
+			Vec3      smooth;
+			const int near_ = Nearest(p, step + 1, some, d, normal, &smooth);
 			if (near_ < 0 || d > 0.02f) {
 				c = {};  // slid off an edge
 				c.wait = kPatience;
 				--on;
 				continue;
 			}
-			p = p - normal * (d - kSit * r);
+			p = p - smooth * ((d - kSit * r) / (std::max)(0.5f, Dot(smooth, normal)));
 			float     d2;
 			Vec3      normal2;
 			if (Nearest(p, step + 1, some, d2, normal2) >= 0 && d2 < 0) {
@@ -240,7 +619,9 @@ namespace hs
 				p = carried + shift;
 			}
 			c.shape = near_;
-			c.normal = normal;
+			c.normal += (smooth - c.normal) * (1 - std::exp(-h / 0.03f));
+			const float straight = Length(c.normal);
+			c.normal = straight > 0.1f ? c.normal * (1 / straight) : smooth;
 			c.local = At(near_, step + 1).ToLocal(p);
 			t.move[i] = p - t.pos[i];
 		}

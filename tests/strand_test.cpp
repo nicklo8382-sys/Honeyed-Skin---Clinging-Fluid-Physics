@@ -188,7 +188,34 @@ int main()
 		}
 		Check("ends in one place", std::isfinite(t.TotalVolume()) && std::isfinite(t.pos[1].x) && std::isfinite(reach), F("volume %.2f ml, reach %.2f m", t.TotalVolume() * 1e6f, reach));
 	}
-	// 7. Cost: a full 32-segment strand, 2 steps a frame.
+	// 7. Crumpled thick strands. The first game crash came from here: one in tens of thousands broke.
+	{
+		std::uint32_t seed = 12345;
+		const auto    u = [&] {
+			seed = seed * 1664525u + 1013904223u;
+			return static_cast<float>(seed >> 8) / 8388608.0f - 1.0f;
+		};
+		int broken = 0;
+		for (int k = 0; k < 200000; ++k) {
+			const std::size_t n = 2 + static_cast<std::size_t>(k % 10);
+			const Vec3        o{ 20.9f, 14.4f, 1.9f };
+			Thread            t = MakeThread(o, o + Vec3{ n * 1e-4f, 0, 0 }, 1e-7f * n, n);
+			t.held[0] = t.held[1] = false;
+			for (auto& p : t.pos) {
+				p += Vec3{ u(), u(), u() } * 1e-4f;
+			}
+			Fluid g = Plain();
+			g.viscosity = 5000;
+			Step(t, g, { {}, {} }, kDown, 1 / 120.0f, 2);
+			bool bad = false;
+			for (const auto& v : t.vel) {
+				bad |= !(Length(v) < 3);
+			}
+			broken += bad;
+		}
+		Check("crumpled thick strands", broken == 0, F("%d of 200000 broke", broken));
+	}
+	// 8. Cost: a full 32-segment strand, 2 steps a frame.
 	{
 		Thread     t = Even({ 0, 0, 1 }, { 0.4f, 0, 1 }, 0.001f, 32);
 		const Vec3 ends[2] = { { 0, 0, 1 }, { 0.4f, 0, 1 } };

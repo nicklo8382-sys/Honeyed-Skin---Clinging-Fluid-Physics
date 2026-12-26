@@ -2,8 +2,8 @@
 
 #include "core/Contact.h"
 
-#include <array>
 #include <string>
+#include <vector>
 
 // A body to touch, made from whatever body is really there: every bone gets a rounded shape that
 // follows the skin attached to it. No Skyrim code here. Units: metres.
@@ -31,15 +31,13 @@ namespace hs
 
 	struct BoneShape
 	{
-		static constexpr int kRows = 14;
-		static constexpr int kTurns = 20;
-
 		std::string name;
 		Region      region = Region::kTorso;
 		Vec3        centre, axis, side, other;  // in the bone's own space
 		float       from = 0, to = 0;           // ends along the axis
 		float       reach = 0;                  // of a ball around the centre that holds all of it
-		float       radius[kRows][kTurns]{};
+		int                rows = 0, turns = 0;     // as fine as the skin points allow: a face needs more than a thigh
+		std::vector<float> radius;                  // rows x turns
 		BonePose    pose;                       // in the pose the body was modelled in
 
 		void  Cell(const Vec3& a_local, int& a_row, int& a_turn) const;

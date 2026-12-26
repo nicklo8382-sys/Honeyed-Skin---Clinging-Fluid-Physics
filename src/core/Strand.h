@@ -70,6 +70,8 @@ namespace hs
 		int                source = -1;                 // the jet it comes from
 		bool               feeding = false;             // is that jet still adding to it
 		float              age = 0;
+		bool               bead = false;  // a drop sitting on skin: three points that move as one
+		bool               hangs = false;  // a drop too heavy for the skin it hangs from
 
 		std::size_t Segments() const { return len.size(); }
 		float       Radius(std::size_t s) const;  // from volume and length
@@ -82,6 +84,10 @@ namespace hs
 		void InsertPoint(std::size_t a_seg);                     // splits a segment in the middle
 		void DropFirst();                                        // removes the first point and segment
 		void DropLast();
+		void RoundOff();                                         // makes it a plain drop of two segments again
+		void Straighten();                                       // turns every segment's direction to where its points are
+		float BallRadius() const;                                // of a ball with all its liquid
+		Vec3  Middle(float& a_extent) const;                     // centre of its liquid, and the furthest point from it
 		void AddFirst(const Vec3& a_pos, const Vec3& a_vel, float a_volume);
 	};
 

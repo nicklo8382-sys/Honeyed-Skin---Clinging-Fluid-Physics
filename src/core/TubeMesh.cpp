@@ -72,6 +72,15 @@ namespace hs
 		for (std::size_t i = 0; i <= n; ++i) {
 			out[i] = t.PointRadius(i);
 		}
+		if (t.bead && !t.hangs && n == 2) {
+			// A drop running over skin: round in front, thin behind.
+			const float runs = std::clamp(Dot(t.touch[1].slide, Unit(t.pos[2] - t.pos[0], {})) / 0.012f, -1.0f, 1.0f);
+			const float r = out[1];
+			out[0] = r * (0.80f - 0.20f * runs);
+			out[2] = r * (0.80f + 0.20f * runs);
+			out[1] = r * (1.02f - 0.08f * std::abs(runs));
+			return;
+		}
 		// Rounds off single-point lumps. Only what is drawn: the liquid itself is not touched.
 		float before = out[0];
 		for (std::size_t i = 1; i < n; ++i) {

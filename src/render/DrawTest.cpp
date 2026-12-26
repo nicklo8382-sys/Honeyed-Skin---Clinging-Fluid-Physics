@@ -62,6 +62,8 @@ namespace hs::DrawTest
 		RE::NiPoint3        g_origin;         // the strand's own zero, in the world
 		std::uint32_t       g_shownLong = kLong.tubes, g_shownShort = kShort.tubes;  // tubes the graphics card still shows
 		std::uint32_t       g_bodySerial = 0;
+		// Looking a bone up by name searches his whole skeleton, so each is looked up once a body.
+		std::vector<std::pair<const char*, RE::NiPointer<RE::NiAVObject>>> g_bones;
 		std::shared_ptr<const BodyReader::Ready> g_body;
 		double              g_runUs = 0.0, g_runWorst = 0.0;  // cost of the test run going on
 		std::uint64_t       g_runFrames = 0, g_runOver = 0;
@@ -115,6 +117,7 @@ namespace hs::DrawTest
 			const bool fresh = !g_body || g_body->serial != latest->serial;
 			if (fresh) {
 				g_body = latest;
+				g_bones.clear();
 				g_bodySerial = latest->serial;
 				g_test.shapes.assign(latest->forms.size(), {});
 				g_test.Restart();
@@ -136,6 +139,17 @@ namespace hs::DrawTest
 			return true;
 		}
 
+		RE::NiAVObject* Bone(RE::NiAVObject* a_root, const char* a_name)
+		{
+			for (const auto& [name, node] : g_bones) {
+				if (name == a_name) {
+					return node.get();
+				}
+			}
+			g_bones.emplace_back(a_name, RE::NiPointer<RE::NiAVObject>(a_root->GetObjectByName(a_name)));
+			return g_bones.back().second.get();
+		}
+
 		TestPlace Places(RE::NiAVObject* a_root, const Menu::Settings& a_set)
 		{
 			const auto& turn = a_root->world.rotate.entry;
@@ -143,7 +157,7 @@ namespace hs::DrawTest
 			const auto         base = a_root->world.translate;
 			const auto         ahead = front * (a_set.distance * kMetre);
 			const float        above = base.z + 128.0f * a_root->world.scale + a_set.height * kMetre;
-			const auto         bone = [&](const char* a_name) { return a_root->GetObjectByName(a_name); };
+			const auto         bone = [&](const char* a_name) { return Bone(a_root, a_name); };
 			const auto         at = [&](const char* a_name, const RE::NiPoint3& a_else) {
 				auto* node = bone(a_name);
 				return node ? node->world.translate : a_else;
@@ -160,8 +174,11 @@ namespace hs::DrawTest
 			p.forward = { front.x, front.y, front.z };
 			p.floor = FromWorld(base).z;
 
+			if (!UsesBody(a_set.test.kind)) {
+				return p;
+			}
 			const auto hand = g_hands[0]->world.translate;
-			p.hand = raised(hand, hand.z + 25.0f);
+			p.hand = raised(hand, hand.z + 7.0f);  // close, or the forearm catches it
 			const auto head = at("NPC Head [Head]", base + RE::NiPoint3{ 0, 0, 120 });
 			const auto neck = at("NPC Neck [Neck]", head);
 			const auto right = at("NPC R UpperArm [RUar]", neck), left = at("NPC L UpperArm [LUar]", neck);
@@ -260,8 +277,7 @@ namespace hs::DrawTest
 				}
 				g_test.pieces.clear();
 			}
-			const bool body = PlaceBody();
-			if (UsesBody(a_set.test.kind) && !body) {
+			if (UsesBody(a_set.test.kind) && !PlaceBody()) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return false;
 			}
@@ -556,6 +572,7 @@ namespace hs::DrawTest
 				g_shownShort = kShort.tubes;
 				g_verts.resize(kVerts);
 				g_test.Restart();
+				g_bones.clear();
 				g_hands[0].reset(hands[0]);
 				g_hands[1].reset(hands[1]);
 			}
