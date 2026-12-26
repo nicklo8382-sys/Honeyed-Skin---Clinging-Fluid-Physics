@@ -81,6 +81,10 @@ namespace hs
 			out[1] = r * (1.02f - 0.08f * std::abs(runs));
 			return;
 		}
+		if (n == 2 && !t.bead && !t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && t.len[0] + t.len[1] < 3 * out[1]) {
+			out[0] = out[2] = 0.65f * out[1];  // a drop in the air: round, not a pill
+			return;
+		}
 		// Rounds off single-point lumps. Only what is drawn: the liquid itself is not touched.
 		float before = out[0];
 		for (std::size_t i = 1; i < n; ++i) {

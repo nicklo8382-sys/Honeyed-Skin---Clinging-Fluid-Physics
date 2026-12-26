@@ -46,7 +46,7 @@ namespace hs
 	struct TestPlace
 	{
 		Vec3                right, left, above;
-		Vec3                hand;               // over the right hand
+		Vec3                hand, handWay;      // beside the right hand, and the way to it
 		std::array<Vec3, 5> row;                // over the head and shoulders
 		Vec3                face, middle;       // middle: of the body
 		Vec3                tip, tipDirection;  // of the shaft
@@ -86,6 +86,7 @@ namespace hs
 		std::vector<Thread> pieces;
 		std::vector<Shape>  shapes;  // the bodies, filled in by the caller before each update
 		float               time = 0;
+		float               slowMotion = 1;  // how fast time runs for the liquid: his body does not slow down
 		TestResult          run;      // the run going on now
 		TestResult          last;     // the one before
 		Vec3                ends[2];  // where the ends are now

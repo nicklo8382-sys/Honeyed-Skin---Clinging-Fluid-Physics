@@ -1,5 +1,6 @@
 #include "core/StrandTest.h"
 
+#include "core/BodyShape.h"
 #include "core/Jobs.h"
 
 #include <algorithm>
@@ -18,6 +19,7 @@ namespace hs
 		constexpr float       kSpurt = 0.18f;     // s
 		constexpr float       kBetween = 0.75f;   // s from one spurt to the next
 		constexpr std::size_t kLongestFeed = 44;  // segments in a strand still leaving a jet
+		constexpr float       kQuickest = 6.0f;   // m/s: movement beyond this carries liquid along instead of throwing it
 		constexpr Vec3        kGravity{ 0, 0, -9.81f };
 
 		Vec3 Unit(const Vec3& a, const Vec3& other)
@@ -143,8 +145,8 @@ namespace hs
 		const float stop = set.kind == TestKind::kRain ? RunLength(set) - 6 : RunLength(set) - 5;
 		const float gap = five ? 4 / (std::max)(0.2f, set.dropRate) : set.kind == TestKind::kRain ? 1 / (std::max)(0.2f, set.dropRate) : 1e9f;
 		for (; nextDrop <= time + dt && nextDrop < stop; nextDrop += gap) {
-			const auto fall = [&](const Vec3& p) {
-				Thread t = MakeDrop(p, {}, volume);
+			const auto fall = [&](const Vec3& p, const Vec3& v = {}) {
+				Thread t = MakeDrop(p, v, volume);
 				poured += t.TotalVolume();
 				Add(std::move(t));
 			};
@@ -153,7 +155,7 @@ namespace hs
 					fall(p);
 				}
 			} else if (set.kind == TestKind::kDrop) {
-				fall(place.hand);
+				fall(place.hand, place.handWay * 0.6f);
 			} else {
 				const float turn = 2 * kPi * Random(), far_ = 0.5f * set.rainWidth * std::sqrt(Random());
 				Vec3        p{ place.middle.x + std::cos(turn) * far_, place.middle.y + std::sin(turn) * far_, place.above.z };
@@ -351,6 +353,33 @@ namespace hs
 		const float h = dt / static_cast<float>(steps);
 		AimJets(set, place, dt);
 		Pour(set, place, dt);
+		if (body && !pieces.empty()) {
+			// How much of his movement this step can really show: all of it, unless the frame took too
+			// long, time runs slowly for the liquid, or he moves faster than anything should be thrown.
+			float quickest = 0;
+			for (const auto& x : shapes) {
+				quickest = (std::max)(quickest, Length(x.now.ToWorld(x.form->centre) - x.before.ToWorld(x.form->centre)));
+			}
+			const float keep = (std::min)({ 1.0f, dt * (std::max)(0.01f, slowMotion) / real, kQuickest * dt / (std::max)(1e-6f, quickest) });
+			if (keep < 0.999f) {
+				for (auto& t : pieces) {
+					if (t.Touching()) {
+						Bodies::Ride(t, shapes, 1 - keep);
+					} else if (t.held[0] && !t.feeding && t.source >= 0 && t.source < static_cast<int>(jets.size())) {
+						const auto& j = jets[static_cast<std::size_t>(t.source)];
+						for (auto& p : t.pos) {
+							p += (j.pos - j.posBefore) * (1 - keep);
+						}
+					}
+				}
+				for (auto& x : shapes) {
+					x.before = Blend(x.before, x.now, 1 - keep);
+				}
+				for (auto& j : jets) {
+					j.posBefore += (j.pos - j.posBefore) * (1 - keep);
+				}
+			}
+		}
 		bodies.Set(body ? shapes : std::vector<Shape>{}, steps);
 
 		struct Result
@@ -381,7 +410,7 @@ namespace hs
 				before = t.pos;
 				Step(t, set.fluid, now, kGravity, h, kPasses);
 				if (body) {
-					bodies.Collide(t, set.fluid, before, i, h, r.fresh, r.contact);
+					bodies.Collide(t, set.fluid, before, i, h, kGravity, r.fresh, r.contact);
 				}
 				if (jet && t.feeding && t.Segments() < kLongestFeed) {
 					// Slows down over the spurt, so it stretches as it flies.
@@ -389,7 +418,7 @@ namespace hs
 					const Vec3  carried = (jet->pos - jet->posBefore) * (1 / dt);
 					const float wobble = 0.04f * std::sin(40 * u + static_cast<float>(jet->spurt));
 					const Vec3  dir = Unit(jet->dir + Vec3{ jet->dir.y, -jet->dir.x, 0.5f } * wobble, jet->dir);
-					t.AddFirst(now[0], carried + dir * (jet->speed * (1 - 0.6f * u)), jet->flow * h);
+					t.AddFirst(now[0], carried + dir * (jet->speed * (1 - 0.9f * u * u)), jet->flow * h);
 					r.poured += jet->flow * h;
 				}
 				Drain(t, set.fluid, kGravity, h);

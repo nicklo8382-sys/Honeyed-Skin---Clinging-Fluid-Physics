@@ -8,7 +8,8 @@ namespace hs
 {
 	namespace
 	{
-		constexpr float kSit = 0.35f;     // a point rests this much of its radius above the skin
+		constexpr float kSit = 0.2f;      // a point rests this much of its radius above the skin
+		constexpr float kSitBead = 0.05f;  // a drop is a dome: its middle is at the skin
 		constexpr float kFastest = 1.0f;  // m/s over skin
 		constexpr int   kPatience = 12;   // steps before liquid that let go may stick again
 
@@ -32,23 +33,6 @@ namespace hs
 			}
 		}
 
-		Pose Blend(const Pose& p, const Pose& q, float f)
-		{
-			Pose o;
-			o.a = p.a + (q.a - p.a) * f;
-			o.scale = p.scale + (q.scale - p.scale) * f;
-			Vec3 x = p.axes[0] + (q.axes[0] - p.axes[0]) * f;
-			Vec3 y = p.axes[1] + (q.axes[1] - p.axes[1]) * f;
-			x = x * (1 / (std::max)(1e-6f, Length(x)));
-			y = y - x * Dot(x, y);
-			y = y * (1 / (std::max)(1e-6f, Length(y)));
-			o.axes[0] = x;
-			o.axes[1] = y;
-			const Vec3 z = Cross(x, y);
-			o.axes[2] = z * (Dot(z, q.axes[2]) < 0 ? -1.0f : 1.0f);
-			return o;
-		}
-
 		// Cheap, repeatable randomness.
 		float Noise(std::uint32_t& s)
 		{
@@ -57,6 +41,55 @@ namespace hs
 			s ^= s << 5;
 			return static_cast<float>(s & 0xFFFFFF) / 8388608.0f - 1.0f;
 		}
+	}
+
+	Pose Blend(const Pose& p, const Pose& q, float f)
+	{
+		Pose o;
+		o.a = p.a + (q.a - p.a) * f;
+		o.scale = p.scale + (q.scale - p.scale) * f;
+		Vec3 x = p.axes[0] + (q.axes[0] - p.axes[0]) * f;
+		Vec3 y = p.axes[1] + (q.axes[1] - p.axes[1]) * f;
+		x = x * (1 / (std::max)(1e-6f, Length(x)));
+		y = y - x * Dot(x, y);
+		y = y * (1 / (std::max)(1e-6f, Length(y)));
+		o.axes[0] = x;
+		o.axes[1] = y;
+		const Vec3 z = Cross(x, y);
+		o.axes[2] = z * (Dot(z, q.axes[2]) < 0 ? -1.0f : 1.0f);
+		return o;
+	}
+
+	void Bodies::Ride(Thread& t, const std::vector<Shape>& a_shapes, float part)
+	{
+		const auto on = [&](std::size_t i) { return t.touch[i].shape >= 0 && t.touch[i].shape < static_cast<int>(a_shapes.size()); };
+		// Points in the air go with the nearest one along the strand that sits on something.
+		const auto n = t.pos.size();
+		int        last = -1;
+		static thread_local std::vector<int> with;
+		with.assign(n, -1);
+		for (std::size_t i = 0; i < n; ++i) {
+			last = on(i) ? static_cast<int>(i) : last;
+			with[i] = last;
+		}
+		last = -1;
+		for (std::size_t i = n; i-- > 0;) {
+			last = on(i) ? static_cast<int>(i) : last;
+			if (last >= 0 && (with[i] < 0 || last - static_cast<int>(i) < static_cast<int>(i) - with[i])) {
+				with[i] = last;
+			}
+		}
+		for (std::size_t i = 0; i < n; ++i) {
+			if (with[i] < 0 || (i == 0 && t.held[0])) {
+				continue;
+			}
+			const auto& s = a_shapes[static_cast<std::size_t>(t.touch[static_cast<std::size_t>(with[i])].shape)];
+			t.pos[i] = Blend(s.before, s.now, part).ToWorld(s.before.ToLocal(t.pos[i]));
+		}
+		for (std::size_t s = 0; s < t.Segments(); ++s) {
+			t.len[s] = (std::max)(1e-4f, Length(t.pos[s + 1] - t.pos[s]));
+		}
+		t.Straighten();
 	}
 
 	float Distance(const Pose& pose, const BoneShape& form, const Vec3& p, Vec3& out)
@@ -326,7 +359,7 @@ namespace hs
 			c.grown = (std::min)(1.0f, c.grown + h / 0.15f);
 			Vec3 root = carried + c.slide * h;
 			int  shape = c.shape;
-			Rest(root, out, kSit * big, step + 1, some, shape);
+			Rest(root, out, kSitBead * big, step + 1, some, shape);
 			root = carried + (root - carried) * (std::min)(1.0f, 0.12f * h / (std::max)(1e-9f, Length(root - carried)));
 
 			// The tip follows what it hangs from a little late, and swings back under it.
@@ -394,7 +427,7 @@ namespace hs
 			t.bead = true;
 			c.grown = 0;
 		}
-		const float r = t.PointRadius(1), height = kSit * r;
+		const float r = t.PointRadius(1), height = kSitBead * r;
 		c.grown = (std::min)(1.0f, c.grown + h / 0.15f);
 		Vec3 centre = carried + c.slide * h;
 		int  shape = c.shape;
@@ -531,6 +564,7 @@ namespace hs
 
 			// Its weight, and whatever still hangs from it.
 			const float m = f.density * t.PointVolume(i);
+			const float r = t.PointRadius(i);
 			Vec3        force = g * m;
 			float       length = 0;
 			for (int side = 0; side < 2; ++side) {
@@ -540,10 +574,23 @@ namespace hs
 				const std::size_t seg = side ? i : i - 1, other = side ? i + 1 : i - 1;
 				length += 0.5f * t.len[seg];
 				if (t.touch[other].shape < 0) {
-					force += (t.pos[other] - t.pos[i]) * (t.pull[seg] / t.len[seg]);
+					// It feels the weight of what hangs from it, not every twitch of a stiff strand.
+					// That would tear it off the skin and drop it back over and over.
+					float hanging = 0;
+					for (std::size_t k = other;; side ? ++k : --k) {
+						if (t.touch[k].shape >= 0) {
+							hanging *= 0.5f;  // held at both ends
+							break;
+						}
+						hanging += t.PointVolume(k);
+						if (k == (side ? n : 0)) {
+							break;
+						}
+					}
+					const float most = 1.5f * hanging * f.density * Length(g) + 3.0f * f.surfaceTension * r;
+					force += (t.pos[other] - t.pos[i]) * (std::clamp(t.pull[seg], 0.0f, most) / t.len[seg]);
 				}
 			}
-			const float r = t.PointRadius(i);
 			const float area = 2 * r * (std::max)(length, r);
 			const float out = Dot(force, c.normal);
 			const float fling = Fling(s.region) * m * (std::max)(0.0f, -Dot(jolt, c.normal));
@@ -606,7 +653,9 @@ namespace hs
 				--on;
 				continue;
 			}
-			p = p - smooth * ((d - kSit * r) / (std::max)(0.5f, Dot(smooth, normal)));
+			// Down on to the skin gently, out of it at once.
+			const float lift = (kSit * r - d) / (std::max)(0.5f, Dot(smooth, normal));
+			p = p + smooth * (std::max)(lift, -0.25f * h);
 			float     d2;
 			Vec3      normal2;
 			if (Nearest(p, step + 1, some, d2, normal2) >= 0 && d2 < 0) {
@@ -627,7 +676,7 @@ namespace hs
 		}
 	}
 
-	void Bodies::Collide(Thread& t, const Fluid& f, const std::vector<Vec3>& from, int step, float h, std::vector<Thread>& out, ContactStats& stats) const
+	void Bodies::Collide(Thread& t, const Fluid& f, const std::vector<Vec3>& from, int step, float h, const Vec3& gravity, std::vector<Thread>& out, ContactStats& stats) const
 	{
 		static thread_local std::vector<int> some;
 		Around(t, some);
@@ -652,6 +701,9 @@ namespace hs
 			Vec3  normal;
 			for (const int k : some) {
 				const auto& s = shapes[static_cast<std::size_t>(k)];
+				if (t.feeding && s.region == Region::kShaft) {
+					continue;  // a jet does not stick to what it is leaving
+				}
 				const auto& pose = At(k, step + 1);
 				const Vec3  a = pose.ToWorld(At(k, step).ToLocal(from[i]));
 				const Vec3  way = t.pos[i] - a;
@@ -747,6 +799,35 @@ namespace hs
 				out.push_back(std::move(drop));
 				t.volume[seg] -= each;
 				++stats.splashes;
+			}
+		}
+		// Liquid wets skin: a strand that stands off it is drawn down from where it already sits, one
+		// point after the other. Not under an overhang, where its weight wins.
+		if (!t.bead && !t.hangs && !t.feeding) {
+			const float pull = (std::max)(1e-3f, Length(gravity));
+			for (std::size_t i = 0; i <= n; ++i) {
+				auto& c = t.touch[i];
+				if (c.shape >= 0 || c.wait > 0 || (i == 0 && t.held[0]) || (i == n && t.held[1])) {
+					continue;
+				}
+				const auto settled = [&](std::size_t k) { return t.touch[k].shape >= 0 && t.touch[k].grown > 0.4f; };
+				if (!(i > 0 && settled(i - 1)) && !(i < n && settled(i + 1))) {
+					continue;
+				}
+				float     d;
+				Vec3      normal;
+				const int found = Nearest(t.pos[i], step + 1, some, d, normal);
+				if (found < 0 || d > 0.012f || Dot(normal, gravity) > 0.35f * pull) {
+					continue;
+				}
+				const auto& pose = At(found, step + 1);
+				const Vec3  moving = t.pos[i] - At(found, step).ToWorld(pose.ToLocal(t.pos[i]));
+				c.shape = found;
+				c.normal = normal;
+				c.local = pose.ToLocal(t.pos[i]);
+				c.carry = moving * (1 / h);
+				c.slide = {};
+				c.grown = 0;
 			}
 		}
 		for (std::size_t s = 0; s < n; ++s) {

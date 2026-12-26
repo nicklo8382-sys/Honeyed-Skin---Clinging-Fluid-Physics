@@ -177,8 +177,19 @@ namespace hs::DrawTest
 			if (!UsesBody(a_set.test.kind)) {
 				return p;
 			}
-			const auto hand = g_hands[0]->world.translate;
-			p.hand = raised(hand, hand.z + 7.0f);  // close, or the forearm catches it
+			// The hand's own bone sits in the wrist, so aim at its back, near the knuckles. From
+			// outside and a little above: from straight above, the forearm would catch it.
+			const auto wrist = g_hands[0]->world.translate;
+			const auto knuckles = at("NPC R Finger20 [RF20]", wrist);
+			const auto hand = wrist + (knuckles - wrist) * 0.7f;
+			auto       away = hand - at("NPC Pelvis [Pelv]", base);
+			away.z = 0;
+			const float reach_ = away.Length();
+			away = reach_ > 1.0f ? away / reach_ : front;
+			away.z = 0.6f;
+			away /= away.Length();
+			p.hand = FromWorld(hand + away * 6.0f);
+			p.handWay = { -away.x, -away.y, -away.z };
 			const auto head = at("NPC Head [Head]", base + RE::NiPoint3{ 0, 0, 120 });
 			const auto neck = at("NPC Neck [Neck]", head);
 			const auto right = at("NPC R UpperArm [RUar]", neck), left = at("NPC L UpperArm [LUar]", neck);
@@ -286,6 +297,7 @@ namespace hs::DrawTest
 				Menu::SetStatus("He has no shaft bones, so this test can't run.");
 				return false;
 			}
+			g_test.slowMotion = a_set.speed;
 			const auto event = g_test.Update(a_set.test, place, a_dt * a_set.speed);
 			if (event == StrandTest::kFirstSnap) {
 				++g_minute.snaps;

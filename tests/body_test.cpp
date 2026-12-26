@@ -87,6 +87,10 @@ int main(int argc, char** argv)
 				p.right = shift + Vec3{ 0.4f, 0.4f, 1.0f };
 				p.left = shift + Vec3{ -0.4f, 0.4f, 1.0f };
 				p.hand = shift + Vec3{ 0.42f, 0.04f, 1.3f };
+				if (argc > 3) {  // beside the back of the real hand
+					p.hand = shift + Vec3{ 0.437f, 0.066f, 0.972f } + Vec3{ 0.85f, 0.13f, 0.51f } * 0.086f;
+					p.handWay = Vec3{ 0.85f, 0.13f, 0.51f } * -1.0f;
+				}
 				p.row = { shift + Vec3{ 0, 0, 2.2f }, shift + Vec3{ 0.09f, -0.04f, 2.2f }, shift + Vec3{ -0.09f, -0.04f, 2.2f }, shift + Vec3{ 0.17f, -0.06f, 2.2f }, shift + Vec3{ -0.17f, -0.06f, 2.2f } };
 				p.face = shift + Vec3{ 0, 0.12f, 1.72f };
 				p.forward = { 0, 1, 0 };

@@ -47,6 +47,9 @@ namespace hs
 		Region           region = Region::kTorso;
 	};
 
+	// A pose part of the way from one to another.
+	Pose Blend(const Pose& a_from, const Pose& a_to, float a_part);
+
 	struct ContactStats
 	{
 		int   splashes = 0;
@@ -63,13 +66,17 @@ namespace hs
 	public:
 		void Set(const std::vector<Shape>& a_shapes, int a_steps);
 
+		// When a body moved further than liquid can follow in this frame (a hitch, slow motion, a
+		// dodge), liquid that sits on it rides along for the part that is too much.
+		static void Ride(Thread& a_t, const std::vector<Shape>& a_shapes, float a_part);
+
 		// Before a step: where the points that sit on skin will be carried and creep to.
 		// Lets go of those that weigh too much or are flung off.
 		void Carry(Thread& a_t, const Fluid& a_f, const Vec3& a_gravity, int a_step, float a_h, ContactStats& a_stats) const;
 
 		// After a step: stops points that ran into a shape. a_from: where they were before it.
 		// Drops knocked loose by a hard hit are added to a_out.
-		void Collide(Thread& a_t, const Fluid& a_f, const std::vector<Vec3>& a_from, int a_step, float a_h, std::vector<Thread>& a_out, ContactStats& a_stats) const;
+		void Collide(Thread& a_t, const Fluid& a_f, const std::vector<Vec3>& a_from, int a_step, float a_h, const Vec3& a_gravity, std::vector<Thread>& a_out, ContactStats& a_stats) const;
 
 	private:
 		struct Ball  // around everything a shape does during the frame
