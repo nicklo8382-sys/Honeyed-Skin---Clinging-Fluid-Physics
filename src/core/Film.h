@@ -27,7 +27,8 @@ namespace hs
 			std::uint32_t to = 0;
 			float         width = 0;  // of the border between them
 		};
-		std::vector<Anchor>        spots;
+		std::vector<Anchor>        spots;    // those that lie together have numbers that lie together
+		std::vector<std::uint32_t> corner;   // the spot at each of the body's points
 		std::vector<float>         area;     // m2 around each
 		std::vector<Tri>           tris;     // sorted by the body's triangle they lie on
 		std::vector<std::uint32_t> trisAt;   // for each of the body's triangles, the first of them
@@ -40,13 +41,14 @@ namespace hs
 
 	struct Film
 	{
-		static constexpr std::uint32_t kSpots = 24000, kTriangles = 50000;  // as many as can be drawn
+		static constexpr std::uint32_t kSpots = 32000, kTriangles = 65000;  // as many as can be drawn
 
 		struct Drawn  // a spot ready to draw, seen from the body's triangle under it
 		{
 			int   tri = 0;
 			Vec3  at, out;
-			float solid = 0;  // 0..1
+			float deep = 0;  // m, evened out
+			float dry = 0;   // 0..1
 		};
 		std::vector<Drawn>         drawn;
 		std::vector<std::uint16_t> corners;  // three for each triangle to draw
@@ -63,7 +65,8 @@ namespace hs
 
 		// Once a frame, after the strands have moved. Takes in what has come to lie on the skin, and adds
 		// the drops that run or fall off it to a_liquid while there are fewer than a_most.
-		void Update(std::vector<Thread>& a_liquid, std::size_t a_most, const Fluid& a_f, const Bodies& a_bodies, const Vec3& a_gravity, float a_dt);
+		// a_crowded: there are nearly too many drops, so those that lie about go into it as well.
+		void Update(std::vector<Thread>& a_liquid, std::size_t a_most, bool a_crowded, const Fluid& a_f, const Bodies& a_bodies, const Vec3& a_gravity, float a_dt);
 		// Marks the skin under it as wet.
 		void Wet(std::vector<float>& a_until, std::vector<int>& a_by, float a_when) const;
 
@@ -74,27 +77,40 @@ namespace hs
 		std::vector<std::uint32_t> wet;    // spots with liquid
 		std::vector<std::uint32_t> known;  // the step in which a spot was last placed
 		std::vector<Vec3>          at, out;
+		std::vector<float>         runs;   // s that a spot goes on running after something set it off
 		std::vector<float>         push;   // pressure
 		std::vector<float>         gives;  // m3 in this step
 		std::vector<std::uint32_t> near_;  // wet ones and those beside them
 		std::vector<std::uint32_t> mark;
+		std::vector<std::uint32_t> listed;  // the step in which it was in list
 		std::vector<std::uint16_t> number;  // of a spot in the drawing
+		struct Handed
+		{
+			std::uint32_t from, to;
+			float         volume;
+		};
+		std::vector<std::vector<Handed>> moves;  // of one step, in parts worked out side by side
+		std::vector<float>         depths;       // for Prepare
+		std::vector<std::uint64_t> bits;         // for Prepare: which spots are in list
+		std::vector<std::vector<std::uint32_t>> seen;  // and the triangles that can be seen, in parts
 		std::uint32_t              step = 0, turn = 0;  // turn: the last mark used
 		float                      wait = 0;  // s until the next drop may leave
+		float                      crowd = 0;   // how much of what can be drawn is in use, 1 = all
+		float                      shake = 0;   // m/s: how quickly he moves
 		float                      frame = 0;   // s that this frame lasts
 		float                      waited = 0;  // s since the last step
 		int                        rest = 0;    // frames until the next
 		std::vector<std::uint32_t> list, sorted;  // for Prepare
 		std::vector<std::uint16_t> made;
 
-		void Prepare(const Bodies& a_bodies);  // the shape to draw
+		void Prepare(const Fluid& a_f, const Bodies& a_bodies);  // the shape to draw
 		void Use(const Body& a_body);
 		void Place(std::uint32_t a_spot, const Bodies& a_bodies);
 		void Pour(std::uint32_t a_spot, float a_volume, float a_age);
-		// Spreads liquid over the skin around a place. False if there is no skin.
-		bool Lay(int a_tri, const Vec3& a_at, float a_radius, float a_volume, const Bodies& a_bodies);
+		// Spreads liquid over the skin along a line. Returns how much found room.
+		float Lay(int a_tri, const Vec3& a_from, const Vec3& a_to, float a_radius, float a_volume, float a_deepest, const Bodies& a_bodies);
 		float Under(int a_tri) const;  // how deep it is on a triangle of the body
-		void TakeIn(std::vector<Thread>& a_liquid, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
+		void TakeIn(std::vector<Thread>& a_liquid, bool a_crowded, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
 		void Flow(const Fluid& a_f, const Vec3& a_gravity, float a_dt);
 		void Drip(std::vector<Thread>& a_liquid, std::size_t a_most, const Fluid& a_f, const Bodies& a_bodies, const Vec3& a_gravity, float a_dt);
 	};

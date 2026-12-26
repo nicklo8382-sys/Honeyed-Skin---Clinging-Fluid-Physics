@@ -130,7 +130,7 @@ namespace hs
 				v->pos[2] = p.z;
 				// Half a texel in, so the ends never wrap round to the other side.
 				v->uv[0] = Half(0.01f + 0.98f * std::clamp(r.solid * solid[k], 0.0f, 1.0f));
-				v->uv[1] = Half(0.5f);
+				v->uv[1] = Half(0.05f + 0.9f * std::clamp(r.dry, 0.0f, 1.0f));
 				v->normal[0] = Pack(n.x);
 				v->normal[1] = Pack(n.y);
 				v->normal[2] = Pack(n.z);
@@ -144,14 +144,14 @@ namespace hs
 		}
 	}
 
-	void BuildSpot(Vertex& v, const Vec3& p, const Vec3& n, float solid)
+	void BuildSpot(Vertex& v, const Vec3& p, const Vec3& n, float deep, float dry)
 	{
 		const Vec3 side = AnySide(n), along = Cross(n, side);
 		v.pos[0] = p.x;
 		v.pos[1] = p.y;
 		v.pos[2] = p.z;
-		v.uv[0] = Half(0.01f + 0.98f * std::clamp(solid, 0.0f, 1.0f));
-		v.uv[1] = Half(0.5f);
+		v.uv[0] = Half(0.002f + 0.996f * std::clamp(deep / kDeepest, 0.0f, 1.0f));
+		v.uv[1] = Half(0.05f + 0.9f * std::clamp(dry, 0.0f, 1.0f));
 		v.normal[0] = Pack(n.x);
 		v.normal[1] = Pack(n.y);
 		v.normal[2] = Pack(n.z);
@@ -174,6 +174,17 @@ namespace hs
 		const auto  at = [&](int i) { return pts[static_cast<std::size_t>(std::clamp(i, 0, last))]; };
 		const Vec3  first = Unit(pts[1] - pts[0], { 0, 0, -1 });
 		const Vec3  final = Unit(pts[static_cast<std::size_t>(last)] - pts[static_cast<std::size_t>(last) - 1], first);
+
+		// A drop is one smooth egg, however few points it has. Drawn out, it turns into a string bit by bit.
+		float egg = 0, R0 = 0, reach = 0, lean = 0;
+		if (pts.size() == 3) {
+			R0 = (std::max)({ radii[0], radii[1], radii[2] });
+			const float run = Length(pts[1] - pts[0]) + Length(pts[2] - pts[1]), x = std::clamp((run / (std::max)(1e-6f, R0) - 2.6f) / 1.4f, 0.0f, 1.0f);
+			egg = 1 - x * x * (3 - 2 * x);
+			reach = 0.5f * Length(pts[2] - pts[0]) + 0.75f * (std::max)(radii[0], radii[2]);
+			lean = std::clamp((radii[2] - radii[0]) / (std::max)(1e-6f, R0), -0.6f, 0.6f);
+		}
+		const Vec3 through = egg > 0 ? Unit(pts[2] - pts[0], first) : first;
 
 		Vec3 dir = first;
 		Vec3 side = AnySide(dir);
@@ -209,6 +220,21 @@ namespace hs
 				slope = std::clamp(slope, -4.0f, 4.0f);
 				if (!press.empty()) {
 					up = press[static_cast<std::size_t>(j)] * (1 - f) + press[static_cast<std::size_t>(j) + 1] * f;
+				}
+			}
+			if (egg > 0) {
+				const float a = kPi * static_cast<float>(i) / static_cast<float>(rings - 1), x = -std::cos(a), round = std::sin(a);
+				const Vec3  bent = (pts[0] + pts[2]) * 0.5f - pts[1];
+				const Vec3  p_ = pts[1] + through * (reach * x) + bent * (x * x);
+				const Vec3  d_ = Unit(through * reach + bent * (2 * x), through);
+				const float fat = 1 + 0.25f * lean * x;
+				p += (p_ - p) * egg;
+				d = Unit(d + (d_ - d) * egg, d_);
+				const float s_ = std::clamp(R0 * (0.25f * lean * round - fat * x / (std::max)(0.02f, round)) / (std::max)(1e-6f, reach), -50.0f, 50.0f);
+				slope += (s_ - slope) * egg;
+				r += (R0 * round * fat - r) * egg;
+				if (!press.empty()) {
+					up += (press[1] - up) * egg;
 				}
 			}
 			// Carry the previous ring's side along, so the tube never twists.

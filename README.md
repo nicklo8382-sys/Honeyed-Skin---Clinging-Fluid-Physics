@@ -11,7 +11,8 @@ BodySlide shapes, other heads and other races. Only the player for now.
 **Making a mod of your own?** See `docs/FOR_MODDERS.md`: what you can take, how it fits together and what
 Skyrim does that you may not expect. `examples/one_drop.cpp` is the smallest program that uses it.
 
-Settings: SKSE Menu Framework (optional), page "Honeyed Skin", or `SKSE/Plugins/HoneyedSkin.ini`.
+Settings: SKSE Menu Framework (optional), pages under "Honeyed Skin", or `SKSE/Plugins/HoneyedSkin.ini`.
+Each liquid is a file in `SKSE/Plugins/HoneyedSkin/Liquids`: copy one and change it to make your own.
 
 Offline tests:
 `c++ -std=c++20 -O2 -Isrc tests/strand_test.cpp src/core/Strand.cpp && ./a.out`

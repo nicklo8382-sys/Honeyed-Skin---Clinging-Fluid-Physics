@@ -238,6 +238,21 @@ namespace hs
 		rate.insert(rate.begin(), 0.0f);
 	}
 
+	Fluid Warmed(const Fluid& f, float seconds, float thick)
+	{
+		Fluid       g = f;
+		const float by = thick / (1 + 4 * f.warming * (1 - std::exp(-seconds / 20)));
+		g.viscosity *= by;
+		g.runny *= by;
+		g.skin *= by;
+		return g;
+	}
+
+	float Dryness(const Fluid& f, float age)
+	{
+		return f.drying * std::clamp((age / (std::max)(1.0f, f.stay) - 0.35f) / 0.65f, 0.0f, 1.0f);
+	}
+
 	Thread MakeDrop(const Vec3& a_pos, const Vec3& a_vel, float a_volume)
 	{
 		// About as long as it is wide, along the way it flies.

@@ -43,6 +43,13 @@ namespace hs
 		float    jetDistance = 0.5f;  // m from the face
 		float    jetAngle = -15.0f;   // degrees: below 0 comes from underneath
 		float    jets = 20.0f;        // for the stress test
+		float    fade = 0.25f;        // 0..1: how quickly the spurts of one release get weaker
+		float    releases = 1.0f;
+		float    releaseGap = 4.0f;   // s between them
+		float    tiring = 0.3f;       // 0..1: how much weaker each release is than the one before
+		float    varied = 0.35f;      // 0..1: direction, strength, amount, timing and thickness differ each time
+		float    dribble = 0.3f;      // 0..1: how much still runs out at the end of a release
+		float    roll = 0.0f;         // 0: another one each run. Otherwise this one again and again
 	};
 
 	// Where things are this frame.
@@ -79,6 +86,7 @@ namespace hs
 		int      splashes = 0;
 		int      letGo = 0;
 		float    hardest = 0;      // m/s
+		int      roll = 0;         // which throw of the dice this was, see TestSettings
 		float    reach = 0;        // m: furthest it got from where it was thrown, along the ground
 	};
 
@@ -127,6 +135,12 @@ namespace hs
 			float speed = 0, flow = 0;  // of the spurt going on
 			float started = 0;
 			bool  on = false;
+			float next = 0;       // s: when the next one is due
+			float lasts = 0.18f;
+			float aside[2]{};     // how far it goes off straight on
+			float rest = 0;       // m3: a second part of the same spurt
+			bool  drips = false;  // it only runs out
+			bool  dripped = false;
 			Vec3  offset, aim;      // stress test: relative to the middle of the body
 		};
 		std::vector<Jet> jets;
@@ -141,6 +155,7 @@ namespace hs
 		float            nextDrop = 0;
 		int              dropped = 0;
 		std::uint32_t    seed = 1;
+		int              rolled = 0;  // of the runs with chance in them
 		Bodies           bodies;
 
 	public:

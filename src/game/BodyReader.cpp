@@ -62,6 +62,9 @@ namespace hs::BodyReader
 				return false;
 			}
 			const auto name = Lower(a_geom->name.c_str());
+			if (name == "strand") {
+				return false;  // liquid of another mod
+			}
 			for (const char* word : { "ovl", "collision", "virtual", "hdt", "hair", "brow", "lash", "teeth", "tongue", "maw", "sheen", "fluid", "anus" }) {
 				if (name.find(word) != std::string::npos) {
 					return false;

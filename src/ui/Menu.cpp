@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 
 namespace hs::Menu
@@ -13,6 +14,7 @@ namespace hs::Menu
 	namespace
 	{
 		constexpr auto kIni = "Data/SKSE/Plugins/HoneyedSkin.ini";
+		constexpr auto kLiquids = "Data/SKSE/Plugins/HoneyedSkin/Liquids";
 
 		std::mutex                g_lock;
 		Settings                  g_set;
@@ -48,15 +50,51 @@ namespace hs::Menu
 		constexpr unsigned kDrops = Bit(TestKind::kDrop) | Bit(TestKind::kFive) | Bit(TestKind::kRain);
 		constexpr unsigned kJets = Bit(TestKind::kFace) | Bit(TestKind::kShaft) | Bit(TestKind::kStress);
 
-		std::array<Slider, 34> Sliders(Settings& s)
+		// What makes one liquid differ from another. Each liquid is a small file with these in it.
+		std::vector<Slider> LiquidSliders(Settings& s)
 		{
-			auto& t = s.test;
-			auto& f = t.fluid;
-			return { {
+			auto& f = s.test.fluid;
+			return {
+				{ "Viscosity", "Thickness (resists stretching)", "%.0f Pa s", 5.0f, 5000.0f, 32, 1.0f, &f.viscosity, kAll },
+				{ "Thinning", "Flows easier when stretched fast", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.thinning, kAll },
+				{ "Spring", "Springs back after a small stretch", "%.0f Pa", 0.0f, 2000.0f, 0, 1.0f, &f.spring, kAll },
+				{ "Runny", "Resists running down a strand (low = beads and drops)", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.runny, kAll },
+				{ "BreakRadius", "Snaps when thinner than", "%.2f mm", 0.1f, 2.0f, 32, 1000.0f, &f.breakRadius, kAll },
+				{ "SurfaceTension", "Surface tension (pulls it round and straight)", "%.3f N/m", 0.0f, 0.5f, 0, 1.0f, &f.surfaceTension, kAll },
+				{ "Skin", "Resists sliding over skin", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.skin, kSkin },
+				{ "Grip", "How hard it clings", "%.0f Pa", 5.0f, 500.0f, 32, 1.0f, &f.grip, kSkin },
+				{ "Coat", "Layer a running drop leaves behind (0 = no streaks)", "%.2f mm", 0.0f, 1.0f, 0, 1000.0f, &f.coat, kSkin },
+				{ "Puddle", "How thick puddles get before they run (0 = no puddles)", "%.2f x", 0.0f, 2.5f, 0, 1.0f, &f.puddle, kSkin },
+				{ "Beading", "Beading: draws together into domes instead of spreading", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.beading, kSkin },
+				{ "Coating", "Clinging coat: a thick layer stays wherever it has been", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.coating, kSkin },
+				{ "Hold", "Slow to start: lies still until pulled harder than this, or shaken", "%.0f Pa", 0.0f, 100.0f, 0, 1.0f, &f.hold, kSkin },
+				{ "Warming", "Gets runnier as it warms up on the skin", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.warming, kSkin },
+				{ "Stay", "Dries after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
+				{ "Drying", "How much drying shows, and the mark it leaves (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
+				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
+				{ "SplashSpeed", "Speed needed to splash: higher = fewer splashes", "%.1f m/s", 0.5f, 12.0f, 0, 1.0f, &f.splashSpeed, kSkin },
+				{ "SplashFlight", "Fall needed to splash: higher = fewer splashes", "%.0f cm", 0.0f, 200.0f, 0, 100.0f, &f.splashFlight, kSkin },
+				{ "Drag", "Air drag", "%.2f", 0.0f, 2.0f, 0, 1.0f, &f.drag, kAll },
+			};
+		}
+
+		// The rest: what the test bench does with it, and how it is lit.
+		std::vector<Slider> BenchSliders(Settings& s)
+		{
+			auto&              t = s.test;
+			constexpr unsigned spurts = Bit(TestKind::kFace) | Bit(TestKind::kShaft);
+			return {
 				{ "Jets", "How many shots at once", "%.0f", 1.0f, 100.0f, 0, 1.0f, &t.jets, Bit(TestKind::kStress) },
 				{ "Strength", "Strength of a shot", "%.1f m/s", 0.5f, 10.0f, 0, 1.0f, &t.strength, kJets },
-				{ "JetAmount", "Liquid in the first spurt", "%.1f ml", 0.2f, 10.0f, 32, 1.0f, &t.jetAmount, kJets },
-				{ "Spurts", "Spurts", "%.0f", 1.0f, 12.0f, 0, 1.0f, &t.spurts, Bit(TestKind::kFace) | Bit(TestKind::kShaft) },
+				{ "JetAmount", "Liquid in the first spurt", "%.1f ml", 0.2f, 50.0f, 32, 1.0f, &t.jetAmount, kJets },
+				{ "Spurts", "Spurts in one release", "%.0f", 1.0f, 30.0f, 0, 1.0f, &t.spurts, spurts },
+				{ "Fade", "How quickly the spurts get weaker (0 = all the same)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.fade, spurts },
+				{ "Releases", "Releases", "%.0f", 1.0f, 10.0f, 0, 1.0f, &t.releases, spurts },
+				{ "ReleaseGap", "Time between releases", "%.1f s", 1.0f, 20.0f, 0, 1.0f, &t.releaseGap, spurts },
+				{ "Tiring", "Each release weaker than the last (0 = all the same)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.tiring, spurts },
+				{ "Dribble", "Dribble at the end of a release", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.dribble, Bit(TestKind::kShaft) },
+				{ "Varied", "How varied (0 = the same every time)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.varied, spurts },
+				{ "Roll", "Repeat one shot: its number from the log (0 = a new one each time)", "%.0f", 0.0f, 999.0f, 0, 1.0f, &t.roll, spurts },
 				{ "JetDistance", "Distance from the face", "%.0f cm", 10.0f, 150.0f, 0, 100.0f, &t.jetDistance, Bit(TestKind::kFace) },
 				{ "JetAngle", "Angle (below 0 comes from underneath)", "%.0f degrees", -80.0f, 80.0f, 0, 1.0f, &t.jetAngle, Bit(TestKind::kFace) },
 				{ "DropSize", "Size of a drop", "%.2f ml", 0.05f, 5.0f, 32, 1.0f, &t.dropSize, kDrops },
@@ -69,61 +107,91 @@ namespace hs::Menu
 				{ "Height", "Height above the head", "%.0f cm", 0.0f, 100.0f, 0, 100.0f, &s.height, Bit(TestKind::kBlob) | Bit(TestKind::kFive) | Bit(TestKind::kRain) },
 				{ "Distance", "Distance in front of the body", "%.0f cm", 0.0f, 80.0f, 0, 100.0f, &s.distance, kFree },
 				{ "Speed", "Speed of the liquid (below 1 is slow motion)", "%.2f x", 0.1f, 1.0f, 0, 1.0f, &s.speed, kAll },
-				{ "Viscosity", "Thickness (resists stretching)", "%.0f Pa s", 5.0f, 5000.0f, 32, 1.0f, &f.viscosity, kAll },
-				{ "Thinning", "Flows easier when stretched fast", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.thinning, kAll },
-				{ "Spring", "Springs back after a small stretch", "%.0f Pa", 0.0f, 2000.0f, 0, 1.0f, &f.spring, kAll },
-				{ "Runny", "Resists running down a strand (low = beads and drops)", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.runny, kAll },
-				{ "BreakRadius", "Snaps when thinner than", "%.2f mm", 0.1f, 2.0f, 32, 1000.0f, &f.breakRadius, kAll },
-				{ "SurfaceTension", "Surface tension (pulls it round and straight)", "%.3f N/m", 0.0f, 0.5f, 0, 1.0f, &f.surfaceTension, kAll },
-				{ "Skin", "Resists sliding over skin", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.skin, kSkin },
-				{ "Grip", "How hard it clings", "%.0f Pa", 5.0f, 500.0f, 32, 1.0f, &f.grip, kSkin },
-				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
-				{ "SplashSpeed", "Speed needed to splash: higher = fewer splashes", "%.1f m/s", 0.5f, 12.0f, 0, 1.0f, &f.splashSpeed, kSkin },
-				{ "SplashFlight", "Fall needed to splash: higher = fewer splashes", "%.0f cm", 0.0f, 200.0f, 0, 100.0f, &f.splashFlight, kSkin },
-				{ "Coat", "Layer a running drop leaves behind (0 = no streaks)", "%.2f mm", 0.0f, 1.0f, 0, 1000.0f, &f.coat, kSkin },
-				{ "Stay", "Streaks and puddles dry after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
-				{ "Puddle", "How thick puddles get before they run (0 = no puddles)", "%.2f x", 0.0f, 2.5f, 0, 1.0f, &f.puddle, kSkin },
 				{ "Shine", "Highlight strength", "%.1f", 0.0f, 15.0f, 0, 1.0f, &s.shine, kAll },
 				{ "Sharpness", "Highlight sharpness (higher looks wetter)", "%.0f", 10.0f, 600.0f, 32, 1.0f, &s.sharpness, kAll },
 				{ "Reflection", "Reflection strength", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.reflection, kAll },
-				{ "Drag", "Air drag", "%.2f", 0.0f, 2.0f, 0, 1.0f, &f.drag, kAll },
-			} };
+			};
 		}
 
 		constexpr const char* kTests[] = { "Pull apart", "Held between both hands", "Blob from above", "One drop on the right hand", "Five drops: head and shoulders",
 			"Rain", "Shot at the face", "Shot from the shaft", "Stress: many shots at once" };
 		static_assert(std::size(kTests) == static_cast<std::size_t>(TestKind::kTotal));
 
-		struct Preset
+		// Lines of the form "Name = value". Anything else is left alone.
+		void ReadValues(const std::filesystem::path& a_file, const std::function<void(const std::string&, const std::string&)>& a_use)
 		{
-			const char* name;
-			Fluid       fluid;
-		};
-		const std::array<Preset, 3>& Presets()
+			std::ifstream in(a_file);
+			std::string   line;
+			const auto    trim = [](std::string t) {
+				const auto a = t.find_first_not_of(" \t\r"), b = t.find_last_not_of(" \t\r");
+				return a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
+			};
+			while (std::getline(in, line)) {
+				line = trim(line);
+				const auto eq = line.find('=');
+				if (line.empty() || line[0] == ';' || line[0] == '[' || eq == std::string::npos) {
+					continue;
+				}
+				a_use(trim(line.substr(0, eq)), trim(line.substr(eq + 1)));
+			}
+		}
+
+		void Put(const std::vector<Slider>& a_sliders, const std::string& a_key, const std::string& a_value)
 		{
-			static const std::array<Preset, 3> presets = [] {
-				Fluid thin, medium, honey;
-				thin.viscosity = 15;
-				thin.runny = 2;
-				thin.thinning = 0.6f;
-				thin.spring = 50;
-				thin.skin = 3;
-				thin.grip = 25;
-				thin.splatter = 0.8f;
-				thin.surfaceTension = 0.05f;
-				thin.coat = 0.00008f;
-				honey.viscosity = 1500;
-				honey.runny = 40;
-				honey.thinning = 0.2f;
-				honey.spring = 0;
-				honey.skin = 60;
-				honey.grip = 150;
-				honey.splatter = 0.1f;
-				honey.surfaceTension = 0.05f;
-				honey.coat = 0.0005f;
-				return std::array<Preset, 3>{ { { "Thin", thin }, { "Medium", medium }, { "Honey-thick", honey } } };
-			}();
-			return presets;
+			for (const auto& w : a_sliders) {
+				if (a_key == w.key) {
+					*w.value = std::clamp(std::strtof(a_value.c_str(), nullptr), w.low, w.high) / w.scale;
+				}
+			}
+		}
+
+		std::filesystem::path FileOf(const std::string& a_liquid) { return std::filesystem::path(kLiquids) / (a_liquid + ".ini"); }
+
+		// The names of the liquids there are files for.
+		std::vector<std::string> Liquids()
+		{
+			std::vector<std::string> names;
+			std::error_code          failed;
+			for (std::filesystem::directory_iterator it(kLiquids, failed), end; !failed && it != end; it.increment(failed)) {
+				if (it->path().extension() == ".ini") {
+					// A name we can't write in plain letters is skipped rather than shown wrong.
+					const auto wide = it->path().stem().wstring();
+					if (std::all_of(wide.begin(), wide.end(), [](wchar_t c) { return c >= 32 && c < 127; })) {
+						std::string name;
+						for (const auto c : wide) {
+							name += static_cast<char>(c);
+						}
+						names.push_back(std::move(name));
+					}
+				}
+			}
+			std::sort(names.begin(), names.end());
+			return names;
+		}
+
+		bool LoadLiquid(Settings& a_s, const std::string& a_name)
+		{
+			std::error_code failed;
+			if (!std::filesystem::exists(FileOf(a_name), failed)) {
+				return false;
+			}
+			a_s.test.fluid = {};
+			a_s.liquid = a_name;
+			const auto sliders = LiquidSliders(a_s);
+			ReadValues(FileOf(a_name), [&](const std::string& k, const std::string& v) { Put(sliders, k, v); });
+			return true;
+		}
+
+		bool SaveLiquid(Settings a_s, const std::string& a_name)
+		{
+			std::ofstream out(FileOf(a_name), std::ios::trunc);
+			out << "; A liquid for Honeyed Skin. Copy this file and give it another name to make one of your own.\n[Liquid]\n";
+			for (const auto& w : LiquidSliders(a_s)) {
+				out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
+			}
+			const bool ok = static_cast<bool>(out.flush());
+			SKSE::log::info("liquid \"{}\" {}", a_name, ok ? "saved" : "could NOT be saved");
+			return ok;
 		}
 
 		// The few functions we use, looked up by name in the player's own copy of the framework.
@@ -141,13 +209,15 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.4.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.5.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
-				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress\nTest = " << static_cast<int>(s.test.kind) << "\n";
-			for (const auto& w : Sliders(s)) {
-				out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
+				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress\nTest = " << static_cast<int>(s.test.kind) << "\n; One of the files in HoneyedSkin\\Liquids. What is set below goes before what is in that file.\nLiquid = " << s.liquid << "\n";
+			for (const auto& all : { LiquidSliders(s), BenchSliders(s) }) {
+				for (const auto& w : all) {
+					out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
+				}
 			}
 			const bool ok = static_cast<bool>(out.flush());
 			SKSE::log::info("settings {}", ok ? "saved" : "could NOT be saved");
@@ -158,18 +228,106 @@ namespace hs::Menu
 			g_saved = ok ? "Saved." : "Could not write the ini file.";
 		}
 
-		void __stdcall Page()
+		bool Show(const std::vector<Slider>& a_sliders, unsigned a_tests)
+		{
+			bool changed = false;
+			for (const auto& w : a_sliders) {
+				if (!(w.tests & a_tests)) {
+					continue;
+				}
+				float shown = *w.value * w.scale;
+				Text(w.label, nullptr);
+				if (SliderFloat((std::string("##") + w.key).c_str(), &shown, w.low, w.high, w.format, w.flags)) {
+					*w.value = std::clamp(shown, w.low, w.high) / w.scale;
+					changed = true;
+				}
+			}
+			return changed;
+		}
+
+		// Starts a page: the settings as they are now, and what there is to say.
+		Settings Open(std::string& a_status, std::string& a_saved)
 		{
 			g_drawnMs = NowMs();
-			Settings    s;
-			std::string status, saved;
-			{
+			const std::scoped_lock lock(g_lock);
+			a_status = g_status;
+			a_saved = g_saved;
+			return g_set;
+		}
+
+		void Close(const Settings& a_s, bool a_changed)
+		{
+			if (a_changed) {
 				const std::scoped_lock lock(g_lock);
-				s = g_set;
-				status = g_status;
-				saved = g_saved;
+				g_set = a_s;
+				g_saved.clear();
 			}
-			bool changed = Checkbox("Show the test", &s.show);
+		}
+
+		void Say(const char* a_line)
+		{
+			const std::scoped_lock lock(g_lock);
+			g_saved = a_line;
+		}
+
+		void __stdcall LiquidPage()
+		{
+			std::string status, saved;
+			Settings    s = Open(status, saved);
+			bool        changed = false;
+			static std::vector<std::string> names;  // looked up when the page is opened, not for every frame
+			static std::int64_t             seen = -10000;
+			if (NowMs() - seen > 500) {
+				names = Liquids();
+			}
+			seen = NowMs();
+			Text("Which liquid. Each one is a file you can copy, change or share.", nullptr);
+			for (const auto& name : names) {
+				bool on = s.liquid == name;
+				if (Checkbox(name.c_str(), &on) && on) {
+					changed = LoadLiquid(s, name) || changed;
+				}
+			}
+			if (names.empty()) {
+				Text("There are no files in SKSE/Plugins/HoneyedSkin/Liquids.", nullptr);
+			}
+			Separator();
+			changed = Show(LiquidSliders(s), kAll) || changed;
+			Separator();
+			if (Button("Back to what is in its file", { 0, 0 })) {
+				changed = LoadLiquid(s, s.liquid) || changed;
+			}
+			std::string said;
+			if (Button("Save this liquid", { 0, 0 })) {
+				said = SaveLiquid(s, s.liquid) ? "Saved this liquid." : "Could not write its file.";
+			}
+			if (Button("Save as a new liquid", { 0, 0 })) {
+				for (int i = 1; i < 100; ++i) {
+					const auto      name = "My liquid " + std::to_string(i);
+					std::error_code failed;
+					if (!std::filesystem::exists(FileOf(name), failed)) {
+						s.liquid = name;
+						said = SaveLiquid(s, name) ? "Saved as " + name + ". Rename its file to call it something else." : "Could not write its file.";
+						names = Liquids();
+						changed = true;
+						break;
+					}
+				}
+			}
+			if (!saved.empty()) {
+				Text(saved.c_str(), nullptr);
+			}
+			Close(s, changed);
+			if (!said.empty()) {
+				Say(said.c_str());
+			}
+		}
+
+		void __stdcall BenchPage()
+		{
+			std::string status, saved;
+			Settings    s = Open(status, saved);
+			bool        changed = Checkbox("Show the test", &s.show);
 			for (int i = 0; i < static_cast<int>(TestKind::kTotal); ++i) {
 				const auto kind = static_cast<TestKind>(i);
 				bool       on = s.test.kind == kind;
@@ -181,24 +339,8 @@ namespace hs::Menu
 			Separator();
 			Text(status.c_str(), nullptr);
 			Separator();
-			Text("Thickness:", nullptr);
-			for (const auto& p : Presets()) {
-				if (Button(p.name, { 0, 0 })) {
-					s.test.fluid = p.fluid;
-					changed = true;
-				}
-			}
-			for (const auto& w : Sliders(s)) {
-				if (!(w.tests & Bit(s.test.kind))) {
-					continue;
-				}
-				float shown = *w.value * w.scale;
-				Text(w.label, nullptr);
-				if (SliderFloat((std::string("##") + w.key).c_str(), &shown, w.low, w.high, w.format, w.flags)) {
-					*w.value = std::clamp(shown, w.low, w.high) / w.scale;
-					changed = true;
-				}
-			}
+			Text(("Liquid: " + s.liquid + " (see the Liquids page)").c_str(), nullptr);
+			changed = Show(BenchSliders(s), Bit(s.test.kind)) || changed;
 			if (Button("Start again", { 0, 0 })) {
 				g_restart = true;
 			}
@@ -208,6 +350,7 @@ namespace hs::Menu
 			}
 			if (Button("Back to defaults", { 0, 0 })) {
 				s = {};
+				LoadLiquid(s, s.liquid);
 				changed = true;
 			}
 			if (Button("Save", { 0, 0 })) {
@@ -216,11 +359,7 @@ namespace hs::Menu
 			if (!saved.empty()) {
 				Text(saved.c_str(), nullptr);
 			}
-			if (changed) {
-				const std::scoped_lock lock(g_lock);
-				g_set = s;
-				g_saved.clear();
-			}
+			Close(s, changed);
 		}
 
 		void AddPage()
@@ -240,8 +379,9 @@ namespace hs::Menu
 				SKSE::log::error("menu: this version of SKSE Menu Framework lacks a function we need, using the ini only");
 				return;
 			}
-			add("Honeyed Skin/Test bench", Page);
-			SKSE::log::info("menu: page added");
+			add("Honeyed Skin/Liquids", LiquidPage);
+			add("Honeyed Skin/Test bench", BenchPage);
+			SKSE::log::info("menu: pages added");
 		}
 	}
 
@@ -258,34 +398,29 @@ namespace hs::Menu
 	{
 		std::error_code failed;
 		g_read = std::filesystem::last_write_time(kIni, failed);
-		std::ifstream in(kIni);
-		if (!in) {
+		if (!std::filesystem::exists(kIni, failed)) {
 			return;
 		}
-		Settings    s = Get();
-		const auto  sliders = Sliders(s);
-		std::string line;
-		while (std::getline(in, line)) {
-			std::erase_if(line, [](unsigned char a_c) { return std::isspace(a_c); });
-			const auto eq = line.find('=');
-			if (line.empty() || line[0] == ';' || line[0] == '[' || eq == std::string::npos) {
-				continue;
+		Settings s = Get();
+		// First the liquid's own file, then whatever else is in here.
+		ReadValues(kIni, [&](const std::string& k, const std::string& v) {
+			if (k == "Liquid") {
+				LoadLiquid(s, v);
 			}
-			const auto  key = line.substr(0, eq);
-			const float val = std::strtof(line.c_str() + eq + 1, nullptr);
-			if (key == "Enable") {
+		});
+		const auto liquid = LiquidSliders(s), bench = BenchSliders(s);
+		ReadValues(kIni, [&](const std::string& k, const std::string& v) {
+			const float val = std::strtof(v.c_str(), nullptr);
+			if (k == "Enable") {
 				s.enable = val != 0;
-			} else if (key == "Show") {
+			} else if (k == "Show") {
 				s.show = val != 0;
-			} else if (key == "Test") {
+			} else if (k == "Test") {
 				s.test.kind = static_cast<TestKind>(std::clamp(static_cast<int>(val), 0, static_cast<int>(TestKind::kTotal) - 1));
 			}
-			for (const auto& w : sliders) {
-				if (key == w.key) {
-					*w.value = std::clamp(val, w.low, w.high) / w.scale;
-				}
-			}
-		}
+			Put(liquid, k, v);
+			Put(bench, k, v);
+		});
 		const std::scoped_lock lock(g_lock);
 		g_set = s;
 	}

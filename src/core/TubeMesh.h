@@ -59,15 +59,17 @@ namespace hs
 	struct Rib
 	{
 		Vec3  at[StreakKind::across], out;
-		float high = 0, solid = 0;
+		float high = 0, solid = 0, dry = 0;
 
 		const Vec3& Middle() const { return at[StreakKind::across / 2]; }
 	};
 	// Fills one streak. Its texture runs from clear to solid, so the texture coordinate is the opacity.
 	void BuildStreak(Vertex* a_out, std::span<const Rib> a_ribs);
 
-	// One spot of a layer on skin: where, which way is out, and how solid it looks (0..1).
-	void BuildSpot(Vertex& a_out, const Vec3& a_at, const Vec3& a_normal, float a_solid);
+	// One spot of a layer on skin: where, which way is out, and how deep it is there
+	// (m) and how dry it looks (0..1). The texture turns depth into a crisp edge.
+	void BuildSpot(Vertex& a_out, const Vec3& a_at, const Vec3& a_normal, float a_deep, float a_dry);
+	inline constexpr float kDeepest = 0.001f;  // m: the right edge of that texture
 
 	// The radius at each point of a strand, from the segments either side.
 	void PointRadii(const Thread& a_t, std::vector<float>& a_out);

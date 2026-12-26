@@ -80,6 +80,8 @@ namespace hs::DrawTest
 		// Looking a bone up by name searches his whole skeleton, so each is looked up once a body.
 		std::vector<std::pair<const char*, RE::NiPointer<RE::NiAVObject>>> g_bones;
 		std::shared_ptr<BodyReader::Ready> g_body;
+		std::shared_ptr<BodyReader::Ready> g_next;     // he changed: the liquid moves over to this one beside the game
+		Figure                             g_nextFigure;
 		double              g_runUs = 0.0, g_runWorst = 0.0, g_runBeside = 0.0, g_runBesideWorst = 0.0, g_runWait = 0.0;  // cost of the test run going on
 		std::uint64_t       g_runFrames = 0, g_runOver = 0;
 		int                 g_bentMost = 0, g_held = 0;  // points of skin worked out at once; bones put back on his face
@@ -125,40 +127,15 @@ namespace hs::DrawTest
 			return { d.x, d.y, d.z };
 		}
 
-		// His body, where its bones are now. False while there is no body yet.
-		bool PlaceBody(RE::NiAVObject* a_root, bool& a_fresh)
+		// Puts a figure where his bones are now. a_still: it has not come from anywhere.
+		void PoseBody(BodyReader::Ready& a_body, Figure& a_figure, RE::NiAVObject* a_root, bool a_still)
 		{
-			// Here and not in his update: that stops during scenes.
-			if (Menu::RereadWanted()) {
-				BodyReader::Forget();
-			}
-			BodyReader::Check(a_root, g_geom.load());
-			auto latest = BodyReader::Latest();
-			if (!latest) {
-				return false;
-			}
-			auto&      figure = g_test.figure;
-			const bool fresh = !g_body || g_body->serial != latest->serial;
-			a_fresh = fresh;
-			if (fresh) {
-				// The liquid stays on the skin that is still there. What lay on clothes he took off falls.
-				if (g_body) {
-					g_test.NewBody(g_body->body, latest->body);
-				} else {
-					g_test.Restart();
-				}
-				g_body = latest;
-				g_bones.clear();
-				figure.body = &g_body->body;
-				figure.rest = g_body->body.rest;
-				figure.now.assign(g_body->nodes.size(), {});
-			}
 			static std::vector<std::uint32_t> changed;
-			BodyReader::Follow(*g_body, a_root, g_geom.load(), changed);
-			figure.before = figure.now;
-			for (std::size_t i = 0; i < g_body->nodes.size(); ++i) {
-				const auto& world = g_body->nodes[i]->world;
-				auto&       bone = figure.now[i];
+			BodyReader::Follow(a_body, a_root, g_geom.load(), changed);
+			a_figure.before = a_figure.now;
+			for (std::size_t i = 0; i < a_body.nodes.size(); ++i) {
+				const auto& world = a_body.nodes[i]->world;
+				auto&       bone = a_figure.now[i];
 				bone.at = FromWorld(world.translate);
 				bone.scale = world.scale;
 				for (int j = 0; j < 3; ++j) {
@@ -167,15 +144,60 @@ namespace hs::DrawTest
 					}
 				}
 			}
-			const int held = HoldFace(g_body->body, figure.now);
+			const int held = HoldFace(a_body.body, a_figure.now);
 			g_held = (std::max)(g_held, held);
-			if (fresh || g_test.pieces.empty()) {
-				figure.before = figure.now;
+			if (a_still) {
+				a_figure.before = a_figure.now;
 			}
 			for (const auto i : changed) {
-				figure.before[i] = figure.now[i];  // another bone: it did not travel from there to here
+				a_figure.before[i] = a_figure.now[i];  // another bone: it did not travel from there to here
 			}
-			BodyReader::FollowFaces(*g_body, figure.rest);
+			BodyReader::FollowFaces(a_body, a_figure.rest);
+		}
+
+		// His body, where its bones are now. False while there is no body yet.
+		bool PlaceBody(RE::NiAVObject* a_root, bool a_empty, bool& a_fresh)
+		{
+			// Here and not in his update: that stops during scenes.
+			if (Menu::RereadWanted()) {
+				BodyReader::Forget();
+			}
+			BodyReader::Check(a_root, g_geom.load());
+			if (g_next) {
+				if (g_test.figure.body == &g_next->body) {  // the last update has moved the liquid over
+					g_body = g_next;
+					g_bones.clear();
+				}
+				g_next.reset();  // or it did not run, and this is tried again
+			}
+			auto latest = BodyReader::Latest();
+			if (!latest) {
+				return false;
+			}
+			// With no liquid about there is nothing to move over, so it can be done at once.
+			a_fresh = !g_body || (g_body->serial != latest->serial && a_empty);
+			if (a_fresh) {
+				if (g_body) {
+					g_test.NewBody(g_body->body, latest->body);
+				} else {
+					g_test.Restart();
+				}
+				g_body = latest;
+				g_bones.clear();
+				g_test.figure.body = &g_body->body;
+				g_test.figure.rest = g_body->body.rest;
+				g_test.figure.now.assign(g_body->nodes.size(), {});
+			}
+			PoseBody(*g_body, g_test.figure, a_root, a_fresh || g_test.pieces.empty());
+			if (g_body->serial != latest->serial) {
+				// He put something on or took it off. This frame is still drawn on the old body; the liquid
+				// finds its place on the new one beside the game, which takes a while when there is much.
+				g_next = latest;
+				g_nextFigure.body = &latest->body;
+				g_nextFigure.rest = latest->body.rest;
+				g_nextFigure.now.assign(latest->nodes.size(), {});
+				PoseBody(*latest, g_nextFigure, a_root, true);
+			}
 			return true;
 		}
 
@@ -289,6 +311,9 @@ namespace hs::DrawTest
 				}
 				line += std::format(", {:.0f}% left in up to {} streaks", r.streaks * 100.0f, std::exchange(g_mostStreaks, 0));
 				line += std::format(", {:.0f}% in a layer of up to {} spots, thickest {:.1f} mm", r.film * 100.0f, std::exchange(g_mostSpots, 0), r.thickest);
+				if (r.roll > 0) {
+					line += std::format(", shot number {}", r.roll);
+				}
 				if (r.removed > 0.001f) {
 					line += std::format(", {:.0f}% taken away (too many pieces)", r.removed * 100.0f);
 				}
@@ -306,6 +331,8 @@ namespace hs::DrawTest
 			if (++g_snapsLogged <= 300) {
 				const auto& f = t.fluid;
 				SKSE::log::info("{} | {}", line, cost);
+				SKSE::log::info("    {}: beading {:.2f}, coating {:.2f}, hold {:.0f}, warming {:.2f}, drying {:.2f} | {:.0f} release(s), {:.1f} s apart, fade {:.2f}, tiring {:.2f}, dribble {:.2f}, varied {:.2f}",
+					a_set.liquid, f.beading, f.coating, f.hold, f.warming, f.drying, t.releases, t.releaseGap, t.fade, t.tiring, t.dribble, t.varied);
 				SKSE::log::info("    viscosity {:.0f}, runny {:.1f}, thinning {:.2f}, spring {:.0f}, breaks {:.2f} mm, tension {:.3f}, skin {:.1f}, grip {:.0f}, splatter {:.2f} | strand {:.1f} ml, blob {:.0f} ml, drops {:.2f} ml at {:.1f} a second, shots {:.1f} ml at {:.1f} m/s, {:.0f} spurts, speed {:.2f} | splash above {:.1f} m/s and {:.0f} cm, leaves {:.2f} mm, dry in {:.0f} s, puddles {:.2f}",
 					f.viscosity, f.runny, f.thinning, f.spring, f.breakRadius * 1000.0f, f.surfaceTension, f.skin, f.grip, f.splatter, t.amount, t.blob, t.dropSize, t.dropRate, t.jetAmount, t.strength, t.spurts, a_set.speed,
 					f.splashSpeed, f.splashFlight * 100.0f, f.coat * 1000.0f, f.stay, f.puddle);
@@ -356,7 +383,7 @@ namespace hs::DrawTest
 				fresh = true;
 			}
 			bool other = false;
-			if (UsesBody(a_set.test.kind) && !PlaceBody(root, other)) {
+			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other)) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return now;
 			}
@@ -381,8 +408,13 @@ namespace hs::DrawTest
 		void Continue(const Menu::Settings& a_set, const TestPlace& a_place, float a_dt)
 		{
 			g_ahead = true;
-			Jobs::Start([set = a_set.test, place = a_place, dt = a_dt * a_set.speed] {
+			const auto next = g_next;
+			Jobs::Start([next, set = a_set.test, place = a_place, dt = a_dt * a_set.speed] {
 				const auto t0 = Clock::now();
+				if (next) {
+					g_test.NewBody(*g_test.figure.body, next->body);
+					g_test.figure = g_nextFigure;
+				}
 				g_event = g_test.Update(set, place, dt);
 				g_besideUs = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
 			});
@@ -478,7 +510,7 @@ namespace hs::DrawTest
 						const auto l = turn * (ToWorld(pose.ToWorld(d.at)) - world.translate) * shrink;
 						const Vec3 out = pose.ToWorld(d.out) - pose.a;
 						const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
-						BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, d.solid);
+						BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, d.deep, d.dry);
 					}
 				});
 			}
@@ -660,7 +692,7 @@ namespace hs::DrawTest
 			auto* device = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().forwarder;
 			std::vector<Vertex> verts0(a_verts);  // all in one point, so nothing shows until it is filled
 			for (auto& v : verts0) {
-				BuildSpot(v, {}, { 0, 0, 1 }, 0);
+				BuildSpot(v, {}, { 0, 0, 1 }, 0, 0);
 			}
 			desc.usage = REX::W32::D3D11_USAGE_DEFAULT;
 			desc.cpuAccessFlags = 0;

@@ -5,7 +5,7 @@ import math, os, struct, sys
 
 KINDS = [(24, 65, 10), (132, 17, 8)]  # tubes, rings, sides: long, then short
 STREAKS = (240, 34, 5)  # streaks, rings, points across: the second shape
-FILM = (24000, 50000)  # spots and triangles of the layer on skin: the third. See src/core/Film.h
+FILM = (32000, 65000)  # spots and triangles of the layer on skin: the third. See src/core/Film.h
 
 
 def pack(v):
@@ -69,17 +69,18 @@ def nif(path):
         b = struct.pack('<IiIi', 1, -1, 0, -1) + struct.pack('<II4f', flags1, flags2, 0, 0, 1, 1)
         return b + struct.pack('<i4fI', textures, 0, 0, 0, 1, 3) + struct.pack('<4f4f', 1, 0, 120, 1, 1, 1, 3, 0.3) + struct.pack('<ff', 2, 1.0)
 
-    def textures(diffuse):
-        tex = [diffuse, r'textures\HoneyedSkin\TestTube_n.dds', '', '',
+    def textures(diffuse, normal=r'textures\HoneyedSkin\Skin_n.dds'):
+        tex = [diffuse, normal, '', '',
                r'textures\cubemaps\ShinyBright_e.dds'] + [''] * 4  # the game's own reflection, not shipped
         return struct.pack('<I', 9) + b''.join(struct.pack('<I', len(x)) + x.encode() for x in tex)
 
     blend = struct.pack('<iIiHB', -1, 0, -1, 0x10ED, 0)  # ordinary see-through
     blocks = [('BSFadeNode', root), ('BSTriShape', shape(1, mesh(), 2, -1)), ('BSLightingShaderProperty', light(0x82400381, 0x00008001, 3)),
-              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\TestTube.dds')),
+              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\TestTube.dds', r'textures\HoneyedSkin\TestTube_n.dds')),
               ('BSTriShape', shape(2, streaks(), 5, 7)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 6)),
               ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Streak.dds')), ('NiAlphaProperty', blend),
-              ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 6)), ('NiAlphaProperty', blend)]
+              ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 11)), ('NiAlphaProperty', blend),
+              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds'))]
     h = b'Gamebryo File Format, Version 20.2.0.7\n' + struct.pack('<IBIII', 0x14020007, 1, 12, len(blocks), 100)
     for s in ('Honeyed Skin', '', ''):
         h += struct.pack('<B', len(s) + 1) + s.encode() + b'\0'
@@ -101,13 +102,32 @@ def dds(path, bgra, size=16):
         f.write(head + b''.join(bytes(bgra) * ((size >> m) ** 2) for m in range(levels)))
 
 
-def ramp(path, bgr, size=64):
-    """One colour, from clear on the left to solid on the right. No smaller copies: they would mix the two."""
-    head = struct.pack('<4s7I44x', b'DDS ', 124, 0x100F, 4, size, size * 4, 0, 0)
+def layer(path, bgra_of, wide, high=16):
+    """A picture worked out from (across, down), both 0..1. No smaller copies: they would mix it up."""
+    head = struct.pack('<4s7I44x', b'DDS ', 124, 0x100F, high, wide, wide * 4, 0, 0)
     head += struct.pack('<8I', 32, 0x41, 0, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000) + struct.pack('<5I', 0x1000, 0, 0, 0, 0)
     assert len(head) == 128
+    pix = lambda x, y: bytes(max(0, min(255, round(c))) for c in bgra_of(x / (wide - 1), y / (high - 1)))
     with open(path, 'wb') as f:
-        f.write(head + b''.join(bytes((*bgr, round(255 * i / (size - 1)))) for i in range(size)) * 4)
+        f.write(head + b''.join(pix(x, y) for y in range(high) for x in range(wide)))
+
+
+def soft(x, a, b):
+    x = max(0.0, min(1.0, (x - a) / (b - a)))
+    return x * x * (3 - 2 * x)
+
+
+FRESH, DRY = (214, 230, 236), (176, 208, 222)
+
+
+def look(alpha):
+    """Across: how much there is. Down: fresh to dry, when it turns duller, yellower and see-through."""
+    return lambda x, y: tuple(a + (b - a) * y for a, b in zip(FRESH, DRY)) + (255 * alpha(x) * (1 - 0.45 * y),)
+
+
+def depth(x):
+    """x: 0..1 mm of liquid. A crisp edge, pale where it is thin, solid where it is thick."""
+    return 0.55 * soft(x, 0.045, 0.11) + 0.3 * soft(x, 0.1, 0.35) + 0.15 * soft(x, 0.3, 0.8)
 
 
 if __name__ == '__main__':
@@ -118,4 +138,6 @@ if __name__ == '__main__':
     nif(os.path.join(m, 'TestTube.nif'))
     dds(os.path.join(t, 'TestTube.dds'), (214, 230, 236, 255))    # pale honey
     dds(os.path.join(t, 'TestTube_n.dds'), (255, 128, 128, 255))  # flat, fully glossy
-    ramp(os.path.join(t, 'Streak.dds'), (214, 230, 236))
+    layer(os.path.join(t, 'Streak.dds'), look(lambda x: x), 64)
+    layer(os.path.join(t, 'Layer.dds'), look(depth), 512)
+    layer(os.path.join(t, 'Skin_n.dds'), lambda x, y: (255, 128, 128, 255 - 215 * soft(y, 0.1, 1)), 4)  # the drier, the less it shines

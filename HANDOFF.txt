@@ -1,24 +1,29 @@
-HONEYED SKIN 0.4.0 - the layer on the skin        (changes since 0.3.9)
+HONEYED SKIN 0.5.0 - better puddles, liquids of their own, releases        (changes since 0.4.0)
 
 UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
   xmake.lua, README.md
-  data\meshes\HoneyedSkin\TestTube.nif        <- the mesh HAS changed this time
+  data\meshes\HoneyedSkin\TestTube.nif                (changed)
+  data\textures\HoneyedSkin\Streak.dds (changed), Layer.dds, Skin_n.dds (new)
   data\SKSE\Plugins\HoneyedSkin.ini
-  docs\DESIGN.md, TESTS.md, FOR_MODDERS.md
-  src\core\Film.h, Film.cpp (new), BodyShape.h, BodyShape.cpp, Contact.h, Contact.cpp, Strand.h,
-            StrandTest.h, StrandTest.cpp, TubeMesh.h, TubeMesh.cpp
-  src\game\main.cpp
+  data\SKSE\Plugins\HoneyedSkin\Liquids\ - six files (new)
+  docs\DESIGN.md
+  src\core\ - Contact.cpp, Film.h, Film.cpp, Strand.h, Strand.cpp, StrandTest.h, StrandTest.cpp,
+              Trail.h, Trail.cpp, TubeMesh.h, TubeMesh.cpp
+  src\game\main.cpp, BodyReader.cpp
   src\render\DrawTest.cpp
   src\ui\Menu.h, Menu.cpp
-  tests\film_test.cpp (new)
+  tests\film_test.cpp
   tools\make_test_mesh.py
 The build workflow has not changed.
 
 THEN: put the built HoneyedSkin.zip in _Claude tools.
 
 WHAT CHANGED
-- Liquid can now lie on the skin in a layer. Big drops spread into a puddle, drops that run into one
-  join it, and strands that have come to rest sink into one. It creeps, gathers in creases, and lets
-  go of drops where it gets too thick. New slider: how thick puddles get (0 turns them off).
-- Drops lean towards a wet path instead of turning sharply for it.
-- Settings changed in the menu stay after loading a save, saved or not.
+- Puddles have smooth, crisp edges, and are never cut into blocks when there is a lot of liquid.
+- Liquid no longer piles up on scraps of skin or cloth. Drops are one smooth shape, without rings.
+- When there are too many drops, those lying about go into puddles instead of being taken away.
+- Another mod's strands are no longer taken for his skin.
+- Changing clothes: the liquid is moved over beside the game.
+- New menu page "Liquids": six to start with, each a file. New: beading, clinging coat, slow to start,
+  warming, drying that shows.
+- Shots: releases, fading spurts, weaker releases, dribble, and chance. Up to 50 ml and 30 spurts.

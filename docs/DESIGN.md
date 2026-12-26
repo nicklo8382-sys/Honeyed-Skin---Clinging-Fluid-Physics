@@ -95,10 +95,39 @@ the total cannot change. The way of working follows *Dripping Thin Films for Rea
 - **Out:** where it is thicker than the skin can hold (least underneath, most on top), the liquid within a
   finger's breadth gathers into one drop, which runs, streaks, hangs and falls like any other.
 - **Seams:** head, body, hands and feet are separate meshes; spots that meet there are linked.
-- **Drawing:** up to 24,000 spots. Nearly full, the oldest dries first. A big layer is worked out every
-  second to fourth frame; what is drawn is kept relative to the skin, so it still moves with him every frame.
+- **Drawing:** up to 32,000 spots. Near that limit no new skin is covered, what has been there longest dries
+  first, and the thinnest is thinned out evenly, so nothing is ever cut off. The thickness is evened out for the
+  eye and goes into the texture as it is: the picture (`Layer.dds`) turns it into a crisp edge, pale where it is
+  thin and solid where it is thick. Down that picture it goes from fresh to dry.
+- A big layer is worked out every second to fourth frame; what is drawn is kept relative to the skin.
 
-Not yet: flinging it off, streaks turning into it, strings between two bodies, pools on the ground.
+Not yet: flinging it off, streaks turning into it, pools on the ground.
+
+## One physics, many liquids (0.5.0)
+Every liquid is a small file with numbers (`SKSE/Plugins/HoneyedSkin/Liquids`). Joining, creeping, clinging and
+drying work the same way for all of them. What they can set besides thickness and grip:
+
+| Setting | What it does | How |
+|---|---|---|
+| Beading | domes instead of sheets | thin places are drawn into thick ones, and dry skin is only covered by a thick edge |
+| Clinging coat | a thick layer stays behind | more of the layer may not leave, and drops leave a wider, thicker streak |
+| Slow to start | lies still, then runs | the pull has to beat a limit; once it runs, or when he moves about, the limit is lower |
+| Warming | runnier with time on the skin | divides the thickness by up to 5, over about 20 s |
+| Drying | duller, yellower, then a mark | shows from a third of its drying time on; a mark stays as long again |
+
+Agreed, not built yet: how it leaves a puddle (drops as now, strings that stay attached, or both by thickness);
+stickiness (0 to 1: strings between skin that touched and parted: fingers, thighs, lips, two bodies); lumps in a
+thinner liquid; mixing where two meet; smearing by a hand or a body.
+
+Menu: Liquids, Who has what (which race or creature has which liquid, with NPC support), Test bench.
+Order: 1 this. 2 attached strings and stickiness, then the mouth and bottom tests, reading the values Anatomica
+already keeps. 3 lumps and mixing. 4 partners, smearing and strings between two bodies. Children are always left
+out, and that check goes in before any support for others.
+
+## Releases
+A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
+Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.
+Each run logs its number; entering that number repeats it exactly.
 
 ## What does not belong here
 A general resource for other modders (spells, world objects, neutral names) will be a mod of its own. Its

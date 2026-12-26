@@ -9,6 +9,7 @@ namespace hs::Menu
 	{
 		bool         enable = true;
 		bool         show = true;
+		std::string  liquid = "Medium";  // the file it came from
 		TestSettings test;
 		float        distance = 0.4f;    // metres in front of the hands
 		float        height = 0.4f;      // metres above the head, for the blob

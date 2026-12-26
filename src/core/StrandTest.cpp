@@ -4,6 +4,7 @@
 #include "core/Jobs.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace hs
 {
@@ -53,7 +54,7 @@ namespace hs
 			return 20;
 		case TestKind::kFace:
 		case TestKind::kShaft:
-			return set.spurts * kBetween + 8;
+			return (std::max)(1.0f, std::floor(set.releases + 0.5f)) * (set.spurts * kBetween + set.releaseGap) - set.releaseGap + 9;
 		case TestKind::kStress:
 			return 12;
 		default:
@@ -201,7 +202,12 @@ namespace hs
 			pieces.push_back(MakeThread(a, ends[1], set.amount * 1e-6f, n, va, set.kind == TestKind::kPull ? va : vb));
 		} else if (set.kind == TestKind::kFace || set.kind == TestKind::kShaft) {
 			jets.resize(1);
-			jets[0].delay = 0.5f;
+			jets[0].delay = jets[0].next = 0.5f;
+			if (set.varied > 0) {
+				run.roll = set.roll >= 0.5f ? static_cast<int>(set.roll + 0.5f) : 1 + rolled++ % 999;
+				seed ^= static_cast<std::uint32_t>(run.roll) * 2654435761u;
+				seed = seed ? seed : 1u;
+			}
 		} else if (set.kind == TestKind::kStress) {
 			jets.resize(static_cast<std::size_t>(std::clamp(set.jets, 1.0f, 100.0f)));
 			for (std::size_t i = 0; i < jets.size(); ++i) {
@@ -210,7 +216,7 @@ namespace hs
 				const float up = -0.4f + 1.2f * Random();
 				jets[i].offset = Vec3{ std::cos(turn), std::sin(turn), 0 } * (0.6f + 0.2f * Random()) + Vec3{ 0, 0, up };
 				jets[i].aim = { 0.1f * (Random() - 0.5f), 0.1f * (Random() - 0.5f), -0.3f + 0.9f * Random() };
-				jets[i].delay = 0.3f + 0.7f * Random();
+				jets[i].delay = jets[i].next = 0.3f + 0.7f * Random();
 			}
 		}
 		for (const auto& t : pieces) {
@@ -279,8 +285,16 @@ namespace hs
 				j.dirBefore = j.dir;
 			}
 
-			const int most = set.kind == TestKind::kStress ? 1 : static_cast<int>(set.spurts + 0.5f);
-			if (j.on && time - j.started >= kSpurt) {
+			if (j.on || j.spurt >= 0) {
+				const Vec3 a = Unit(Cross(j.dir, std::abs(j.dir.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 }), { 1, 0, 0 });
+				j.dir = Unit(j.dir + a * j.aside[0] + Cross(j.dir, a) * j.aside[1], j.dir);
+			}
+
+			const bool one = set.kind == TestKind::kStress;
+			const int  spurts = one ? 1 : (std::max)(1, static_cast<int>(set.spurts + 0.5f));
+			const int  releases = one ? 1 : (std::max)(1, static_cast<int>(set.releases + 0.5f));
+			const auto by = [&](float a_most) { return one ? 1.0f : 1 + set.varied * a_most * (2 * Random() - 1); };
+			if (j.on && time - j.started >= j.lasts) {
 				j.on = false;
 				for (auto& t : pieces) {
 					if (t.source == static_cast<int>(i) && t.feeding) {
@@ -290,31 +304,62 @@ namespace hs
 					}
 				}
 			}
-			const float due = j.delay + kBetween * static_cast<float>(j.spurt + 1);
-			if (!j.on && j.spurt + 1 < most && time + dt > due) {
-				if (set.kind == TestKind::kShaft && !place.hasTip) {
-					continue;
-				}
-				for (auto& t : pieces) {
-					if (t.source == static_cast<int>(i)) {
-						t.held[0] = false;  // pushed off by the next one
-						t.source = -1;
-					}
-				}
-				++j.spurt;
-				j.on = true;
-				j.started = time;
-				const float weaker = std::exp(-0.25f * static_cast<float>(j.spurt));
-				j.speed = set.strength * std::sqrt(weaker);
-				j.flow = set.jetAmount * 1e-6f * weaker / kSpurt;
-				const float first = j.flow * 0.004f;
-				Thread      t = MakeThread(j.pos, j.pos + j.dir * 0.004f, first, 1, j.dir * j.speed, j.dir * j.speed);
-				t.held[0] = t.held[1] = false;
-				t.source = static_cast<int>(i);
-				t.feeding = true;
-				poured += first;
-				Add(std::move(t));
+			const bool last = (j.spurt + 1) % spurts == 0 && j.spurt >= 0;  // of its release
+			const bool drip = last && !j.dripped && set.dribble > 0 && set.kind == TestKind::kShaft && j.rest <= 0;
+			if (j.on || time + dt <= j.next || (j.spurt + 1 >= spurts * releases && !drip && j.rest <= 0) || (set.kind == TestKind::kShaft && !place.hasTip)) {
+				continue;
 			}
+			for (auto& t : pieces) {
+				if (t.source == static_cast<int>(i)) {
+					t.held[0] = false;  // pushed off by the next one
+					t.source = -1;
+				}
+			}
+			const auto strength = [&](int a_spurt) {
+				return std::exp(-1.0f * set.fade * static_cast<float>(a_spurt % spurts)) * std::pow(1 - 0.8f * set.tiring, static_cast<float>(a_spurt / spurts));
+			};
+			float amount;
+			j.drips = false;
+			if (j.rest > 0) {  // it broke off: the other part follows at once
+				amount = std::exchange(j.rest, 0.0f);
+				j.lasts = 0.4f * kSpurt;
+				j.next = j.started + kBetween * by(0.5f);
+			} else if (drip) {
+				j.drips = j.dripped = true;
+				amount = 0.35f * set.dribble * set.jetAmount * 1e-6f * strength(j.spurt - (spurts - 1)) * by(0.6f);
+				j.speed = 0.12f;
+				j.lasts = 1.2f;
+				j.next = time + set.releaseGap * by(0.4f);
+			} else {
+				++j.spurt;
+				j.dripped = false;
+				const float weaker = one ? 1.0f : strength(j.spurt);
+				j.speed = set.strength * std::sqrt(weaker) * by(0.35f);
+				j.lasts = kSpurt * by(0.4f);
+				amount = set.jetAmount * 1e-6f * weaker * by(0.6f);
+				for (float& a : j.aside) {
+					a = one ? 0.0f : 0.22f * set.varied * (Random() + Random() - 1);
+				}
+				if (!one && Random() < 0.6f * set.varied) {
+					j.rest = 0.35f * amount;
+					amount -= j.rest;
+					j.lasts *= 0.6f;
+					j.next = time + j.lasts + 0.06f;
+				} else {
+					j.next = time + ((j.spurt + 1) % spurts ? kBetween * by(0.5f) : set.dribble > 0 && set.kind == TestKind::kShaft ? 0.5f : set.releaseGap * by(0.4f));
+				}
+			}
+			j.on = true;
+			j.started = time;
+			j.flow = amount / j.lasts;
+			const float first = j.flow * 0.004f;
+			Thread      t = MakeThread(j.pos, j.pos + j.dir * 0.004f, first, 1, j.dir * j.speed, j.dir * j.speed);
+			t.held[0] = t.held[1] = false;
+			t.source = static_cast<int>(i);
+			t.feeding = true;
+			t.thick = by(0.5f);
+			poured += first;
+			Add(std::move(t));
 		}
 	}
 
@@ -498,6 +543,8 @@ namespace hs
 			static thread_local std::vector<Vec3> before;
 			const Jet*                            jet = t.source >= 0 && t.source < static_cast<int>(jets.size()) ? &jets[static_cast<std::size_t>(t.source)] : nullptr;
 			bodies.Look(t, dt);
+			t.warm += t.Touching() > 0 ? dt : 0;
+			const Fluid fluid = Warmed(set.fluid, t.warm, t.thick);
 			for (int i = 0; i < steps; ++i) {
 				const float f = static_cast<float>(i + 1) / static_cast<float>(steps);
 				Vec3        now[2] = { from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f };
@@ -507,24 +554,24 @@ namespace hs
 				if (!t.feeding) {
 					Remesh(t, kShortest);  // first, so a new point is checked against the body in the same step
 				}
-				bodies.Carry(t, set.fluid, kGravity, i, h, r.contact);
+				bodies.Carry(t, fluid, kGravity, i, h, r.contact);
 				before = t.pos;
-				Step(t, set.fluid, now, kGravity, h, kPasses);
+				Step(t, fluid, now, kGravity, h, kPasses);
 				if (body) {
-					bodies.Collide(t, set.fluid, before, i, h, kGravity, r.fresh, r.contact);
+					bodies.Collide(t, fluid, before, i, h, kGravity, r.fresh, r.contact);
 				}
 				if (jet && t.feeding && t.Segments() < kLongestFeed) {
 					// Slows down over the spurt, so it stretches as it flies.
-					const float u = std::clamp((time - jet->started + dt * f) / kSpurt, 0.0f, 1.0f);
+					const float u = std::clamp((time - jet->started + dt * f) / jet->lasts, 0.0f, 1.0f);
 					const Vec3  carried = (jet->pos - jet->posBefore) * (1 / dt);
 					const float wobble = 0.04f * std::sin(40 * u + static_cast<float>(jet->spurt));
 					const Vec3  dir = Unit(jet->dir + Vec3{ jet->dir.y, -jet->dir.x, 0.5f } * wobble, jet->dir);
-					t.AddFirst(now[0], carried + dir * (jet->speed * (1 - 0.9f * u * u)), jet->flow * h);
+					t.AddFirst(now[0], carried + dir * (jet->speed * (jet->drips ? 1.0f : 1 - 0.9f * u * u)), jet->flow * h);
 					r.poured += jet->flow * h;
 				}
-				Drain(t, set.fluid, kGravity, h);
+				Drain(t, fluid, kGravity, h);
 				r.drained += CutBelow(t, place.floor);
-				if (!t.feeding && Snap(t, set.fluid, r.fresh)) {
+				if (!t.feeding && Snap(t, fluid, r.fresh)) {
 					++r.snaps;
 					for (const Thread* p : { static_cast<const Thread*>(&t), r.fresh.empty() ? nullptr : static_cast<const Thread*>(&r.fresh.back()) }) {
 						if (p && !p->held[0] && !p->held[1]) {
@@ -538,6 +585,12 @@ namespace hs
 				}
 			}
 		});
+		for (std::size_t i = 0; i < results.size(); ++i) {
+			for (auto& t : results[i].fresh) {  // before any is added: that may move them
+				t.warm = pieces[i].warm;
+				t.thick = pieces[i].thick;
+			}
+		}
 		for (auto& r : results) {
 			poured += r.poured;
 			drained += r.drained;
@@ -570,10 +623,10 @@ namespace hs
 		if (body) {
 			Combine();
 			for (auto& t : pieces) {
-				trails.Follow(t, set.fluid, bodies, dt);
+				trails.Follow(t, Warmed(set.fluid, t.warm, t.thick), bodies, dt);
 			}
 			trails.Age(set.fluid, dt);
-			film.Update(pieces, kMaxPieces - 16, set.fluid, bodies, kGravity, dt);
+			film.Update(pieces, kMaxPieces - 16, pieces.size() > kMaxPieces * 8 / 10, set.fluid, bodies, kGravity, dt);
 			film.Wet(trails.wetUntil, trails.wetBy, trails.clock);
 			run.thickest = (std::max)(run.thickest, film.Thickest() * 1000);
 			trails.Prepare(bodies);

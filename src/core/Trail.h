@@ -19,6 +19,7 @@ namespace hs
 			Anchor at[StreakKind::across];  // from one side to the other
 			float  wide = 0;    // half its width when laid
 			float  volume = 0;  // m3 lying here
+			float  dry = 0;     // 0..1, as it shows
 			float  length = 0;  // to the mark before it
 			float  born = 0;
 

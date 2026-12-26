@@ -13,6 +13,8 @@ namespace hs
 		constexpr float kLeast = 8e-9f;     // m3: a drop this small leaves nothing more
 		constexpr float kFade = 6.0f;       // s that drying takes at the end
 		constexpr float kOverWet = 0.12f;   // share of the usual layer left on skin that is wet already
+
+		float coat_(const Fluid& f) { return f.coat * (1 + 1.5f * f.coating) * (1 - 0.7f * f.beading); }
 	}
 
 	void Trails::Clear()
@@ -162,6 +164,7 @@ namespace hs
 			const float some = (std::min)(1.0f, layer / 2e-5f);
 			r.high = 0.0002f + 0.00025f * some + 0.03f * m.wide + 1.5f * (std::min)(layer, 0.0025f);  // a wide one spans more of a curve
 			r.solid = some * (0.45f + 0.5f * (std::min)(1.0f, layer / 4e-4f));
+			r.dry = m.dry;
 			out.push_back(r);
 			if (tris) {
 				tris->push_back(m.Middle().tri);
@@ -212,7 +215,7 @@ namespace hs
 		// A drop lays its streak where it sits. A strand does it with its tail: the end of what lies on
 		// skin that the rest runs away from.
 		int i = -1;
-		if (f.coat > 0 && !t.hangs) {
+		if (coat_(f) > 0 && !t.hangs) {
 			const auto n = static_cast<int>(t.Segments());
 			if (t.bead && n == 2) {
 				i = t.touch[1].shape >= 0 ? 1 : -1;
@@ -292,7 +295,7 @@ namespace hs
 			return;
 		}
 		across = across * (1 / l);
-		now.wide = std::clamp(0.95f * t.PointRadius(on_), 0.0006f, 0.016f);
+		now.wide = std::clamp((0.95f + 0.5f * f.coating - 0.35f * f.beading) * t.PointRadius(on_), 0.0006f, 0.018f);
 		now.born = clock;
 		if (line) {
 			// It turns gradually, or the ribbon folds over itself. Running back the way it came lays
@@ -344,8 +347,8 @@ namespace hs
 			}
 			auto&       m = there->marks[(std::min)(static_cast<std::size_t>(wetBy[under]) % kMarks, there->marks.size() - 1)];
 			const float has = m.volume / (std::max)(1e-9f, 2 * m.wide * m.length);
-			const float gone = (std::min)(0.05f * all, 2 * now.wide * quick * dt * (kOverWet * f.coat + 0.5f * (std::max)(0.0f, f.coat - has)));
-			if (all > 2 * kLeast && gone > 0 && m.length > 0 && has < 2 * f.coat) {
+			const float gone = (std::min)(0.05f * all, 2 * now.wide * quick * dt * (kOverWet * coat_(f) + 0.5f * (std::max)(0.0f, coat_(f) - has)));
+			if (all > 2 * kLeast && gone > 0 && m.length > 0 && has < 2 * coat_(f)) {
 				take(gone);
 				m.volume += gone;
 				m.born = there->last = clock;
@@ -363,7 +366,7 @@ namespace hs
 		}
 		// A quick drop drags a thicker layer with it. A small one is used up and stays where it is.
 		// A big one leaves more: a layer in step with its size.
-		const float layer = f.coat * std::clamp(std::sqrt(quick / 0.02f), 0.5f, 1.6f) * std::clamp(now.wide / 0.005f, 1.0f, 4.0f);
+		const float layer = coat_(f) * std::clamp(std::sqrt(quick / 0.02f), 0.5f, 1.6f) * std::clamp(now.wide / 0.005f, 1.0f, 4.0f);
 		const float give = all > 2 * kLeast ? (std::min)(0.12f * all, 2 * now.wide * gone * layer) : 0.0f;
 		now.volume = give;
 		now.length = gone;
@@ -409,6 +412,7 @@ namespace hs
 			l.open = l.open && l.seen;  // the drop that laid it is gone
 			l.seen = false;
 			for (auto& m : l.marks) {
+				m.dry = Dryness(f, clock - m.born);
 				if (const float over = clock - m.born - f.stay; over > 0) {
 					const float gone = m.volume * (std::min)(1.0f, dt / (std::max)(dt, kFade - over));
 					m.volume -= gone;

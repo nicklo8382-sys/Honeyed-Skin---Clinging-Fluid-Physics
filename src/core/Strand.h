@@ -45,7 +45,17 @@ namespace hs
 		float coat = 0.00025f;         // m: the layer a running drop leaves behind
 		float stay = 60.0f;            // s before that has dried
 		float puddle = 1.0f;           // how thick a layer on skin gets before it runs off, 1 = as its grip allows. 0: no layers
+		float beading = 0.0f;          // 0..1: it draws together into domes instead of spreading
+		float coating = 0.0f;          // 0..1: how much of a layer stays wherever it has been
+		float hold = 0.0f;             // Pa: it lies still until it is pulled harder than this, or shaken
+		float drying = 0.6f;           // 0..1: how much it shows that it dries, and the mark that stays
+		float warming = 0.0f;          // 0..1: how much runnier it gets on warm skin
 	};
+
+	// The same liquid after some time on the skin. a_thick: this piece against the rest, 1 = the same.
+	Fluid Warmed(const Fluid& a_f, float a_seconds, float a_thick = 1);
+	// 0 fresh .. 1 dry, as it shows.
+	float Dryness(const Fluid& a_f, float a_age);
 
 	// A point that sits on a body.
 	struct Touch
@@ -82,6 +92,8 @@ namespace hs
 		bool               hangs = false;  // a drop too heavy for the skin it hangs from
 		bool               spray = false;  // came from a splash, or has made one: it makes no more
 		int                trail = -1;     // the streak it is laying
+		float              warm = 0;       // s spent on skin
+		float              thick = 1;      // thicker or thinner than the rest of its kind
 		bool               leaving = false;  // it has just run off a layer of liquid and is not taken back in
 
 		std::size_t Segments() const { return len.size(); }

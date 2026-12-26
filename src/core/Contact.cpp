@@ -958,6 +958,10 @@ namespace hs
 		t.hangs = false;
 
 		Vec3 want = (force - out * weight) * (big / (3 * f.skin * area));
+		want = want * (1 - 0.5f * f.coating);
+		if (f.hold > 0 && Length(force - out * weight) + 0.5f * m * Length(jolt) < 3 * f.hold * area * (Length(c.slide) > 0.002f ? 0.3f : 1.0f)) {
+			want = {};  // it lies still until it is heavy enough or shaken
+		}
 		if (IsWet(c.shape)) {
 			want = want * kWetEase;  // it goes on over what is there already
 		} else if (const float l = Length(towards); l > 0.1f) {

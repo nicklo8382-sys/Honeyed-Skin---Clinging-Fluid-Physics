@@ -4,6 +4,7 @@
 #include "core/Jobs.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <unordered_map>
 
@@ -14,11 +15,18 @@ namespace hs
 		constexpr float kFinest = 0.0045f;  // m: sides of the skin longer than this are cut in two
 		constexpr float kNothing = 2e-6f;   // m: thinner than this is dry
 		constexpr float kDry = 6.0f;        // s that drying takes at the end
-		constexpr std::size_t kRoom = Film::kSpots * 7 / 10;  // spots with liquid, so that their edges can be drawn too
+		constexpr float kFull = 0.93f;      // no new skin is covered when more than this of what can be drawn is in use
+		constexpr float kSeen = 4.5e-5f;    // m: thinner than this is not drawn
 		constexpr float kPuddle = 2.5e-6f;  // m3: what a drop on skin has above this spreads out
 
 		// How thick a layer can get before it runs off as a drop.
 		float Heaviest(const Fluid& f) { return (std::max)(0.2f, f.puddle) * std::clamp(0.35f * f.grip / (f.density * 9.81f), 0.0008f, 0.0035f); }
+		// And how much of it stays behind when the rest runs off.
+		float Stays(const Fluid& f)
+		{
+			const float full = Heaviest(f), thin = 0.5f * (std::min)(f.coat, 0.3f * full);
+			return thin + (0.55f * full - thin) * f.coating;
+		}
 	}
 
 	FineSkin MakeFine(const Body& body, const std::vector<Vec3>& standing)
@@ -118,6 +126,33 @@ namespace hs
 			if (done) {
 				break;
 			}
+		}
+		// Numbered in the order the triangles use them: neighbours lie close together in memory too.
+		{
+			std::vector<std::uint32_t> to(fine.spots.size(), 0xFFFFFFFF);
+			std::uint32_t              next_ = 0;
+			for (auto& b : bits) {
+				for (auto& p : b.p) {
+					if (to[p] == 0xFFFFFFFF) {
+						to[p] = next_++;
+					}
+					p = to[p];
+				}
+			}
+			for (auto& t : to) {
+				t = t == 0xFFFFFFFF ? next_++ : t;  // points no triangle uses
+			}
+			std::vector<Anchor> spots(fine.spots.size());
+			std::vector<Vec3>   at_(at.size()), stands_(at.size());
+			for (std::size_t i = 0; i < to.size(); ++i) {
+				spots[to[i]] = fine.spots[i];
+				at_[to[i]] = at[i];
+				stands_[to[i]] = stands[i];
+			}
+			fine.spots.swap(spots);
+			at.swap(at_);
+			stands.swap(stands_);
+			fine.corner.assign(to.begin(), to.begin() + static_cast<std::ptrdiff_t>(body.points.size()));
 		}
 		// Children were added in the order of their parents, so they are sorted already.
 		const auto n = fine.spots.size();
@@ -227,7 +262,7 @@ namespace hs
 		++serial;
 		dried = 0;
 		shed = taken = 0;
-		wait = waited = 0;
+		wait = waited = crowd = shake = 0;
 		rest = 0;
 	}
 
@@ -248,6 +283,7 @@ namespace hs
 		at.assign(n, {});
 		out.assign(n, {});
 		push.assign(n, 0.0f);
+		runs.assign(n, 0.0f);
 		gives.assign(n, 0.0f);
 		step = turn = 0;
 	}
@@ -298,7 +334,8 @@ namespace hs
 			std::uint32_t best = 0xFFFFFFFF;
 			float         off = 0.3f;
 			if (tri >= 0) {
-				const auto& corner = to.tris[static_cast<std::size_t>(tri)].p;
+				const auto&         q = to.tris[static_cast<std::size_t>(tri)].p;
+				const std::uint32_t corner[3] = { to.fine.corner[q[0]], to.fine.corner[q[1]], to.fine.corner[q[2]] };
 				for (auto t = to.fine.trisAt[static_cast<std::size_t>(tri)]; t < to.fine.trisAt[static_cast<std::size_t>(tri) + 1]; ++t) {
 					for (const auto p : to.fine.tris[t].p) {
 						// A corner's own spot may hang on another triangle: then it is known by its number.
@@ -349,11 +386,17 @@ namespace hs
 		deep[i] += more;
 	}
 
-	bool Film::Lay(int tri, const Vec3& p, float radius, float volume, const Bodies& bodies)
+	float Film::Lay(int tri, const Vec3& a, const Vec3& b, float radius, float volume, float deepest, const Bodies& bodies)
 	{
-		if (tri < 0 || static_cast<std::size_t>(tri) >= body->tris.size()) {
-			return false;
+		if (volume <= 0 || tri < 0 || static_cast<std::size_t>(tri) >= body->tris.size()) {
+			return 0;
 		}
+		const Vec3  along = b - a;
+		const float ll = Dot(along, along);
+		const auto  off = [&](const Vec3& p) {
+			const float x = ll > 1e-12f ? std::clamp(Dot(p - a, along) / ll, 0.0f, 1.0f) : 0.0f;
+			return Length(p - a - along * x);
+		};
 		// The nearest spot of that triangle, and from there outwards over the skin.
 		const auto&   fine = body->fine;
 		std::uint32_t first = fine.tris[fine.trisAt[static_cast<std::size_t>(tri)]].p[0];
@@ -361,7 +404,7 @@ namespace hs
 		for (auto t = fine.trisAt[static_cast<std::size_t>(tri)]; t < fine.trisAt[static_cast<std::size_t>(tri) + 1]; ++t) {
 			for (const auto i : fine.tris[t].p) {
 				Place(i, bodies);
-				if (const float d = Length(at[i] - p); d < best) {
+				if (const float d = off(at[i]); d < best) {
 					best = d;
 					first = i;
 				}
@@ -373,7 +416,7 @@ namespace hs
 		++turn;
 		some.assign(1, first);
 		mark[first] = turn;
-		for (std::size_t k = 0; k < some.size() && some.size() < 400; ++k) {
+		for (std::size_t k = 0; k < some.size() && some.size() < 1500; ++k) {
 			for (auto s = fine.sidesAt[some[k]]; s < fine.sidesAt[some[k] + 1]; ++s) {
 				const auto j = fine.sides[s].to;
 				if (mark[j] == turn) {
@@ -381,22 +424,33 @@ namespace hs
 				}
 				mark[j] = turn;
 				Place(j, bodies);
-				if (Length(at[j] - p) < radius) {
+				if (off(at[j]) < radius) {
 					some.push_back(j);
 				}
 			}
 		}
+		// Thickest in the middle, and never deeper than the skin can hold anywhere: a scrap of skin that
+		// hangs together with nothing would otherwise take a whole drop.
 		float all = 0;
 		share.clear();
 		for (const auto i : some) {
-			const float x = Length(at[i] - p) / radius;
-			share.push_back(fine.area[i] * (std::max)(0.02f, 1 - x * x));
+			const float x = off(at[i]) / radius, w = 1 - x * x;
+			const bool  room = deep[i] < deepest && (deep[i] > 0 || crowd < kFull);
+			share.push_back(room ? fine.area[i] * (std::max)(0.01f, w * w) : 0.0f);
 			all += share.back();
 		}
-		for (std::size_t k = 0; k < some.size(); ++k) {
-			Pour(some[k], volume * share[k] / all, 0);
+		if (all <= 0) {
+			return 0;
 		}
-		return true;
+		float laid = 0;
+		for (std::size_t k = 0; k < some.size(); ++k) {
+			if (share[k] > 0) {
+				const float v = (std::min)(volume * share[k] / all, (deepest - deep[some[k]]) * fine.area[some[k]]);
+				Pour(some[k], v, 0);
+				laid += v;
+			}
+		}
+		return laid;
 	}
 
 	float Film::Under(int tri) const
@@ -405,12 +459,13 @@ namespace hs
 			return 0;
 		}
 		const auto& p = body->tris[static_cast<std::size_t>(tri)].p;
-		return (deep[p[0]] + deep[p[1]] + deep[p[2]]) / 3;
+		const auto& c = body->fine.corner;
+		return (deep[c[p[0]]] + deep[c[p[1]]] + deep[c[p[2]]]) / 3;
 	}
 
-	void Film::TakeIn(std::vector<Thread>& liquid, const Fluid& f, const Bodies& bodies, float dt)
+	void Film::TakeIn(std::vector<Thread>& liquid, bool crowded, const Fluid& f, const Bodies& bodies, float dt)
 	{
-		const float full = Heaviest(f);
+		const float full = Heaviest(f), puddle = kPuddle * (1 + 2 * f.beading + f.hold / 30);
 		for (auto& t : liquid) {
 			const auto n = t.Segments();
 			if (n == 0 || t.held[0] || t.held[1] || t.feeding || t.hangs) {
@@ -426,8 +481,11 @@ namespace hs
 				} else if (under > 0.15f * full) {
 					rate = 5 * (std::min)(1.0f, under / full);  // it runs into a puddle and is part of it
 				}
-				if (all > kPuddle && t.touch[1].grown >= 1) {
-					rate = (std::max)(rate, 3 * (all - kPuddle) / all);
+				if (all > puddle && t.touch[1].grown >= 1) {
+					rate = (std::max)(rate, 3 * (all - puddle) / all);
+				}
+				if (crowded && t.warm > 2 && !t.leaving) {
+					rate = (std::max)(rate, 3.0f);
 				}
 			} else if (n > 2 && t.age > 0.5f && static_cast<std::size_t>(t.Touching()) == n + 1) {
 				// A strand that has come to lie on the skin sinks into a layer, the quicker the runnier.
@@ -444,20 +502,22 @@ namespace hs
 			if (all * (1 - share) < 4e-8f) {
 				share = 1;
 			}
-			bool ok = true;
+			// A drop spreads until the layer is about as thick as the skin can hold. Along a strand the
+			// layer is as wide as the finer skin can still show with a smooth edge.
+			const float wide = t.bead ? (std::max)(1.3f * t.PointRadius(1), std::sqrt(all / (3.14f * 0.5f * full))) : 0;
+			float       left = 0;
 			for (std::size_t s = 0; s < n; ++s) {
-				const auto  k = t.bead ? 1 : s;
 				const float some = t.volume[s] * share;
-				const Vec3  p = t.bead ? t.pos[1] : (t.pos[s] + t.pos[s + 1]) * 0.5f;
-				// A drop spreads until the layer is about as thick as the skin can hold.
-				const float r = t.bead ? (std::max)(t.PointRadius(1), std::sqrt(all / (3.14f * 0.8f * full)) / 1.3f) : t.Radius(s);
-				if (Lay(t.touch[k].shape, p, (std::max)({ 1.3f * r, 0.6f * t.len[s], 0.0045f }), some, bodies)) {
-					t.volume[s] -= some;
+				if (t.bead) {
+					t.volume[s] -= Lay(t.touch[1].shape, t.pos[1], t.pos[1], wide, some, 3 * full, bodies);
 				} else {
-					ok = false;
+					t.volume[s] -= Lay(t.touch[s].shape, t.pos[s], t.pos[s + 1], (std::max)(1.8f * t.Radius(s), 0.007f), some, 3 * full, bodies);
 				}
+				t.volume[s] = (std::max)(t.volume[s], 1e-13f);  // rounding must not take it below nothing
+				left += t.volume[s];
 			}
-			if (share >= 1 && ok) {
+			if (left < 0.02f * all) {
+				dried += left;     // what rounding leaves over
 				t.volume.clear();  // all of it
 				++taken;
 			}
@@ -469,67 +529,97 @@ namespace hs
 	{
 		const auto& fine = body->fine;
 		const float full = Heaviest(f);
-		const float edge = 0.22f * full;              // a dry spot is only covered by more than this
-		const float stays = 0.5f * (std::min)(f.coat, 0.3f * full);  // and this much stays behind for good
-		const float ease = dt / (3 * f.skin);
+		const float edge = (0.22f + 0.6f * f.beading) * full;  // a dry spot is only covered by more than this
+		const float stays = Stays(f);                          // and this much stays behind
+		const float ease = 2 * dt / (3 * f.skin) * (1 - 0.6f * f.coating);
+		const float still = f.hold / (1 + (std::max)(0.0f, shake - 0.5f));  // moving about sets it off
+		// (Twice as quick as in earnest: beside drops that run, a thin layer would seem to stand still.)
 		// Pressure: the weight of the layer on the skin, less if it hangs under it, and surface tension.
 		// That is higher where skin or liquid bulge and lower in a crease, so creases fill up.
-		for (const auto i : near_) {
-			float curl = 0, bump = 0;
-			for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
-				const auto& side = fine.sides[s];
-				if (known[side.to] != step) {
+		constexpr std::size_t each = 512;
+		const auto            split = [&](const std::vector<std::uint32_t>& what, const auto& work) {
+			Jobs::Run(static_cast<int>((what.size() + each - 1) / each), [&](int b) {
+				const auto first = static_cast<std::size_t>(b) * each;
+				work(static_cast<std::size_t>(b), first, (std::min)(what.size(), first + each));
+			});
+		};
+		split(near_, [&](std::size_t, std::size_t from, std::size_t to) {
+			for (std::size_t k = from; k < to; ++k) {
+				const auto i = near_[k];
+				float curl = 0, bump = 0;
+				for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
+					const auto& side = fine.sides[s];
+					if (known[side.to] != step) {
+						continue;
+					}
+					const Vec3  way = at[side.to] - at[i];
+					const float w = side.width / (std::max)(3e-4f, Length(way));
+					curl += w * Dot(out[side.to] - out[i], way);
+					bump += w * (deep[side.to] - deep[i]);
+				}
+				const float a = 1 / fine.area[i];
+				push[i] = -f.density * Dot(g, out[i]) * deep[i] + f.surfaceTension * std::clamp((curl - bump) * a, -400.0f, 400.0f);
+				gives[i] = 0;
+			}
+		});
+		if (moves.size() * each < wet.size()) {
+			moves.resize((wet.size() + each - 1) / each);
+		}
+		const auto wetBefore = wet.size();  // Pour adds to it
+		split(wet, [&](std::size_t b, std::size_t first, std::size_t last) {
+			auto& mine = moves[b];
+			mine.clear();
+			for (std::size_t k = first; k < last; ++k) {
+				const auto i = wet[k];
+				const float has = deep[i] - stays;
+				const bool  draws = f.beading > 0 && deep[i] < 1.2f * edge;  // thin places are drawn into thick ones
+				if (has <= 0 && !draws) {
 					continue;
 				}
-				const Vec3  way = at[side.to] - at[i];
-				const float w = side.width / (std::max)(3e-4f, Length(way));
-				curl += w * Dot(out[side.to] - out[i], way);
-				bump += w * (deep[side.to] - deep[i]);
-			}
-			const float a = 1 / fine.area[i];
-			push[i] = -f.density * Dot(g, out[i]) * deep[i] + f.surfaceTension * std::clamp((curl - bump) * a, -400.0f, 400.0f);
-			gives[i] = 0;
-		}
-		struct Move
-		{
-			std::uint32_t from, to;
-			float         volume;
-		};
-		static thread_local std::vector<Move> moves;
-		moves.clear();
-		for (const auto i : wet) {
-			const float has = deep[i] - stays;
-			if (has <= 0) {
-				continue;
-			}
-			for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
-				const auto& side = fine.sides[s];
-				const auto  j = side.to;
-				const Vec3  way = at[j] - at[i];
-				const float l = (std::max)(3e-4f, Length(way));
-				const float drive = (f.density * Dot(g, way) + push[i] - push[j]) / l;
-				float some = 0;
-				if (drive > 0 && (deep[j] >= kNothing || (deep[i] >= edge && wet.size() < kRoom))) {
-					// Flow grows with the third power of the thickness: thick places run, a thin rest hardly moves.
-					some = drive * has * has * has * ease * side.width;
-				}
-				if (deep[i] > 3 * full && deep[j] < deep[i]) {  // it does not pile up on one spot, whatever the shape there
-					some = (std::max)(some, 0.15f * (deep[i] - (std::max)(3 * full, deep[j])) * fine.area[i]);
-				}
-				if (some > 0) {
-					moves.push_back({ i, j, some });
-					gives[i] += some;
+				const float dry = Dryness(f, age[i]), warm = 1 + 4 * f.warming * (1 - std::exp(-age[i] / 20));
+				const float own = ease * warm / (1 + 30 * dry * dry);
+				runs[i] = (std::max)(0.0f, runs[i] - dt);
+				for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
+					const auto& side = fine.sides[s];
+					const auto  j = side.to;
+					const Vec3  way = at[j] - at[i];
+					const float l = (std::max)(3e-4f, Length(way));
+					const float drive = (f.density * Dot(g, way) + push[i] - push[j]) / l;
+					float some = 0;
+					if (drive > 0 && deep[j] < 4 * full && (deep[j] >= kNothing || (deep[i] >= edge && crowd < kFull)) && has > 0 &&
+						(still <= 0 || drive * deep[i] > still * (runs[i] > 0 ? 0.2f : 1.0f))) {
+						// Flow grows with the third power of the thickness: thick places run, a thin rest hardly moves.
+						some = drive * has * has * has * own * side.width;
+						if (still > 0) {
+							runs[i] = 1.5f;
+						}
+					}
+					if (deep[i] > 3 * full && deep[j] < deep[i]) {  // it does not pile up on one spot, whatever the shape there
+						some = (std::max)(some, 0.15f * (deep[i] - (std::max)(3 * full, deep[j])) * fine.area[i]);
+					}
+					if (draws && deep[j] > deep[i]) {
+						some = (std::max)(some, 1.5f * f.beading * dt * (deep[j] - deep[i]) * fine.area[i]);
+					}
+					if (some > 0) {
+						mine.push_back({ i, j, some });
+						gives[i] += some;
+					}
 				}
 			}
-		}
-		for (auto& m : moves) {
-			const float most = 0.4f * (deep[m.from] - stays) * fine.area[m.from];
-			m.volume *= gives[m.from] > most ? most / gives[m.from] : 1.0f;
-		}
-		for (const auto& m : moves) {
-			const float old = age[m.from];
-			deep[m.from] -= m.volume / fine.area[m.from];
-			Pour(m.to, m.volume, old);
+			for (auto& m : mine) {  // no spot gives more than it has
+				const float most = 0.4f * (f.beading > 0 ? deep[m.from] : (std::max)(0.0f, deep[m.from] - stays)) * fine.area[m.from];
+				m.volume *= gives[m.from] > most ? most / gives[m.from] : 1.0f;
+			}
+		});
+		for (std::size_t b = 0; b * each < wetBefore; ++b) {
+			for (const auto& m : moves[b]) {
+				const float old = age[m.from];
+				deep[m.from] -= m.volume / fine.area[m.from];
+				Pour(m.to, m.volume, old);
+				if (still > 0) {
+					runs[m.to] = (std::max)(runs[m.to], 1.0f);  // it takes what lies in front of it along
+				}
+			}
 		}
 	}
 
@@ -549,7 +639,7 @@ namespace hs
 			if (known[i] != step) {
 				continue;
 			}
-			const float over = deep[i] / (full * (hangs > 0 ? 1 - 0.35f * hangs : 1 - 1.5f * hangs));
+			const float over = deep[i] / (full * (hangs > 0 ? 1 - 0.35f * hangs : 1 - 1.5f * hangs) * (1 + f.hold / (f.density * pull * full) * (runs[i] > 0 ? 0.3f : 1.0f)) * (1 + 0.8f * f.coating));
 			if (over > worst) {
 				worst = over;
 				where = i;
@@ -560,7 +650,7 @@ namespace hs
 		}
 		// The liquid around it gathers into one drop. A thin layer stays.
 		static thread_local std::vector<std::uint32_t> some;
-		const float   reach = 0.011f, low = 0.45f * full;
+		const float   reach = 0.011f, low = (std::max)(0.45f * full, 1.1f * Stays(f));
 		++turn;
 		some.assign(1, where);
 		mark[where] = turn;
@@ -597,7 +687,7 @@ namespace hs
 		wait = 0.05f;
 	}
 
-	void Film::Update(std::vector<Thread>& liquid, std::size_t most, const Fluid& f, const Bodies& bodies, const Vec3& g, float dt)
+	void Film::Update(std::vector<Thread>& liquid, std::size_t most, bool crowded, const Fluid& f, const Bodies& bodies, const Vec3& g, float dt)
 	{
 		if (!bodies.Skin()) {
 			return;
@@ -610,15 +700,16 @@ namespace hs
 			return;
 		}
 		frame = dt;
+		shake += (bodies.Quickest() / (std::max)(1e-3f, dt) - shake) * 0.3f;
 		dt = waited;
 		waited = 0;
 		rest = 1 + (std::min)(3, static_cast<int>(wet.size() / 4000));
 		++step;
 		if (f.puddle > 0) {
-			TakeIn(liquid, f, bodies, dt);
+			TakeIn(liquid, crowded, f, bodies, dt);
 		}
 		if (wet.empty()) {
-			return Prepare(bodies);
+			return Prepare(f, bodies);
 		}
 		++step;
 		near_.clear();
@@ -643,21 +734,26 @@ namespace hs
 
 		// Nearly more than can be drawn: what has been there longest dries first.
 		float old = 1e9f;
-		if (wet.size() > kRoom) {
+		if (crowd > 0.85f) {
 			static thread_local std::vector<float> ages;
 			ages.clear();
 			for (const auto i : wet) {
 				ages.push_back(age[i]);
 			}
-			const auto at_ = ages.begin() + static_cast<std::ptrdiff_t>(kRoom * 9 / 10);
+			const auto at_ = ages.begin() + static_cast<std::ptrdiff_t>(static_cast<float>(ages.size()) * std::clamp(0.9f - 0.6f * (crowd - 0.85f), 0.5f, 0.9f));
 			std::nth_element(ages.begin(), at_, ages.end());
 			old = *at_;
 		}
+		const float rest_ = f.drying * 9e-5f;  // the mark it leaves
 		for (const auto i : wet) {
 			age[i] += dt;
-			float gone = age[i] > old ? deep[i] * (std::min)(1.0f, 3 * dt) + 2e-5f * dt : 0.0f;
-			if (const float over = age[i] - f.stay; over > 0) {
-				gone = (std::max)(gone, deep[i] * (std::min)(1.0f, dt / (std::max)(dt, kDry - over)));
+			float gone = age[i] > old ? deep[i] * (std::min)(1.0f, 2 * dt) + 2e-5f * dt : 0.0f;
+			// Dry, but for a mark that takes as long again to go.
+			const float past = age[i] - f.stay;
+			if (past > f.stay) {
+				gone = (std::max)(gone, deep[i] * (std::min)(1.0f, dt / (std::max)(dt, kDry - past + f.stay)));
+			} else if (past > 0) {
+				gone = (std::max)(gone, (deep[i] - rest_) * (std::min)(1.0f, dt / (std::max)(dt, kDry - past)));
 			}
 			if (deep[i] - gone < (age[i] > old ? 10 * kNothing : kNothing)) {
 				gone = deep[i];
@@ -672,7 +768,7 @@ namespace hs
 			}
 			return false;
 		});
-		Prepare(bodies);
+		Prepare(f, bodies);
 	}
 
 	void Film::Wet(std::vector<float>& until, std::vector<int>& by, float when) const
@@ -691,24 +787,23 @@ namespace hs
 		}
 	}
 
-	void Film::Prepare(const Bodies& bodies)
+	void Film::Prepare(const Fluid& f, const Bodies& bodies)
 	{
 		const auto had = drawn.size();
 		drawn.clear();
 		made.clear();
+		crowd = 0;
 		if (body && !wet.empty() && bodies.Skin() == body) {
 			++turn;
 			list.clear();
-			sorted.assign(wet.begin(), wet.end());
-			std::sort(sorted.begin(), sorted.end());  // the same order each frame, whatever got wet when
 			const auto& fine = body->fine;
-			const auto add = [&](std::uint32_t j) {
-				if (mark[j] != turn && list.size() < kSpots) {
+			const auto  add = [&](std::uint32_t j) {
+				if (mark[j] != turn) {
 					mark[j] = turn;
 					list.push_back(j);
 				}
 			};
-			for (const auto i : sorted) {
+			for (const auto i : wet) {
 				add(i);
 			}
 			// And two rows around it, so that it can thin out to nothing.
@@ -722,85 +817,155 @@ namespace hs
 					}
 				}
 			}
-			number.resize(mark.size());
-			for (std::size_t k = 0; k < list.size(); ++k) {
-				number[list[k]] = static_cast<std::uint16_t>(k);
-			}
+			listed.resize(mark.size());
 			for (const auto i : list) {
-				for (auto a = fine.aroundAt[i]; a < fine.aroundAt[i + 1]; ++a) {
-					const auto& t = fine.tris[fine.around[a]];
-					// Once for each triangle: by its lowest corner. All three must be there.
-					if (i != (std::min)({ t.p[0], t.p[1], t.p[2] }) || mark[t.p[0]] != turn || mark[t.p[1]] != turn || mark[t.p[2]] != turn ||
-						made.size() >= kTriangles * 3) {
-						continue;
-					}
-					for (const auto p : t.p) {
-						made.push_back(number[p]);
-					}
+				listed[i] = turn;
+			}
+			const auto now = turn;
+			// In order of their numbers: quicker to go through, and the same each time.
+			bits.assign((mark.size() + 63) / 64, 0);
+			for (const auto i : list) {
+				bits[i >> 6] |= 1ull << (i & 63);
+			}
+			list.clear();
+			for (std::size_t w = 0; w < bits.size(); ++w) {
+				for (auto b = bits[w]; b; b &= b - 1) {
+					list.push_back(static_cast<std::uint32_t>(w * 64 + static_cast<std::size_t>(std::countr_zero(b))));
 				}
 			}
-			drawn.resize(list.size());
-			const auto spread = [&](const auto& work) {
+			const auto spread = [&](const auto& what, const auto& work) {
 				constexpr int each = 256;
-				Jobs::Run((static_cast<int>(list.size()) + each - 1) / each, [&](int b) {
-					for (auto k = static_cast<std::size_t>(b) * each; k < (std::min)(list.size(), static_cast<std::size_t>(b + 1) * each); ++k) {
-						work(k, list[k]);
+				Jobs::Run((static_cast<int>(what.size()) + each - 1) / each, [&](int b) {
+					for (auto k = static_cast<std::size_t>(b) * each; k < (std::min)(what.size(), static_cast<std::size_t>(b + 1) * each); ++k) {
+						work(k, what[k]);
 					}
 				});
 			};
-			// Evened out a little for the eye: it is worked out in spots, but should not look like it.
-			const auto even = [&](const std::vector<float>& from, std::vector<float>& to, std::uint32_t i) {
+			// Evened out for the eye: it is worked out in spots, but its edge should not follow them.
+			const float most = 1.8f * (std::max)(Heaviest(f), 0.0015f);
+			const auto  even = [&](const std::vector<float>& a, std::vector<float>& b, std::uint32_t i) {
 				float sum = 0, all = 0;
 				for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
 					if (const auto j = fine.sides[s].to; mark[j] == turn) {
-						sum += from[j];
+						sum += (std::min)(a[j], most);
 					}
 					++all;
 				}
-				to[i] = all > 0 ? 0.5f * from[i] + 0.5f * sum / all : from[i];
+				const float own = (std::min)(a[i], most);
+				b[i] = all > 0 ? 0.2f * own + 0.8f * sum / all : own;
 			};
-			spread([&](std::size_t, std::uint32_t i) {
-				even(deep, push, i);
+			spread(list, [&](std::size_t, std::uint32_t i) { even(deep, gives, i); });
+			spread(list, [&](std::size_t, std::uint32_t i) { even(gives, push, i); });
+
+			// What can be seen of it. Should there be more than can be drawn, the thinnest goes first.
+			constexpr std::size_t each_ = 1024;
+			number.resize(mark.size());
+			float                 least = kSeen;
+			constexpr std::size_t fit = Film::kSpots * 85 / 100;  // the rest is for the row outside
+			depths.clear();
+			for (const auto i : list) {
+				if (push[i] > kSeen) {
+					depths.push_back(push[i]);
+				}
+			}
+			crowd = static_cast<float>(depths.size()) / static_cast<float>(fit);
+			if (depths.size() > fit) {
+				const auto at_ = depths.begin() + static_cast<std::ptrdiff_t>(depths.size() - fit);
+				std::nth_element(depths.begin(), at_, depths.end());
+				least = *at_;
+			}
+			for (int go = 0; go < 12; ++go, least = 1.5f * least + 2e-5f) {
+				made.clear();
+				sorted.clear();
+				++turn;
+				const auto parts = (list.size() + each_ - 1) / each_;
+				if (seen.size() < parts) {
+					seen.resize(parts);
+				}
+				Jobs::Run(static_cast<int>(parts), [&](int b) {
+					auto& mine = seen[static_cast<std::size_t>(b)];
+					mine.clear();
+					const auto depth = [&](std::uint32_t q) { return listed[q] == now ? push[q] : 0.0f; };
+					for (auto k = static_cast<std::size_t>(b) * each_; k < (std::min)(list.size(), static_cast<std::size_t>(b + 1) * each_); ++k) {
+						const auto i = list[k];
+						for (auto a = fine.aroundAt[i]; a < fine.aroundAt[i + 1]; ++a) {
+							const auto& p = fine.tris[fine.around[a]].p;
+							if (i == (std::min)({ p[0], p[1], p[2] }) && (depth(p[0]) > least || depth(p[1]) > least || depth(p[2]) > least)) {
+								mine.push_back(fine.around[a]);  // once: by its lowest corner
+							}
+						}
+					}
+				});
+				for (std::size_t b = 0; b < parts; ++b) {
+					for (const auto t : seen[b]) {
+						for (const auto q : fine.tris[t].p) {
+							if (mark[q] != turn) {
+								mark[q] = turn;
+								number[q] = static_cast<std::uint16_t>((std::min)(sorted.size(), static_cast<std::size_t>(0xFFFF)));
+								sorted.push_back(q);
+							}
+							made.push_back(number[q]);
+						}
+					}
+				}
+				crowd = (std::max)(crowd, (std::max)(static_cast<float>(sorted.size()) / kSpots, static_cast<float>(made.size()) / (3.0f * kTriangles)));
+				const bool fits = sorted.size() <= kSpots && made.size() <= kTriangles * 3;
+				if (fits) {
+					break;
+				}
+			}
+			if (sorted.size() > kSpots || made.size() > kTriangles * 3) {
+				sorted.clear();
+				made.clear();
+			}
+			const float less = least > kSeen ? least - kSeen : 0;  // thinned evenly, or the cut would show
+			const auto  depth = [&](std::uint32_t i) { return listed[i] == now ? (std::max)(0.0f, push[i] - less) : 0.0f; };
+			drawn.resize(sorted.size());
+			spread(sorted, [&](std::size_t, std::uint32_t i) {
+				gives[i] = depth(i);
 				if (known[i] != step) {
 					bodies.Where(fine.spots[i], at[i], out[i]);
 				}
 			});
-			spread([&](std::size_t, std::uint32_t i) { even(push, gives, i); });
-			const auto high = [&](std::uint32_t i) { return 0.00025f + 1.4f * (std::min)(gives[i], 0.004f); };
-			spread([&](std::size_t k, std::uint32_t i) {
+			spread(sorted, [&](std::size_t k, std::uint32_t i) {
 				// It leans the way its surface slopes: the plane that fits the thickness beside it best.
 				const Vec3 x_ = Cross(out[i], std::abs(out[i].z) < 0.8f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 });
 				const Vec3 e = x_ * (1 / (std::max)(1e-6f, Length(x_))), q = Cross(out[i], e);
-				float      aa = 0, ab = 0, bb = 0, ah = 0, bh = 0;
-				bool       rim = false;
+				float      aa = 0, ab = 0, bb = 0, ah = 0, bh = 0, old = age[i], old_ = deep[i] > 0 ? 1.0f : 0.0f;
+				old *= old_;
 				for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
 					const auto j = fine.sides[s].to;
-					if (mark[j] == turn) {
-						const Vec3  way = at[j] - at[i];
-						const float a = Dot(way, e), b = Dot(way, q), more = gives[j] - gives[i];
-						const float w = 1 / (1e-8f + a * a + b * b);
-						aa += w * a * a;
-						ab += w * a * b;
-						bb += w * b * b;
-						ah += w * a * more;
-						bh += w * b * more;
-					} else {
-						rim = true;
+					if (deep[j] > 0) {
+						old += age[j];
+						++old_;
 					}
+					if (mark[j] != turn) {
+						continue;
+					}
+					const Vec3  way = at[j] - at[i];
+					const float a = Dot(way, e), b = Dot(way, q), more = gives[j] - gives[i];
+					const float w = 1 / (1e-8f + a * a + b * b);
+					aa += w * a * a;
+					ab += w * a * b;
+					bb += w * b * b;
+					ah += w * a * more;
+					bh += w * b * more;
 				}
 				const float det = aa * bb - ab * ab;
 				Vec3        n = out[i];
 				if (det > 1e-3f) {
-					n = n - (e * (ah * bb - bh * ab) + q * (bh * aa - ah * ab)) * (1.6f / det);
+					// Steeper towards the edge, where liquid is round.
+					const float round = 1.6f + 2.2f * (1 - (std::min)(1.0f, gives[i] / 6e-4f));
+					n = n - (e * (ah * bb - bh * ab) + q * (bh * aa - ah * ab)) * (round / det);
 				}
 				n = n * (1 / (std::max)(1e-6f, Length(n)));
 				const Pose p = bodies.Settled(fine.spots[i].tri);
 				auto&      d = drawn[k];
 				d.tri = fine.spots[i].tri;
-				d.at = p.ToLocal(at[i] + out[i] * high(i));
+				d.at = p.ToLocal(at[i] + out[i] * (0.00025f + 1.4f * gives[i]));
 				d.out = p.ToLocal(p.a + n);
-				const float x = gives[i];
-				d.solid = rim ? 0.0f : (std::min)(1.0f, x / 1.2e-4f) * (0.6f + 0.4f * (std::min)(1.0f, x / 6e-4f));
+				d.deep = gives[i];
+				d.dry = old_ > 0 ? Dryness(f, old / old_) : 1.0f;
 			});
 		}
 		if (made != corners || had != drawn.size()) {
