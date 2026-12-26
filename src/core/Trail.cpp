@@ -1,6 +1,7 @@
 #include "core/Trail.h"
 
 #include "core/BodyShape.h"
+#include "core/Jobs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,9 +106,49 @@ namespace hs
 		return v;
 	}
 
-	void Trails::Ribs(const Line& line, const Bodies& bodies, std::vector<Rib>& out) const
+	void Trails::Ribs(const Line& line, const Bodies& bodies, std::vector<Rib>& out) const { Ribs(line, bodies, out, nullptr); }
+
+	void Trails::Prepare(const Bodies& bodies)
+	{
+		Jobs::Run(static_cast<int>(lines.size()), [&](int i) {
+			static thread_local std::vector<Rib> ribs;
+			static thread_local std::vector<int> tris;
+			auto&                                line = lines[static_cast<std::size_t>(i)];
+			Ribs(line, bodies, ribs, &tris);
+			line.ready.resize(ribs.size());
+			for (std::size_t k = 0; k < ribs.size(); ++k) {
+				const Pose there = bodies.Settled(tris[k]);
+				auto&      h = line.ready[k];
+				h.tri = tris[k];
+				h.rib = ribs[k];
+				for (auto& p : h.rib.at) {
+					p = there.ToLocal(p);
+				}
+				h.rib.out = there.ToLocal(there.a + ribs[k].out);
+			}
+		});
+	}
+
+	void Trails::Shown(const Line& line, const Bodies& bodies, std::vector<Rib>& out)
 	{
 		out.clear();
+		for (const auto& h : line.ready) {
+			const Pose here = bodies.Placed(h.tri);
+			Rib        r = h.rib;
+			for (auto& p : r.at) {
+				p = here.ToWorld(p);
+			}
+			r.out = here.ToWorld(r.out) - here.a;
+			out.push_back(r);
+		}
+	}
+
+	void Trails::Ribs(const Line& line, const Bodies& bodies, std::vector<Rib>& out, std::vector<int>* tris) const
+	{
+		out.clear();
+		if (tris) {
+			tris->clear();
+		}
 		if (line.marks.empty()) {
 			return;
 		}
@@ -119,9 +160,12 @@ namespace hs
 			}
 			// Real layers are too thin to see from the side, so a little is added while there is any.
 			const float some = (std::min)(1.0f, layer / 2e-5f);
-			r.high = 0.0002f + 0.00025f * some + 0.03f * m.wide + 1.5f * layer;  // a wide one spans more of a curve
+			r.high = 0.0002f + 0.00025f * some + 0.03f * m.wide + 1.5f * (std::min)(layer, 0.0025f);  // a wide one spans more of a curve
 			r.solid = some * (0.45f + 0.5f * (std::min)(1.0f, layer / 4e-4f));
 			out.push_back(r);
+			if (tris) {
+				tris->push_back(m.Middle().tri);
+			}
 		};
 		// Thickness evened out along it: it is worked out in steps, but should not look like steps.
 		const auto& m = line.marks;
@@ -135,6 +179,9 @@ namespace hs
 		const Vec3 last = out.back().Middle();
 		add(line.tip, layer(m.size() - 1));
 		if (out.size() > 2 && Length(out.back().Middle() - last) < 0.0008f) {
+			if (tris) {
+				tris->erase(tris->end() - 2);
+			}
 			out.erase(out.end() - 2);  // the drop has only just left a mark there
 		}
 		const auto round = [](Rib& r, float share) {
@@ -245,7 +292,7 @@ namespace hs
 			return;
 		}
 		across = across * (1 / l);
-		now.wide = std::clamp(0.95f * t.PointRadius(on_), 0.0006f, 0.012f);
+		now.wide = std::clamp(0.95f * t.PointRadius(on_), 0.0006f, 0.016f);
 		now.born = clock;
 		if (line) {
 			// It turns gradually, or the ribbon folds over itself. Running back the way it came lays
@@ -315,14 +362,16 @@ namespace hs
 			return;
 		}
 		// A quick drop drags a thicker layer with it. A small one is used up and stays where it is.
-		const float layer = f.coat * std::clamp(std::sqrt(quick / 0.02f), 0.5f, 1.6f);
+		// A big one leaves more: a layer in step with its size.
+		const float layer = f.coat * std::clamp(std::sqrt(quick / 0.02f), 0.5f, 1.6f) * std::clamp(now.wide / 0.005f, 1.0f, 4.0f);
 		const float give = all > 2 * kLeast ? (std::min)(0.12f * all, 2 * now.wide * gone * layer) : 0.0f;
 		now.volume = give;
 		now.length = gone;
 		take(give);
 		line->last = clock;
 		// Two marks in a row on another streak: it has run into that one and goes on along it.
-		const bool shared = wetUntil[under] > clock && wetBy[under] / static_cast<int>(kMarks) != line->id;
+		const int  whose = wetBy[under] / static_cast<int>(kMarks);
+		const bool shared = wetUntil[under] > clock && whose != line->id && whose != line->before;
 		const bool joins = shared && line->shared;
 		line->shared = shared;
 		const int mine = line->id * static_cast<int>(kMarks) + static_cast<int>(line->marks.size());
@@ -347,7 +396,9 @@ namespace hs
 		if (line->marks.size() >= kMarks) {
 			line->open = false;
 			line->goesOn = true;
+			const int full = line->id;
 			t.trail = Start(now, false);
+			lines.back().before = full;
 		}
 	}
 

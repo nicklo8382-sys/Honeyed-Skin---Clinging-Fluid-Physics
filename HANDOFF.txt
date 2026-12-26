@@ -1,26 +1,24 @@
-HONEYED SKIN 0.3.8 - no more invisible hood, steadier streaks        (changes since 0.3.7)
+HONEYED SKIN 0.3.9 - physics beside the game        (changes since 0.3.8)
 
 UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
-  xmake.lua
+  xmake.lua, README.md
   data\SKSE\Plugins\HoneyedSkin.ini
-  data\meshes\HoneyedSkin\TestTube.nif          (must match the DLL)
-  docs\DESIGN.md
-  src\core\BodyShape.h, BodyShape.cpp, Contact.h, Contact.cpp, StrandTest.h, StrandTest.cpp
-  src\core\Trail.h, Trail.cpp, TubeMesh.h, TubeMesh.cpp
-  src\game\main.cpp, BodyReader.cpp
+  docs\DESIGN.md, TESTS.md
+  src\core\Contact.h, Contact.cpp, Jobs.h, Jobs.cpp, Strand.h, StrandTest.h, StrandTest.cpp, Trail.h, Trail.cpp
+  src\game\main.cpp
   src\render\DrawTest.cpp
   src\ui\Menu.cpp
-  tests\mannequin.h, body_test.cpp, trail_test.cpp
-  tools\make_test_mesh.py
+  tests\beside_test.cpp (new)
+  tools: nothing. The mesh and textures have not changed.
 The build workflow has not changed.
 
 THEN: put the built HoneyedSkin.zip in _Claude tools.
 
 WHAT CHANGED
-- 0.3.7 did not notice small clothes coming off. A hood that was gone kept catching drops and streaks
-  around the shoulders. Every piece counts again.
-- Putting something on or taking it off no longer clears the liquid: it stays on the skin that is still
-  there, and what lay on the clothes falls.
-- Clothes modelled in another place than the body no longer pull face bones out of place.
-- Long strands leave streaks too, with their tail. Room for 240 streaks instead of 180, and wide ones
-  follow curved skin instead of cutting into it.
+- The physics runs on its own thread while the game draws. The liquid is then placed on his skin as it is
+  at that moment, so it does not lag behind him.
+- Streaks no longer stop after about 25 cm.
+- Crumpled strands draw in to a drop instead of wriggling in place.
+- Big drops no longer get caught at the nose or chest, and drops on skin stop growing at 8 ml.
+- Splashes need more speed (4 m/s instead of 3), and big drops no longer splash much sooner than small
+  ones. The two sliders say which way they work.

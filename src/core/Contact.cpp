@@ -15,6 +15,7 @@ namespace hs
 		constexpr float kSit = 0.2f;      // a point rests this much of its radius above the skin
 		constexpr float kSitBead = 0.05f;  // a drop is a dome: its middle is at the skin
 		constexpr float kFastest = 1.0f;  // m/s over skin
+		constexpr float kLump = 4e-6f;    // m3: more than this does not hang from a single point
 		constexpr float kWetEase = 1.7f;  // how much quicker it runs over wet skin
 		constexpr int   kPatience = 12;   // steps before liquid that let go may stick again
 
@@ -143,7 +144,7 @@ namespace hs
 
 	namespace
 	{
-		std::vector<Matrix> oldLinks, nowLinks;  // of the body in use
+		std::vector<Matrix> oldLinks, nowLinks, poseLinks;  // of the body in use
 	}
 
 	void Bodies::Clear()
@@ -349,7 +350,49 @@ namespace hs
 	Pose Bodies::Frame(int tri, float f) const
 	{
 		const auto& t = body->tris[static_cast<std::size_t>(tri)];
-		const Vec3  a = Spot(t.p[0], f), b = Spot(t.p[1], f), c = Spot(t.p[2], f);
+		return Make(Spot(t.p[0], f), Spot(t.p[1], f), Spot(t.p[2], f));
+	}
+
+	void Bodies::Repose(const Figure& figure)
+	{
+		poseLinks.clear();
+		if (body && figure.body == body) {
+			for (const auto& l : body->links) {
+				poseLinks.push_back(From(figure.now[l.bone], l.toBone));
+			}
+		}
+	}
+
+	Pose Bodies::Settled(int tri) const
+	{
+		const auto& t = body->tris[static_cast<std::size_t>(tri)];
+		if (bent[t.group] == frame) {
+			return Frame(tri, 1);
+		}
+		Vec3 p[3];
+		for (int k = 0; k < 3; ++k) {
+			const auto m = Mix(body->points[t.p[k]], nowLinks);
+			p[k] = Get(_mm_add_ps(Turn(m, figure_->rest[t.p[k]]), m.at));
+		}
+		return Make(p[0], p[1], p[2]);
+	}
+
+	Pose Bodies::Placed(int tri) const
+	{
+		if (poseLinks.empty()) {
+			return Settled(tri);
+		}
+		const auto& t = body->tris[static_cast<std::size_t>(tri)];
+		Vec3        p[3];
+		for (int k = 0; k < 3; ++k) {
+			const auto m = Mix(body->points[t.p[k]], poseLinks);
+			p[k] = Get(_mm_add_ps(Turn(m, figure_->rest[t.p[k]]), m.at));
+		}
+		return Make(p[0], p[1], p[2]);
+	}
+
+	Pose Bodies::Make(const Vec3& a, const Vec3& b, const Vec3& c)
+	{
 		Pose        p;
 		p.a = (a + b + c) * (1 / 3.0f);
 		Vec3        x = b - a;
@@ -815,7 +858,9 @@ namespace hs
 		const float weight = Dot(force, out);
 		const float fling = Fling(region) * m * (std::max)(0.0f, -Dot(jolt, out));
 		// Kept a little below its limit when it settles, so it does not switch back and forth.
-		if (weight + fling > f.grip * area * (t.hangs ? 0.5f : t.bead ? 1.0f : 0.8f)) {
+		// Once it hangs it goes on until it is a string, unless he turned and it now lies on top. In a
+		// hollow, as beside the nose, it would sag and settle in turns and never get away.
+		if (t.bead && t.hangs ? weight > -0.3f * Length(force) : weight + fling > f.grip * area * (t.bead ? 1.0f : 0.8f)) {
 			if (t.hangs && !t.bead) {
 				for (auto& k : t.touch) {
 					if (k.shape < 0) {
@@ -1117,7 +1162,9 @@ namespace hs
 			// it and a little is left behind. Only a hard flick takes that off, and only from some parts.
 			const float hold = f.grip * area;
 			const bool  last = on == 1 && !t.held[0] && !t.held[1];
-			if (last ? fling > 6 * hold : out + fling > hold) {
+			// Nor does one spot hold up a whole lump.
+			const float lump = f.density * Length(g) * kLump;
+			if (last ? fling > 6 * hold || (out > 3 * hold && Length(force) > lump) : out + fling > hold) {
 				c = {};
 				c.wait = kPatience;
 				t.vel[i] = carriedSpeed;
@@ -1156,6 +1203,18 @@ namespace hs
 					const float l = Length(away);
 					away = l > 1e-5f ? away * (1 / l) : Cross(c.normal, { 0.6f, 0.8f, 0 }) * (side ? 1.0f : -1.0f);
 					want += away * (std::min)(0.15f, 12 * room);
+				}
+			}
+			// A loose end draws in along the strand, the thinner the liquid the quicker, until it is a drop
+			// again. Else what crumpled up where it landed would lie there and wriggle.
+			if ((i == 0 && !t.held[0]) || (i == n && !t.held[1])) {
+				if (!t.feeding && !t.hangs && static_cast<std::size_t>(on) * 10 >= (n + 1) * 7) {
+					const std::size_t seg = i ? n - 1 : 0, other = i ? n - 1 : 1;
+					Vec3              in = t.pos[other] - t.pos[i];
+					in = in - c.normal * Dot(in, c.normal);
+					if (const float l = Length(in); l > 1e-6f && t.len[seg] > 0.3f * r) {
+						want += in * ((std::min)(0.08f, 4 * f.surfaceTension / f.skin) / l);
+					}
 				}
 			}
 			if (heap) {
@@ -1313,7 +1372,7 @@ namespace hs
 			const std::size_t seg = i < n ? i : n - 1;
 			const bool        drop_ = n <= 2;
 			const float       size_ = drop_ ? t.TotalVolume() : t.volume[seg];
-			const float       gentle = f.splashSpeed * std::clamp(std::pow(2e-7f / (std::max)(1e-12f, size_), size_ < 2e-7f ? 1 / 3.0f : 1 / 6.0f), 0.6f, 2.5f);
+			const float       gentle = f.splashSpeed * std::clamp(std::pow(2e-7f / (std::max)(1e-12f, size_), size_ < 2e-7f ? 1 / 3.0f : 1 / 6.0f), 0.8f, 2.5f);
 			if (f.splatter <= 0 || t.spray || into < gentle || flown < f.splashFlight) {
 				continue;
 			}

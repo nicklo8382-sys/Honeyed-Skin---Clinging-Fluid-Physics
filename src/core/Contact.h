@@ -103,6 +103,12 @@ namespace hs
 		// Where a spot is at the end of the frame, and which way is out of the skin there.
 		void Where(const Anchor& a_a, Vec3& a_at, Vec3& a_out) const;
 
+		// For drawing: the body has moved on since the liquid was worked out. Where a triangle was then,
+		// and where it is in the figure given to Repose. Safe from several threads at once.
+		void Repose(const Figure& a_figure);
+		Pose Settled(int a_tri) const;
+		Pose Placed(int a_tri) const;
+
 		// Which skin is wet: until when, for each triangle, on the clock given. Liquid runs more easily there.
 		void Wet(const std::vector<float>* a_until, float a_now) { wetUntil = a_until, wetNow = a_now; }
 
@@ -143,6 +149,7 @@ namespace hs
 		Vec3  Spot(std::uint32_t a_i, float a_f) const { return { was.x[a_i] + (is.x[a_i] - was.x[a_i]) * a_f, was.y[a_i] + (is.y[a_i] - was.y[a_i]) * a_f, was.z[a_i] + (is.z[a_i] - was.z[a_i]) * a_f }; }
 		Vec3  Out(std::uint32_t a_i) const { return { out.x[a_i], out.y[a_i], out.z[a_i] }; }
 		Pose  Frame(int a_tri, float a_f) const;
+		static Pose Make(const Vec3& a_a, const Vec3& a_b, const Vec3& a_c);
 		Pose  At(int a_tri, int a_when) const { return Frame(a_tri, When(a_when)); }
 		bool  Known(int a_tri) const;
 		bool  IsWet(int a_tri) const { return wetUntil && a_tri >= 0 && static_cast<std::size_t>(a_tri) < wetUntil->size() && (*wetUntil)[static_cast<std::size_t>(a_tri)] > wetNow; }

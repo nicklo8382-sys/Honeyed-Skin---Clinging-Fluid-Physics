@@ -24,11 +24,18 @@ namespace hs
 
 			const Anchor& Middle() const { return at[StreakKind::across / 2]; }
 		};
+		struct Held  // a rib, seen from the triangle under its middle
+		{
+			int tri = 0;
+			Rib rib;
+		};
 		struct Line
 		{
+			std::vector<Held> ready;  // for drawing, see Prepare
 			std::vector<Mark> marks;
 			Mark              tip;          // under the drop that is laying it
 			int               id = -1;
+			int               before = -1;  // the full one it goes on from
 			float             last = 0;     // when something last ran here
 			bool              open = true;  // a drop is still laying it
 			bool              seen = false;
@@ -52,11 +59,16 @@ namespace hs
 		float Volume() const;
 		// Where a streak lies at the end of this frame, ready to draw. Safe from several threads at once.
 		void  Ribs(const Line& a_line, const Bodies& a_bodies, std::vector<Rib>& a_out) const;
+		// The two halves of the same, for a body that has moved on in between: the first with the
+		// physics, the second when it is drawn. See Bodies::Repose.
+		void        Prepare(const Bodies& a_bodies);
+		static void Shown(const Line& a_line, const Bodies& a_bodies, std::vector<Rib>& a_out);
 
 	private:
 		int              nextLine = 0;
 		std::vector<int> ids;  // of lines, in the same order: quick to search
 
+		void  Ribs(const Line& a_line, const Bodies& a_bodies, std::vector<Rib>& a_out, std::vector<int>* a_tris) const;
 		Line* Find(int a_id);
 		int   Start(const Mark& a_at, bool a_fresh);
 		void  Drop(std::size_t a_line);

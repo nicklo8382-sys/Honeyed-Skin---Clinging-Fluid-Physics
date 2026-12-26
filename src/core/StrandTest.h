@@ -125,6 +125,7 @@ namespace hs
 			Vec3  offset, aim;      // stress test: relative to the middle of the body
 		};
 		std::vector<Jet> jets;
+		TestPlace        placeBefore;  // of the last update
 		Vec3             points[2];  // where the points were last time, to know how fast they move
 		Vec3             handBefore, handSpeed, handStart;
 		bool             known = false;
@@ -139,6 +140,11 @@ namespace hs
 
 	public:
 		const Bodies& Skin() const { return bodies; }
+
+		// For drawing a strand worked out in the last update, now that he has moved on. First Repose,
+		// with the figure as it is now, then Shown for each. a_press: as BuildTube takes it.
+		void Repose() { bodies.Repose(figure); }
+		void Shown(const Thread& a_t, const TestPlace& a_now, std::vector<Vec3>& a_points, std::vector<Vec3>& a_press) const;
 
 	private:
 

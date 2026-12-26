@@ -28,7 +28,9 @@ namespace hs::DrawTest
 			std::uint64_t midFrame = 0;  // shape changed between two draws of one frame
 			std::uint64_t writes = 0;
 			std::uint64_t updates = 0;  // player updates, for comparison: the game stops these in some scenes
-			double        solveUs = 0.0;   // the strand's physics
+			double        solveUs = 0.0;   // finding out where he is now, and starting the physics
+			double        besideUs = 0.0;  // the physics itself, beside the game
+			double        waitUs = 0.0;    // waiting for it when it was not done in time
 			double        buildUs = 0.0;   // turning it into vertices
 			double        uploadUs = 0.0;  // giving those to the graphics card
 			double        worst = 0.0;     // all three together
@@ -45,6 +47,8 @@ namespace hs::DrawTest
 				over += a_o.over;
 				snaps += a_o.snaps;
 				solveUs += a_o.solveUs;
+				besideUs += a_o.besideUs;
+				waitUs += a_o.waitUs;
 				updates += a_o.updates;
 				buildUs += a_o.buildUs;
 				uploadUs += a_o.uploadUs;
@@ -61,13 +65,16 @@ namespace hs::DrawTest
 		Stats               g_total;
 		Clock::time_point   g_lastLog = Clock::now();
 		Clock::time_point   g_lastBeat = Clock::now();
-		StrandTest          g_test;
+		StrandTest          g_test;           // worked on beside the game: Jobs::Wait before touching it
+		StrandTest::Event   g_event = StrandTest::kNothing;  // what came of the last update
+		bool                g_ahead = false;  // an update has been started since the last one was drawn
+		double              g_besideUs = 0;   // what that took
 		RE::NiPoint3        g_origin;         // the strand's own zero, in the world
 		std::uint32_t       g_shownLong = kLong.tubes, g_shownShort = kShort.tubes;  // tubes the graphics card still shows
 		// Looking a bone up by name searches his whole skeleton, so each is looked up once a body.
 		std::vector<std::pair<const char*, RE::NiPointer<RE::NiAVObject>>> g_bones;
 		std::shared_ptr<BodyReader::Ready> g_body;
-		double              g_runUs = 0.0, g_runWorst = 0.0;  // cost of the test run going on
+		double              g_runUs = 0.0, g_runWorst = 0.0, g_runBeside = 0.0, g_runBesideWorst = 0.0, g_runWait = 0.0;  // cost of the test run going on
 		std::uint64_t       g_runFrames = 0, g_runOver = 0;
 		int                 g_bentMost = 0, g_held = 0;  // points of skin worked out at once; bones put back on his face
 		std::uint64_t       g_snapsLogged = 0;
@@ -112,7 +119,7 @@ namespace hs::DrawTest
 		}
 
 		// His body, where its bones are now. False while there is no body yet.
-		bool PlaceBody(RE::NiAVObject* a_root)
+		bool PlaceBody(RE::NiAVObject* a_root, bool& a_fresh)
 		{
 			// Here and not in his update: that stops during scenes.
 			if (Menu::RereadWanted()) {
@@ -125,6 +132,7 @@ namespace hs::DrawTest
 			}
 			auto&      figure = g_test.figure;
 			const bool fresh = !g_body || g_body->serial != latest->serial;
+			a_fresh = fresh;
 			if (fresh) {
 				// The liquid stays on the skin that is still there. What lay on clothes he took off falls.
 				if (g_body) {
@@ -282,9 +290,9 @@ namespace hs::DrawTest
 			}
 			line += std::format(", {:.2f}% lost", r.lost * 100.0f);
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, g_runFrames));
-			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us, up to {} points of skin in use, {} face bones held", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_bentMost, g_held);
+			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us (beside the game {:.0f} us, worst {:.0f}, waited {:.0f}), up to {} points of skin in use, {} face bones held", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_runBeside / n, g_runBesideWorst, g_runWait / n, g_bentMost, g_held);
 			Menu::SetStatus("Last run - " + line + "\n" + cost);
-			g_runUs = g_runWorst = 0.0;
+			g_runUs = g_runWorst = g_runBeside = g_runBesideWorst = g_runWait = 0.0;
 			g_runFrames = g_runOver = 0;
 			g_bentMost = g_held = 0;
 			if (++g_snapsLogged <= 300) {
@@ -296,41 +304,80 @@ namespace hs::DrawTest
 			}
 		}
 
-		// Moves the liquid on. Drawing thread, with g_lock held.
-		bool Simulate(const Menu::Settings& a_set, float a_dt)
+		// Where he is now, and the liquid placed on him as it was worked out beside the last frame.
+		// Then the next bit is started, see Continue. Drawing thread, with g_lock held.
+		struct Now
 		{
+			TestPlace place;
+			bool      visible = false;
+			bool      done = false;  // worked out already for this frame
+		};
+		Now Simulate(const Menu::Settings& a_set, float a_dt)
+		{
+			const auto finish = [&] {
+				if (g_event == StrandTest::kFirstSnap) {
+					++g_minute.snaps;
+				} else if (g_event == StrandTest::kRunEnded) {
+					Report(a_set);
+				}
+				g_event = StrandTest::kNothing;
+			};
+			if (std::exchange(g_ahead, false)) {
+				g_minute.besideUs += g_besideUs;
+				g_runBeside += g_besideUs;
+				g_runBesideWorst = (std::max)(g_runBesideWorst, g_besideUs);
+				g_bentMost = (std::max)(g_bentMost, g_test.Skin().BentPoints());
+				finish();
+			}
+			Now   now;
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto* root = player ? player->Get3D(false) : nullptr;
 			if (!root || !g_hands[0] || !g_hands[1]) {
-				return false;
+				return now;
 			}
+			bool fresh = g_test.pieces.empty() && g_test.trails.lines.empty();  // nothing yet to draw
 			if (Menu::RestartWanted()) {
 				g_test.Restart();
+				fresh = true;
 			}
 			// Positions far from the world's middle are coarse, so everything counts from where he stands.
 			if (root->world.translate.GetDistance(g_origin) > 2000.0f) {
 				g_test.Restart();
 				g_origin = root->world.translate;
 				g_test.pieces.clear();
+				fresh = true;
 			}
-			if (UsesBody(a_set.test.kind) && !PlaceBody(root)) {
+			bool other = false;
+			if (UsesBody(a_set.test.kind) && !PlaceBody(root, other)) {
 				Menu::SetStatus("Waiting for his body to be read.");
-				return false;
+				return now;
 			}
-			const auto place = Places(root, a_set);
-			if (a_set.test.kind == TestKind::kShaft && !place.hasTip) {
+			now.place = Places(root, a_set);
+			if (a_set.test.kind == TestKind::kShaft && !now.place.hasTip) {
 				Menu::SetStatus("He has no shaft bones, so this test can't run.");
-				return false;
+				return now;
 			}
+			now.visible = true;
 			g_test.slowMotion = a_set.speed;
-			const auto event = g_test.Update(a_set.test, place, a_dt * a_set.speed);
-			g_bentMost = (std::max)(g_bentMost, g_test.Skin().BentPoints());
-			if (event == StrandTest::kFirstSnap) {
-				++g_minute.snaps;
-			} else if (event == StrandTest::kRunEnded) {
-				Report(a_set);
+			if (other || fresh) {
+				// Another body: the liquid has to find its place on that before it can be drawn.
+				g_event = g_test.Update(a_set.test, now.place, a_dt * a_set.speed);
+				finish();
+				now.done = true;
 			}
-			return true;
+			g_test.Repose();
+			return now;
+		}
+
+		// Works out the next bit while the game draws. Nothing may touch g_test until Jobs::Wait.
+		void Continue(const Menu::Settings& a_set, const TestPlace& a_place, float a_dt)
+		{
+			g_ahead = true;
+			Jobs::Start([set = a_set.test, place = a_place, dt = a_dt * a_set.speed] {
+				const auto t0 = Clock::now();
+				g_event = g_test.Update(set, place, dt);
+				g_besideUs = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+			});
 		}
 
 		// The surface settings, straight from the menu. The material is only ever used by us.
@@ -366,7 +413,7 @@ namespace hs::DrawTest
 				g_mostStreaks = (std::max)(g_mostStreaks, lines.size());
 				Jobs::Run(static_cast<int>(used), [&](int a_index) {
 					static thread_local std::vector<Rib> ribs;
-					g_test.trails.Ribs(lines[static_cast<std::size_t>(a_index)], g_test.Skin(), ribs);
+					Trails::Shown(lines[static_cast<std::size_t>(a_index)], g_test.Skin(), ribs);
 					for (auto& r : ribs) {
 						for (auto& p : r.at) {
 							const auto l = turn * (ToWorld(p) - world.translate) * shrink;
@@ -395,6 +442,8 @@ namespace hs::DrawTest
 		// Drawing thread, with g_lock held.
 		void Write(RE::BSGeometry* a_geom, const Menu::Settings& a_set, float a_dt)
 		{
+			const auto begun = Clock::now();
+			Jobs::Wait();
 			auto* tri = a_geom->GetGeometryRuntimeData().rendererData;
 			auto* context = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().context;
 			if (!tri || !tri->vertexBuffer || !context) {
@@ -402,7 +451,8 @@ namespace hs::DrawTest
 			}
 			SetSurface(a_geom, a_set);
 			const auto t0 = Clock::now();
-			const bool visible = a_set.show && Simulate(a_set, a_dt);
+			const auto now = a_set.show ? Simulate(a_set, a_dt) : Now{};
+			const bool visible = now.visible;
 			const auto t1 = Clock::now();
 
 			std::uint32_t usedLong = 0, usedShort = 0;
@@ -433,20 +483,18 @@ namespace hs::DrawTest
 					}
 				}
 				Jobs::Run(static_cast<int>(jobs.size()), [&](int a_index) {
-					static thread_local std::vector<Vec3>  points, press;
+					static thread_local std::vector<Vec3>  points, press, at;
 					static thread_local std::vector<float> radii;
 					const auto&                            job = jobs[static_cast<std::size_t>(a_index)];
 					points.clear();
-					press.clear();
-					for (const auto& p : job.piece->pos) {
+					g_test.Shown(*job.piece, now.place, at, press);
+					for (const auto& p : at) {
 						const auto l = turn * (ToWorld(p) - world.translate) * shrink;
 						points.push_back({ l.x, l.y, l.z });
 					}
-					if (job.piece->Touching() > 0) {
-						for (const auto& c : job.piece->touch) {
-							const auto n = turn * RE::NiPoint3{ c.normal.x, c.normal.y, c.normal.z } * (c.shape >= 0 ? c.grown : 0.0f);
-							press.push_back({ n.x, n.y, n.z });
-						}
+					for (auto& p : press) {
+						const auto n = turn * RE::NiPoint3{ p.x, p.y, p.z };
+						p = { n.x, n.y, n.z };
 					}
 					PointRadii(*job.piece, radii);
 					for (float& r : radii) {
@@ -474,6 +522,9 @@ namespace hs::DrawTest
 			};
 			send(0, sendLong * kLong.TubeVerts());
 			send(kLong.Verts(), sendShort * kShort.TubeVerts());
+			if (visible && !now.done) {
+				Continue(a_set, now.place, a_dt);
+			}
 			const auto t3 = Clock::now();
 			g_shownLong = usedLong;
 			g_shownShort = usedShort;
@@ -481,22 +532,25 @@ namespace hs::DrawTest
 			const auto us = [](Clock::duration a_d) { return std::chrono::duration<double, std::micro>(a_d).count(); };
 			++g_writeSerial;
 			++g_minute.writes;
+			const double waited = us(t0 - begun);  // part of what the frame costs
+			g_minute.waitUs += waited;
+			g_runWait += waited;
 			g_minute.solveUs += us(t1 - t0);
 			g_minute.buildUs += us(t2 - t1) - streakUpload;
 			g_minute.uploadUs += us(t3 - t2) + streakUpload;
-			g_minute.worst = (std::max)(g_minute.worst, us(t3 - t0));
-			g_minute.over += us(t3 - t0) > 100.0;
-			g_runUs += us(t3 - t0);
-			g_runWorst = (std::max)(g_runWorst, us(t3 - t0));
-			g_runOver += us(t3 - t0) > 100.0;
+			g_minute.worst = (std::max)(g_minute.worst, us(t3 - begun));
+			g_minute.over += us(t3 - begun) > 100.0;
+			g_runUs += us(t3 - begun);
+			g_runWorst = (std::max)(g_runWorst, us(t3 - begun));
+			g_runOver += us(t3 - begun) > 100.0;
 			++g_runFrames;
 		}
 
 		void LogLine(const char* a_label, const Stats& a_s)
 		{
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, a_s.writes));
-			SKSE::log::info("{}: cost a frame {:.0f} us = strand {:.0f} + shape {:.0f} + upload {:.0f} | worst {:.0f} us, {} of {} frames over 100 us | {} snaps",
-				a_label, (a_s.solveUs + a_s.buildUs + a_s.uploadUs) / n, a_s.solveUs / n, a_s.buildUs / n, a_s.uploadUs / n, a_s.worst, a_s.over, a_s.writes, a_s.snaps);
+			SKSE::log::info("{}: cost a frame {:.0f} us = place {:.0f} + shape {:.0f} + upload {:.0f} + waiting {:.0f} | worst {:.0f} us, {} of {} frames over 100 us | beside the game {:.0f} us | {} snaps",
+				a_label, (a_s.solveUs + a_s.buildUs + a_s.uploadUs + a_s.waitUs) / n, a_s.solveUs / n, a_s.buildUs / n, a_s.uploadUs / n, a_s.waitUs / n, a_s.worst, a_s.over, a_s.writes, a_s.besideUs / n, a_s.snaps);
 			SKSE::log::info("{}: drawn {} frames ({} paused), stood still {}, changed mid-frame {} | player updates {}",
 				a_label, a_s.frames, a_s.paused, a_s.still, a_s.midFrame, a_s.updates);
 		}
@@ -655,6 +709,7 @@ namespace hs::DrawTest
 			g_sinceAttach = 0;
 			{
 				const std::scoped_lock lock(g_lock);
+				Jobs::Wait();
 				g_shownLong = kLong.tubes;
 				g_shownShort = kShort.tubes;
 				g_shownStreaks = StreakKind::streaks;

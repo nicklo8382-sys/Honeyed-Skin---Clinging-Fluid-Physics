@@ -92,6 +92,70 @@ namespace hs
 		pieces.push_back(std::move(t));
 	}
 
+	void StrandTest::Shown(const Thread& t, const TestPlace& now, std::vector<Vec3>& points_, std::vector<Vec3>& press) const
+	{
+		points_ = t.pos;
+		press.clear();
+		const std::size_t                      n = t.pos.size();
+		static thread_local std::vector<Vec3>  shift;
+		static thread_local std::vector<char>  fixed;
+		shift.assign(n, Vec3{});
+		fixed.assign(n, 0);
+		bool any = false;
+		if (t.Touching() > 0) {
+			press.assign(n, Vec3{});
+			for (std::size_t i = 0; i < n; ++i) {
+				const auto& c = t.touch[i];
+				if (c.shape < 0) {
+					continue;
+				}
+				const Pose was = bodies.Settled(c.shape), is = bodies.Placed(c.shape);
+				shift[i] = is.ToWorld(was.ToLocal(t.pos[i])) - t.pos[i];
+				press[i] = (is.ToWorld(was.ToLocal(was.a + c.normal)) - is.a) * c.grown;
+				fixed[i] = 1;
+				any = true;
+			}
+		}
+		const auto end = [&](std::size_t i, const Vec3& by) {
+			shift[i] = by;
+			fixed[i] = 1;
+			any = true;
+		};
+		if (t.held[0]) {
+			end(0, run.kind == TestKind::kShaft ? now.tip - placeBefore.tip : run.kind == TestKind::kBlob ? now.above - placeBefore.above : now.right - placeBefore.right);
+		}
+		if (t.held[1]) {
+			end(n - 1, run.kind == TestKind::kHold ? now.left - placeBefore.left : now.right - placeBefore.right);
+		}
+		if (!any) {
+			return;
+		}
+		// What hangs in between goes along, less the further it is from anything that moved.
+		constexpr float reach = 0.08f;  // m
+		for (std::size_t i = 0; i < n; ++i) {
+			if (fixed[i]) {
+				points_[i] += shift[i];
+				continue;
+			}
+			Vec3  by;
+			float all = 1e-6f, most = 0;
+			for (const int way : { -1, 1 }) {
+				float along = 0;
+				for (auto k = static_cast<std::ptrdiff_t>(i) + way; k >= 0 && k < static_cast<std::ptrdiff_t>(n); k += way) {
+					along += t.len[static_cast<std::size_t>(way > 0 ? k - 1 : k)];
+					if (fixed[static_cast<std::size_t>(k)]) {
+						const float w = std::exp(-along / reach);
+						by += shift[static_cast<std::size_t>(k)] * (w * w);
+						all += w * w;
+						most = (std::max)(most, w);
+						break;
+					}
+				}
+			}
+			points_[i] += by * (most / all);
+		}
+	}
+
 	void StrandTest::NewBody(const Body& from, const Body& to)
 	{
 		trails.Move(from, to);
@@ -290,6 +354,11 @@ namespace hs
 				if (vb < va || (vb == va && k > i)) {
 					continue;  // the bigger one takes in the smaller
 				}
+				// Skin does not carry a drop of any size. Two big ones run on side by side.
+				constexpr float most = 8e-6f;  // m3
+				if (va + vb > most && b.Touching() > 0) {
+					continue;
+				}
 				float       best = 2;
 				std::size_t seg = 0;
 				for (std::size_t s = 0; s < b.Segments(); ++s) {
@@ -330,6 +399,7 @@ namespace hs
 		if (dt <= 0) {
 			return kNothing;
 		}
+		placeBefore = place;
 		const float real = dt;  // after a hitch the hands have moved for this long, not for the clamped time
 		dt = (std::min)(dt, 0.05f);
 		const bool body = UsesBody(set.kind);
@@ -500,6 +570,7 @@ namespace hs
 				trails.Follow(t, set.fluid, bodies, dt);
 			}
 			trails.Age(set.fluid, dt);
+			trails.Prepare(bodies);
 		}
 		run.mostPieces = (std::max)(run.mostPieces, static_cast<int>(pieces.size()));
 		float left = trails.Volume() + trails.dried;

@@ -80,6 +80,16 @@ on what is gone: every triangle has a number that is the same each time that mes
 A splash needs speed and distance: above a speed that rises for smaller drops, and after a minimum fall.
 A drop splashes once, and what flew off never splashes again.
 
+## Beside the game (0.3.9)
+The physics has a thread of its own. Each frame: wait for it (it is nearly always done), find out where he
+is now, place the liquid on him, draw, and start the next step with this pose. So the liquid is one frame
+old, but what lies on skin is drawn where that skin is now: points and streaks are kept in the space of
+their triangle, and what hangs from them goes along. Nothing may touch the test while the thread works:
+`Jobs::Wait` first.
+
+Also since 0.3.9: a loose end of a strand on skin draws in until it is a drop, drops on skin stop joining
+at 8 ml, a single point does not hold up more than 4 ml, and a drop that hangs does not settle again.
+
 ## Papers for the next steps (only the ideas, never code)
 - Film: *Dripping Thin Films for Real-time Digital Painting* (Herson, Paris, Michel, 2026). Pairwise flow
   that never goes negative, clamped instead of damped (damping stops drips forming), and separate controls

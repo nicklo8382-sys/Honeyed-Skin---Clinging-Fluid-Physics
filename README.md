@@ -14,6 +14,7 @@ Offline tests:
 `c++ -std=c++20 -O2 -pthread -Isrc tests/tube_test.cpp src/core/*.cpp && ./a.out data/meshes/HoneyedSkin/TestTube.nif`
 `c++ -std=c++20 -O2 -pthread -Isrc -Itests tests/body_test.cpp src/core/*.cpp && ./a.out`
 `c++ -std=c++20 -O2 -pthread -Isrc -Itests tests/trail_test.cpp src/core/*.cpp && ./a.out data/meshes/HoneyedSkin/TestTube.nif`
+`c++ -std=c++20 -O2 -pthread -Isrc -Itests tests/beside_test.cpp src/core/*.cpp && ./a.out`
 
 `tools/make_test_mesh.py data` rebuilds the test mesh and textures.
 

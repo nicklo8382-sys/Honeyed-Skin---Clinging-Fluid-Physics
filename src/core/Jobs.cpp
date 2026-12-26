@@ -64,6 +64,56 @@ namespace hs::Jobs
 		}
 	}
 
+	namespace
+	{
+		struct Beside
+		{
+			std::mutex              lock;
+			std::condition_variable wake, done;
+			std::function<void()>   work;
+			bool                    busy = false;  // under lock
+
+			Beside()
+			{
+				std::thread([this] {
+					std::unique_lock hold(lock);
+					for (;;) {
+						wake.wait(hold, [&] { return busy; });
+						hold.unlock();
+						work();
+						hold.lock();
+						busy = false;
+						done.notify_all();
+					}
+				}).detach();
+			}
+		};
+		Beside& Other()
+		{
+			static Beside* other = new Beside;  // never deleted, like the helpers
+			return *other;
+		}
+	}
+
+	void Start(std::function<void()> a_work)
+	{
+		Wait();
+		auto& o = Other();
+		{
+			const std::scoped_lock hold(o.lock);
+			o.work = std::move(a_work);
+			o.busy = true;
+		}
+		o.wake.notify_one();
+	}
+
+	void Wait()
+	{
+		auto&            o = Other();
+		std::unique_lock hold(o.lock);
+		o.done.wait(hold, [&] { return !o.busy; });
+	}
+
 	int Helpers() { return Get().helpers; }
 
 	void Run(int a_count, const std::function<void(int)>& a_work)

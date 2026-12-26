@@ -33,3 +33,6 @@ Run it with helper threads at least once: with a single core some faults can't s
 
 `tests/trail_test.cpp` runs small and big drops with every thickness and checks the streaks: always on the
 skin, never folded over, nothing lost, never more of them than can be drawn.
+
+`tests/beside_test.cpp` works like the game: physics on its own thread, drawn on the next pose of a body
+that moves fast and roughly. At most 1% of what lies on skin may be drawn off it.
