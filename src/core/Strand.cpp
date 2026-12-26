@@ -91,6 +91,90 @@ namespace hs
 		return static_cast<float>(v);
 	}
 
+	float Thread::PointVolume(std::size_t i) const { return 0.5f * ((i > 0 ? volume[i - 1] : 0.0f) + (i < volume.size() ? volume[i] : 0.0f)); }
+	float Thread::PointRadius(std::size_t i) const
+	{
+		const std::size_t a = i ? i - 1 : 0;
+		const std::size_t b = i < len.size() ? i : len.size() - 1;
+		// Never fatter than the ball its own liquid and its neighbours' would make.
+		const float both = volume[a] + (b != a ? volume[b] : 0);
+		return (std::min)(std::sqrt((volume[a] + volume[b]) / (kPi * (len[a] + len[b]))), std::cbrt(both * 0.2387f));
+	}
+	int Thread::Touching() const
+	{
+		int n = 0;
+		for (const auto& t : touch) {
+			n += t.shape >= 0;
+		}
+		return n;
+	}
+
+	void Thread::InsertPoint(std::size_t s)
+	{
+		const auto at = static_cast<std::ptrdiff_t>(s);
+		pos.insert(pos.begin() + at + 1, (pos[s] + pos[s + 1]) * 0.5f);
+		vel.insert(vel.begin() + at + 1, (vel[s] + vel[s + 1]) * 0.5f);
+		touch.insert(touch.begin() + at + 1, Touch{});
+		for (auto* v : { &len, &rest, &volume }) {
+			const float half = (*v)[s] * 0.5f;
+			(*v)[s] = half;
+			v->insert(v->begin() + at, half);
+		}
+		for (auto* v : { &pull, &rate }) {
+			const float same = (*v)[s];
+			v->insert(v->begin() + at, same);
+		}
+		const Quat q = rot[s];
+		rot.insert(rot.begin() + at, q);
+	}
+	void Thread::DropFirst()
+	{
+		pos.erase(pos.begin());
+		vel.erase(vel.begin());
+		touch.erase(touch.begin());
+		rot.erase(rot.begin());
+		for (auto* v : { &len, &rest, &volume, &pull, &rate }) {
+			v->erase(v->begin());
+		}
+		held[0] = false;
+	}
+	void Thread::DropLast()
+	{
+		pos.pop_back();
+		vel.pop_back();
+		touch.pop_back();
+		rot.pop_back();
+		for (auto* v : { &len, &rest, &volume, &pull, &rate }) {
+			v->pop_back();
+		}
+		held[1] = false;
+	}
+	void Thread::AddFirst(const Vec3& a_pos, const Vec3& a_vel, float a_volume)
+	{
+		const Vec3  d = pos[0] - a_pos;
+		const float l = Length(d);
+		pos.insert(pos.begin(), a_pos);
+		vel.insert(vel.begin(), a_vel);
+		touch.insert(touch.begin(), Touch{});
+		rot.insert(rot.begin(), l > 1e-6f ? FromTo(kX, d * (1 / l)) : Quat{});
+		len.insert(len.begin(), (std::max)(kTiny, l));
+		rest.insert(rest.begin(), (std::max)(kTiny, l));
+		volume.insert(volume.begin(), a_volume);
+		pull.insert(pull.begin(), 0.0f);
+		rate.insert(rate.begin(), 0.0f);
+	}
+
+	Thread MakeDrop(const Vec3& a_pos, const Vec3& a_vel, float a_volume)
+	{
+		// About as long as it is wide, along the way it flies.
+		const float r = std::cbrt(a_volume * 3 / (4 * kPi));
+		const float speed = Length(a_vel);
+		const Vec3  d = speed > 0.01f ? a_vel * (1 / speed) : Vec3{ 0, 0, -1 };
+		Thread      t = MakeThread(a_pos - d * r, a_pos + d * r, a_volume, 2, a_vel, a_vel);
+		t.held[0] = t.held[1] = false;
+		return t;
+	}
+
 	Thread MakeThread(const Vec3& a, const Vec3& b, float a_volume, std::size_t a_segments, const Vec3& a_va, const Vec3& a_vb)
 	{
 		Thread      t;
@@ -113,6 +197,10 @@ namespace hs
 		for (float& v : t.volume) {
 			v *= a_volume / sum;
 		}
+		t.touch.resize(a_segments + 1);
+		t.rest = t.len;
+		t.pull.assign(a_segments, 0.0f);
+		t.rate.assign(a_segments, 0.0f);
 		t.held[0] = t.held[1] = true;
 		return t;
 	}
@@ -123,10 +211,12 @@ namespace hs
 		if (n == 0) {
 			return;
 		}
-		static thread_local std::vector<float> kss, kbt, mass, diag, off;
+		static thread_local std::vector<float> kss, kbt, mass, diag, off, mu, start;
 		static thread_local std::vector<Quat>  rest;
 		static thread_local std::vector<Vec3>  y, dx, rhs;
 		kss.resize(n);
+		mu.resize(n);
+		start.resize(n);
 		kbt.resize(n);
 		rest.resize(n);
 		mass.assign(n + 1, 0.0f);
@@ -139,9 +229,28 @@ namespace hs
 		// Viscous thread: the shape it has now is its rest shape, so it only resists CHANGE.
 		for (std::size_t s = 0; s < n; ++s) {
 			t.len[s] = (std::max)(kTiny, Length(t.pos[s + 1] - t.pos[s]));
+			start[s] = t.len[s];
+			mu[s] = f.viscosity;
+			if (f.thinning > 0) {
+				// Flows more easily the faster it is stretched, as far as a hundredth of its thickness.
+				const float x = 0.5f * t.rate[s];
+				mu[s] *= (std::max)(0.01f, std::pow(1 + x * x, -0.4f * f.thinning));
+			}
+			if (t.pull[s] < 0 && t.rate[s] > 4) {
+				// Pushed together fast, a thread folds up instead of passing the push on like a rod.
+				mu[s] *= 0.05f;
+			}
 			// Stretching stiffness 3 mu A / h. The solver stores it times the length, and A x length
 			// is the volume, so this never changes as the thread thins. The force does: it is kss / len.
-			kss[s] = 3 * f.viscosity * t.volume[s] / h;
+			kss[s] = 3 * mu[s] * t.volume[s] / h;
+			if (f.spring > 0) {
+				// A spring beside it, which pulls back to an older length.
+				const float wv = kss[s] / (t.len[s] * t.len[s]);
+				const float ws = f.spring * t.volume[s] / (t.rest[s] * t.rest[s]);
+				const float both = (wv * t.len[s] + ws * t.rest[s]) / (wv + ws);
+				kss[s] = (wv + ws) * both * both;
+				t.len[s] = both;
+			}
 			mass[s] += 0.5f * f.density * t.volume[s];
 			mass[s + 1] += 0.5f * f.density * t.volume[s];
 		}
@@ -150,7 +259,7 @@ namespace hs
 			const float l = 0.5f * (t.len[s] + t.len[s + 1]);
 			const float area = 0.5f * (t.volume[s] + t.volume[s + 1]) / l;
 			// Bending 3 mu A r^2 / (4 h); the solver wants 4 B / length. Twist uses the same value.
-			kbt[s] = 4 * (3 * f.viscosity * area * (area / kPi) / (4 * h)) / l;
+			kbt[s] = 4 * (3 * 0.5f * (mu[s] + mu[s + 1]) * area * (area / kPi) / (4 * h)) / l;
 		}
 
 		// Where each point would go on its own: speed, gravity and surface tension.
@@ -161,7 +270,7 @@ namespace hs
 			// quarter of its length a step.
 			const auto pull = [&](std::size_t s, float sign) {
 				const float r = t.Radius(s);
-				const float tension = (std::min)(f.surfaceTension, 0.25f * 3 * f.viscosity * r / h);
+				const float tension = (std::min)(f.surfaceTension, 0.25f * 3 * mu[s] * r / h);
 				a += (t.pos[s + 1] - t.pos[s]) * (sign * tension * kPi * r / (t.len[s] * mass[i]));
 			};
 			if (i < n) {
@@ -179,6 +288,12 @@ namespace hs
 		if (t.held[1]) {
 			dx[n] = ends[1] - t.pos[n];
 		}
+		const bool moved = t.move.size() == n + 1;
+		for (std::size_t i = 0; moved && i <= n; ++i) {
+			if (t.touch[i].shape >= 0) {
+				dx[i] = t.move[i];
+			}
+		}
 
 		// Start each orientation turned the way its segment is already moving. Otherwise a swinging
 		// thread is held back by last step's directions and needs many more passes. Not in the original.
@@ -192,7 +307,7 @@ namespace hs
 		}
 
 		const float ih2 = 1 / (h * h);
-		const auto  fixed = [&](std::size_t i) { return (i == 0 && t.held[0]) || (i == n && t.held[1]); };
+		const auto  fixed = [&](std::size_t i) { return (i == 0 && t.held[0]) || (i == n && t.held[1]) || (moved && t.touch[i].shape >= 0); };
 		for (int p = 0; p < passes; ++p) {
 			if (how == Positions::kExact) {
 				// With the orientations fixed, positions are a linear chain: solve it in one sweep.
@@ -276,7 +391,14 @@ namespace hs
 			t.pos[i] += dx[i];
 		}
 		for (std::size_t s = 0; s < n; ++s) {
-			t.len[s] = (std::max)(kTiny, Length(t.pos[s + 1] - t.pos[s]));
+			const float now = (std::max)(kTiny, Length(t.pos[s + 1] - t.pos[s]));
+			t.pull[s] = kss[s] / t.len[s] * (now / t.len[s] - 1);
+			t.rate[s] += 0.3f * (std::abs(now - start[s]) / (start[s] * h) - t.rate[s]);
+			t.len[s] = now;
+			// The spring only remembers small stretches: past half again its length it has simply flowed.
+			// It also forgets by itself in about a second and a half, and never pushes.
+			t.rest[s] += (now - t.rest[s]) * (std::min)(1.0f, h / 1.5f);
+			t.rest[s] = std::clamp(t.rest[s], now / 1.5f, now);
 		}
 		t.age += h;
 	}
@@ -327,22 +449,14 @@ namespace hs
 			if (t.len[s] <= longest || t.Segments() >= kMaxSegments) {
 				continue;
 			}
-			const auto at = static_cast<std::ptrdiff_t>(s);
-			const Vec3 mid = (t.pos[s] + t.pos[s + 1]) * 0.5f;
-			const Vec3 v = (t.vel[s] + t.vel[s + 1]) * 0.5f;
-			t.pos.insert(t.pos.begin() + at + 1, mid);
-			t.vel.insert(t.vel.begin() + at + 1, v);
-			t.len[s] *= 0.5f;
-			t.volume[s] *= 0.5f;
-			const Quat  q = t.rot[s];
-			const float l = t.len[s], vol = t.volume[s];
-			t.len.insert(t.len.begin() + at, l);
-			t.volume.insert(t.volume.begin() + at, vol);
-			t.rot.insert(t.rot.begin() + at, q);
+			t.InsertPoint(s);
 			++s;
 		}
-		for (std::size_t s = 0; s + 1 < t.Segments() && t.Segments() > 4;) {
-			if (t.len[s] + t.len[s + 1] >= shortest) {
+		for (std::size_t s = 0; s + 1 < t.Segments() && t.Segments() > 2;) {
+			// On skin a strand needs no more points than it is wide, so crumpled ones become a streak.
+			const bool  lies = t.touch[s].shape >= 0 && t.touch[s + 1].shape >= 0 && t.touch[s + 2].shape >= 0;
+			const float least = lies ? (std::max)(shortest, 1.4f * t.PointRadius(s + 1)) : shortest;
+			if (t.len[s] + t.len[s + 1] >= least) {
 				++s;
 				continue;
 			}
@@ -351,6 +465,15 @@ namespace hs
 			const float a = t.volume[s], b = t.volume[s + 1];
 			const Vec3  extra = (t.vel[s + 1] - (t.vel[s] * b + t.vel[s + 2] * a) * (1 / (a + b)));
 			const float share = 0.5f;
+			// Keep a hold on the skin if the point that goes was the one holding.
+			for (const std::size_t k : { s, s + 2 }) {
+				if (t.touch[s + 1].shape >= 0 && t.touch[k].shape < 0 && !(k == 0 && t.held[0]) && !(k == t.Segments() && t.held[1])) {
+					t.touch[k] = t.touch[s + 1];
+					t.pos[k] = t.pos[s + 1];
+					t.vel[k] = t.vel[s + 1];
+					break;
+				}
+			}
 			if (!(s == 0 && t.held[0])) {
 				t.vel[s] += extra * share;
 			}
@@ -363,6 +486,11 @@ namespace hs
 			t.vel.erase(t.vel.begin() + at + 1);
 			t.len.erase(t.len.begin() + at + 1);
 			t.rot.erase(t.rot.begin() + at + 1);
+			t.touch.erase(t.touch.begin() + at + 1);
+			t.rest[s] += t.rest[s + 1];
+			t.rest.erase(t.rest.begin() + at + 1);
+			t.pull.erase(t.pull.begin() + at + 1);
+			t.rate.erase(t.rate.begin() + at + 1);
 			const Vec3 d = t.pos[s + 1] - t.pos[s];
 			t.len[s] = (std::max)(kTiny, Length(d));
 			if (const float real = Length(d); real > 1e-7f) {
@@ -375,7 +503,10 @@ namespace hs
 	{
 		// One break at a time, at the thinnest place: its neighbours get its liquid.
 		std::size_t at = t.Segments();
-		float       thinnest = f.breakRadius;
+		// Never more than half of what this piece usually measures, or a thick setting shreds it at once.
+		const float usual = std::sqrt(t.TotalVolume() / (kPi * (std::max)(kTiny, t.TotalLength())));
+		// But nothing gets thinner than a tenth of a millimetre, even a thread that thins evenly.
+		float       thinnest = (std::max)(1e-4f, (std::min)(f.breakRadius, 0.5f * usual));
 		for (std::size_t s = 0; s < t.Segments(); ++s) {
 			if (t.Radius(s) < thinnest) {
 				thinnest = t.Radius(s);
@@ -393,26 +524,38 @@ namespace hs
 		}
 		if (right) {
 			t.volume[at + 1] += v * (left ? 0.5f : 1.0f);
-			Thread     b;
-			const auto k = static_cast<std::ptrdiff_t>(at) + 1;
-			b.pos.assign(t.pos.begin() + k, t.pos.end());
-			b.vel.assign(t.vel.begin() + k, t.vel.end());
-			b.rot.assign(t.rot.begin() + k, t.rot.end());
-			b.len.assign(t.len.begin() + k, t.len.end());
-			b.volume.assign(t.volume.begin() + k, t.volume.end());
-			b.held[1] = t.held[1];
+			Thread b = t;
+			for (std::size_t i = 0; i <= at; ++i) {
+				b.DropFirst();
+			}
+			b.age = 0;
+			b.source = -1;
+			b.feeding = false;
 			if (!left) {
 				t = std::move(b);
 				return 1;
 			}
 			out.push_back(std::move(b));
 		}
-		t.pos.resize(at + 1);
-		t.vel.resize(at + 1);
-		t.rot.resize(at);
-		t.len.resize(at);
-		t.volume.resize(at);
-		t.held[1] = false;
+		while (t.Segments() > at) {
+			t.DropLast();
+		}
+		t.age = 0;
 		return 1;
+	}
+
+	float CutBelow(Thread& t, float height)
+	{
+		float      gone = 0;
+		const auto sunk = [&](std::size_t i, bool a_held) { return !a_held && t.touch[i].shape < 0 && t.pos[i].z < height; };
+		while (t.Segments() > 1 && sunk(t.Segments(), t.held[1]) && sunk(t.Segments() - 1, false)) {
+			gone += t.volume.back();
+			t.DropLast();
+		}
+		while (t.Segments() > 1 && sunk(0, t.held[0]) && sunk(1, false)) {
+			gone += t.volume.front();
+			t.DropFirst();
+		}
+		return gone;
 	}
 }

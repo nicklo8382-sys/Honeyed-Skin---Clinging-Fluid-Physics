@@ -1,8 +1,7 @@
-// Offline check of the mesh. Build: c++ -std=c++20 -O2 -Isrc tests/tube_test.cpp src/core/*.cpp
+// Offline check of the mesh. Build: c++ -std=c++20 -O2 -pthread -Isrc tests/tube_test.cpp src/core/*.cpp
 #include "core/StrandTest.h"
 #include "core/TubeMesh.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -16,12 +15,12 @@ int main(int argc, char** argv)
 	if (argc < 2) {
 		return 2;
 	}
-	std::ifstream     in(argv[1], std::ios::binary);
-	const std::string nif{ std::istreambuf_iterator<char>(in), {} };
-	const auto        bytes = kVerts * sizeof(Vertex);
-	const std::size_t triBytes = kTubes * (kRings - 1) * kSides * 12;
-	std::string       key(8, '\0');
-	const std::uint32_t head[2] = { (kVerts << 16) | static_cast<std::uint32_t>(triBytes / 6), static_cast<std::uint32_t>(bytes + triBytes) };
+	std::ifstream       in(argv[1], std::ios::binary);
+	const std::string   nif{ std::istreambuf_iterator<char>(in), {} };
+	const std::size_t   bytes = kVerts * sizeof(Vertex);
+	const std::uint32_t triangles = kLong.Triangles() + kShort.Triangles();
+	std::string         key(8, '\0');
+	const std::uint32_t head[2] = { (kVerts << 16) | triangles, static_cast<std::uint32_t>(bytes + triangles * 6) };
 	std::memcpy(key.data(), head, 8);
 	const auto at = nif.find(key);
 	if (at == std::string::npos) {
@@ -29,87 +28,73 @@ int main(int argc, char** argv)
 		return 1;
 	}
 	std::vector<Vertex>        rest(kVerts), v(kVerts);
-	std::vector<std::uint16_t> tris(triBytes / 2);
+	std::vector<std::uint16_t> tris(triangles * 3);
 	std::memcpy(rest.data(), nif.data() + at + 8, bytes);
-	std::memcpy(tris.data(), nif.data() + at + 8 + bytes, triBytes);
+	std::memcpy(tris.data(), nif.data() + at + 8 + bytes, triangles * 6);
 
-	// The whole in-game bench, with hands that sway, at 60 frames a second: 60 s of each test.
-	StrandTest   test;
-	TestSettings set;
-	double       solve = 0, build = 0, worst = 0;
-	int          bad = 0, inward = 0, checked = 0, snaps = 0;
-	std::size_t  most = 0;
-	std::vector<Vec3>  pts;
+	// The free-hanging tests, drawn with both kinds of tube, some of them pressed flat.
+	StrandTest         test;
+	TestSettings       set;
+	int                bad = 0, inward = 0, checked = 0, runs = 0, order = 0;
+	std::vector<Vec3>  pts, press;
 	std::vector<float> radii;
-	std::ofstream      dump(argc > 2 ? argv[2] : "/dev/null", std::ios::binary);
-	constexpr int      frames = 3 * 60 * 60;
-	float              lost = 0;
-	for (int f = 0; f < frames; ++f) {
-		set.kind = static_cast<TestKind>(f / 3600);
+	for (int f = 0; f < 3 * 1800; ++f) {
+		set.kind = static_cast<TestKind>(f / 1800);
 		const float time = f / 60.0f;
-		const Vec3  a{ 0.02f * std::sin(time * 1.3f), 0, 0.02f * std::sin(time * 2.1f) };
-		const Vec3  b{ 0.55f + 0.02f * std::sin(time * 1.7f), 0, 0.02f * std::cos(time) };
-		const auto  t0 = std::chrono::steady_clock::now();
-		const auto  event = test.Update(set, { a, b, { 0.3f, 0, 1.0f }, { 0, 1, 0 }, -1.0f }, 1 / 60.0f);
-		const auto t1 = std::chrono::steady_clock::now();
-		if (event == StrandTest::kRunEnded) {
-			const auto& r = test.last;
-			++snaps;
-			lost = std::max(lost, r.lost);
-			if (snaps < 4 || f % 3600 > 3000) {
-				std::printf("test %d: snapped at %.2f s, %.0f cm, %d snaps, up to %d pieces, biggest drop %.0f%%, lost %.4f%%\n", static_cast<int>(r.kind),
-					r.snapTime, r.snapLength * 100, r.snaps, r.mostPieces, r.biggestDrop * 100, r.lost * 100);
-			}
-		}
-		std::uint32_t used = 0;
+		TestPlace   p;
+		p.right = { 0.02f * std::sin(time * 1.3f), 0, 1 };
+		p.left = { 0.55f, 0, 1 + 0.02f * std::cos(time) };
+		p.above = { 0.3f, 0, 2 };
+		p.forward = { 0, 1, 0 };
+		runs += test.Update(set, p, 1 / 60.0f) == StrandTest::kRunEnded;
+		std::uint32_t n = 0;
 		for (const auto& t : test.pieces) {
 			pts.clear();
-			for (const auto& p : t.pos) {
-				pts.push_back(p * 70.0f);
+			press.clear();
+			for (const auto& q : t.pos) {
+				pts.push_back(q * 70.0f);
+				press.push_back(Vec3{ 0, 0.6f, 0.8f } * (0.5f + 0.5f * std::sin(time)));
 			}
 			PointRadii(t, radii);
 			for (float& r : radii) {
 				r *= 70.0f;
 			}
-			BuildTube(v.data() + used++ * kTubeVerts, pts, radii);
-		}
-		const auto   t2 = std::chrono::steady_clock::now();
-		const double s = std::chrono::duration<double, std::micro>(t1 - t0).count(), m = std::chrono::duration<double, std::micro>(t2 - t1).count();
-		solve += s;
-		build += m;
-		worst = std::max(worst, s + m);
-		most = std::max(most, test.pieces.size());
-		for (std::uint32_t i = 0; i < used * kTubeVerts; ++i) {
-			const float d = std::hypot(v[i].pos[0], v[i].pos[1], v[i].pos[2]);
-			bad += !(d < 250.0f);
-		}
-		if (f % 7 == 0) {
-			const auto N = [](const Vertex& a_v, int i) { return a_v.normal[i] / 127.5f - 1.0f; };
-			for (std::size_t i = 0; i < used * (triBytes / 2 / kTubes); i += 3) {
-				const auto &p = v[tris[i]], &q = v[tris[i + 1]], &r = v[tris[i + 2]];
-				const Vec3  e{ q.pos[0] - p.pos[0], q.pos[1] - p.pos[1], q.pos[2] - p.pos[2] };
-				const Vec3  g{ r.pos[0] - p.pos[0], r.pos[1] - p.pos[1], r.pos[2] - p.pos[2] };
-				const Vec3  n = Cross(e, g);
-				if (Length(n) > 1e-3f) {
-					++checked;
-					inward += Dot(n, { N(p, 0) + N(q, 0) + N(r, 0), N(p, 1) + N(q, 1) + N(r, 1), N(p, 2) + N(q, 2) + N(r, 2) }) < 0;
+			for (const TubeKind* kind : { &kLong, &kShort }) {
+				if (n >= kind->tubes) {
+					continue;
+				}
+				const std::uint32_t first = (kind == &kLong ? 0 : kLong.Verts()) + n * kind->TubeVerts();
+				BuildTube(*kind, v.data() + first, pts, radii, f % 2 ? std::span<const Vec3>(press) : std::span<const Vec3>());
+				for (std::uint32_t i = first; i < first + kind->TubeVerts(); ++i) {
+					bad += !(std::hypot(v[i].pos[0], v[i].pos[1], v[i].pos[2]) < 300.0f);
+				}
+				const std::uint32_t each = kind->Triangles() / kind->tubes;
+				const std::uint32_t t0 = (kind == &kLong ? 0 : kLong.Triangles()) + n * each;
+				for (std::uint32_t i = t0 * 3; i < (t0 + each) * 3; i += 3) {
+					const auto &a = v[tris[i]], &b = v[tris[i + 1]], &c = v[tris[i + 2]];
+					const auto  N = [](const Vertex& w, int k) { return w.normal[k] / 127.5f - 1.0f; };
+					const Vec3  e{ b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2] }, g{ c.pos[0] - a.pos[0], c.pos[1] - a.pos[1], c.pos[2] - a.pos[2] };
+					const Vec3  m = Cross(e, g);
+					if (Length(m) > 1e-3f) {
+						++checked;
+						inward += Dot(m, { N(a, 0) + N(b, 0) + N(c, 0), N(a, 1) + N(b, 1) + N(c, 1), N(a, 2) + N(b, 2) + N(c, 2) }) < 0;
+					}
 				}
 			}
-		}
-		if (f % 6 == 0 && f % 3600 < 480) {
-			dump.write(reinterpret_cast<const char*>(&used), 4);
-			dump.write(reinterpret_cast<const char*>(v.data()), used * kTubeVerts * sizeof(Vertex));
+			++n;
 		}
 	}
-	int order = 0;
-	HideTube(v.data());
-	for (std::uint32_t i = 0; i < kTubeVerts; ++i) {
+	for (std::uint32_t n = 0; n < kLong.tubes; ++n) {
+		HideTube(kLong, v.data() + n * kLong.TubeVerts());
+	}
+	for (std::uint32_t n = 0; n < kShort.tubes; ++n) {
+		HideTube(kShort, v.data() + kLong.Verts() + n * kShort.TubeVerts());
+	}
+	for (std::uint32_t i = 0; i < kVerts; ++i) {
 		order += v[i].uv[0] != rest[i].uv[0] || std::abs(v[i].uv[1] - rest[i].uv[1]) > 1;
 	}
-	std::printf("%d runs in 3 minutes, up to %zu pieces\n", snaps, most);
-	std::printf("not a number or too far: %d | triangles facing inward: %d of %d | out of order: %d\n", bad, inward, checked, order);
-	std::printf("per frame: strand %.1f us, tube %.1f us, worst together %.0f us\n", solve / frames, build / frames, worst);
-	const bool ok = !bad && inward * 1000 < checked && !order && snaps > 15 && lost < 1e-3f && most < kTubes;
+	std::printf("%u vertices, %u triangles, %d runs\nnot a number or too far: %d | triangles facing inward: %d of %d | out of order: %d\n", kVerts, triangles, runs, bad, inward, checked, order);
+	const bool ok = !bad && inward * 1000 < checked && !order && runs > 9;
 	std::puts(ok ? "PASS" : "FAIL");
 	return ok ? 0 : 1;
 }

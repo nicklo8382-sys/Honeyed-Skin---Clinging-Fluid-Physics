@@ -30,27 +30,59 @@ namespace hs
 	struct Fluid
 	{
 		float density = 1000.0f;       // kg/m3
-		float viscosity = 300.0f;      // Pa s
-		float surfaceTension = 0.05f;  // N/m
-		float breakRadius = 0.0004f;   // m: a segment thinner than this snaps
+		float viscosity = 134.0f;      // Pa s: resists stretching
+		float surfaceTension = 0.1f;   // N/m
+		float breakRadius = 0.00045f;   // m: a segment thinner than this snaps
 		float drag = 0.3f;             // 1/s
-		float runny = 5.0f;            // Pa s: how thick the liquid is for running down ALONG the thread
+		float runny = 9.0f;            // Pa s: resists running down ALONG the thread
+		float thinning = 0.4f;         // 0..1: how much easier it flows when stretched fast
+		float spring = 300.0f;           // Pa: pulls back after a small stretch
+		float skin = 10.0f;            // Pa s: resists sliding over skin
+		float grip = 60.0f;            // Pa: how hard it holds on to skin
+		float splatter = 0.5f;         // 0..1: how much flies off on a hard hit
+	};
+
+	// A point that sits on a body.
+	struct Touch
+	{
+		int   shape = -1;  // -1: in the air
+		int   wait = 0;    // steps before it may stick again
+		Vec3  local;       // in the space of the shape
+		Vec3  slide;       // speed over the skin
+		Vec3  carry;       // speed of the skin under it
+		Vec3  normal;      // away from the skin
+		float grown = 0;   // 0..1: how far it has flattened, for drawing
 	};
 
 	// One unbranched thread: n + 1 points, n segments.
 	struct Thread
 	{
 		std::vector<Vec3>  pos, vel;
+		std::vector<Touch> touch;
+		std::vector<Vec3>  move;    // where points on skin or held go in the next step
 		std::vector<Quat>  rot;     // one per segment, its X axis along the segment
-		std::vector<float> len;     // rest length: reset to the real length every step
-		std::vector<float> volume;  // never changes, except when a segment is split or two are merged
+		std::vector<float> len;     // real length
+		std::vector<float> rest;    // the length its springiness pulls back to
+		std::vector<float> volume;  // never changes, except when liquid moves between segments
+		std::vector<float> pull;    // N: tension in the last step
+		std::vector<float> rate;    // 1/s: how fast it was stretching
 		bool               held[2] = { false, false };  // is the first / last point fixed to something
+		int                source = -1;                 // the jet it comes from
+		bool               feeding = false;             // is that jet still adding to it
 		float              age = 0;
 
 		std::size_t Segments() const { return len.size(); }
 		float       Radius(std::size_t s) const;  // from volume and length
+		float       PointRadius(std::size_t i) const;
+		float       PointVolume(std::size_t i) const;  // half of each segment beside it
 		float       TotalLength() const;
 		float       TotalVolume() const;
+		int         Touching() const;
+
+		void InsertPoint(std::size_t a_seg);                     // splits a segment in the middle
+		void DropFirst();                                        // removes the first point and segment
+		void DropLast();
+		void AddFirst(const Vec3& a_pos, const Vec3& a_vel, float a_volume);
 	};
 
 	inline constexpr std::size_t kMaxSegments = 32;
@@ -59,14 +91,17 @@ namespace hs
 	// a_va and a_vb: how fast its ends are already moving.
 	Thread MakeThread(const Vec3& a, const Vec3& b, float a_volume, std::size_t a_segments, const Vec3& a_va = {}, const Vec3& a_vb = {});
 
+	// A loose drop.
+	Thread MakeDrop(const Vec3& a_pos, const Vec3& a_vel, float a_volume);
+
 	enum class Positions
 	{
 		kExact,       // solves the whole chain at once: ours
 		kGaussSeidel  // point by point, as in the original
 	};
 
-	// One step of a_h seconds. Held ends move to a_ends by the end of it.
-	void Step(Thread& a_t, const Fluid& a_f, const Vec3 (&a_ends)[2], const Vec3& a_gravity, float a_h, int a_passes = 4, Positions a_how = Positions::kExact);
+	// One step of a_h seconds. Held ends move to a_ends by the end of it; points on skin follow move.
+	void Step(Thread& a_t, const Fluid& a_f, const Vec3 (&a_ends)[2], const Vec3& a_gravity, float a_h, int a_passes = 2, Positions a_how = Positions::kExact);
 
 	// Liquid running down along the thread. Thick places run fastest, so small lumps catch up with
 	// each other, become beads and gather at the lowest point. Keeps the total exactly.
@@ -78,4 +113,7 @@ namespace hs
 	// Snaps segments under the break radius. New pieces are added to a_out; a_t keeps the first.
 	// Returns the volume of the segments that were removed: it is given to their neighbours.
 	int Snap(Thread& a_t, const Fluid& a_f, std::vector<Thread>& a_out);
+
+	// Cuts off loose ends that have sunk below a height. Returns the volume taken away.
+	float CutBelow(Thread& a_t, float a_height);
 }

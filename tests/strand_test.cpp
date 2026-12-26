@@ -25,6 +25,17 @@ namespace
 		std::snprintf(b, sizeof b, a_f, a...);
 		return b;
 	}
+	// No thinning or springiness: what the textbook formulas describe.
+	Fluid Plain()
+	{
+		Fluid f;
+		f.viscosity = 300;
+		f.surfaceTension = 0.05f;
+		f.breakRadius = 0.0004f;
+		f.runny = 5;
+		f.thinning = f.spring = 0;
+		return f;
+	}
 	Thread Even(const Vec3& a, const Vec3& b, float r, std::size_t n)
 	{
 		const float v = 3.14159265f * r * r * Length(b - a);
@@ -98,7 +109,7 @@ int main()
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	// 1. A hanging thread stretches under its own weight at rho g L^2 / (6 mu).
 	for (const float mu : { 500.0f, 5000.0f }) {
-		Fluid f;
+		Fluid f = Plain();
 		f.viscosity = mu;
 		f.surfaceTension = 0;
 		f.drag = 0;
@@ -115,7 +126,7 @@ int main()
 	}
 	// 2. Surface tension thins a thread that is free to move at its ends: radius falls at tension / (6 mu).
 	{
-		Fluid f;
+		Fluid f = Plain();
 		f.viscosity = 20;
 		f.drag = 0;
 		Thread t = Even({ 0, 0, 0 }, { 0.05f, 0, 0 }, 0.001f, 16);
@@ -127,7 +138,7 @@ int main()
 		Check("surface tension shortens a free piece", std::abs(got - want) / want < 0.05f, F("radius after 1 s %.4f mm, theory %.4f", got * 1000, want * 1000));
 	}
 	// 3. Pull apart: thins, necks, snaps, keeps its volume.
-	Fluid f;
+	Fluid f = Plain();
 	std::puts("      pulling the default strand:");
 	const Pull a = Run(f, 2, Positions::kExact, 0.12f, 0.55f, true);
 	Check("snaps when pulled", a.snap > 0.5f && a.snap < 11, F("after %.2f s, %.0f cm apart", a.snap, a.atLength * 100));
@@ -139,7 +150,7 @@ int main()
 	std::printf("      snap time with 2, 4, 16, 64 passes: %.3f %.3f %.3f %.3f s\n", a.snap, Run(f, 4, Positions::kExact).snap, Run(f, 16, Positions::kExact).snap, b.snap);
 	Check("2 passes are enough", std::abs(b.snap / a.snap - 1) < 0.05f, F("snaps at %.3f s, settled %.3f s", a.snap, b.snap));
 	for (const float mu : { 150.0f, 1500.0f }) {
-		Fluid g;
+		Fluid g = Plain();
 		g.viscosity = mu;
 		const Pull e = Run(g, 2, Positions::kExact), o = Run(g, 4, Positions::kGaussSeidel), o2 = Run(g, 64, Positions::kGaussSeidel);
 		std::printf("      mu %.0f, snap time: exact %.2f s | original point-by-point, 4 passes %.2f s, 64 passes %.2f s\n", mu, e.snap, o.snap, o2.snap);
@@ -149,7 +160,7 @@ int main()
 	for (const float mu : { 2.0f, 20.0f, 200.0f, 2000.0f, 10000.0f }) {
 		for (const float st : { 0.0f, 0.05f, 0.5f }) {
 			for (const float br : { 0.0001f, 0.0005f, 0.002f }) {
-				Fluid g;
+				Fluid g = Plain();
 				g.viscosity = mu;
 				g.surfaceTension = st;
 				g.breakRadius = br;
@@ -168,8 +179,8 @@ int main()
 		const Vec3 ends[2] = { { 0, 0, 1 }, { 0, 0, 1 } };
 		float      reach = 0;
 		for (int i = 0; i < 600; ++i) {
-			Step(t, Fluid{}, ends, kDown, 1 / 120.0f, 2);
-			Drain(t, Fluid{}, kDown, 1 / 120.0f);
+			Step(t, Plain(), ends, kDown, 1 / 120.0f, 2);
+			Drain(t, Plain(), kDown, 1 / 120.0f);
 			Remesh(t, 0.004f);
 			for (const auto& p : t.pos) {
 				reach = std::max(reach, Length(p - ends[0]));

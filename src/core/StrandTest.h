@@ -1,18 +1,26 @@
 #pragma once
 
+#include "core/Contact.h"
 #include "core/Strand.h"
 
+#include <array>
 #include <vector>
 
-// The strand test bench: the same few tests, run over and over, with numbers to compare.
+// The test bench: the same tests, run over and over, with numbers to compare.
 // No Skyrim code here. Units: metres and seconds, relative to an origin the caller picks.
 namespace hs
 {
 	enum class TestKind
 	{
-		kPull,  // one end is pulled away from the other
-		kHold,  // held between both points from the start
-		kBlob,  // a blob hanging from a point above: it has to stretch, drip and break up
+		kPull,    // one end is pulled away from the other
+		kHold,    // held between both points from the start
+		kBlob,    // a blob hanging from a point above
+		kDrop,    // one drop on a hand
+		kFive,    // five in a row: head, and two on each shoulder
+		kRain,    // many, at random
+		kFace,    // thrown at the face
+		kShaft,   // thrown from the shaft
+		kStress,  // up to a hundred jets at once, from all sides
 		kTotal
 	};
 
@@ -20,17 +28,31 @@ namespace hs
 	{
 		Fluid    fluid;
 		TestKind kind = TestKind::kPull;
-		float    amount = 6.0f;       // millilitres
-		float    blob = 20.0f;        // millilitres, for the blob
+		float    amount = 6.0f;       // ml in the strand
+		float    blob = 20.0f;        // ml in the blob
 		float    pullSeconds = 4.0f;  // how long the second end takes to reach its place
+		float    dropSize = 0.5f;     // ml in each drop
+		float    dropRate = 8.0f;     // drops a second in the rain; the row of five falls at a quarter of it
+		float    rainWidth = 0.6f;    // m across
+		float    strength = 3.5f;     // m/s at the start of a jet
+		float    jetAmount = 3.0f;    // ml in the first spurt
+		float    spurts = 6.0f;
+		float    jetDistance = 0.5f;  // m from the face
+		float    jetAngle = -15.0f;   // degrees: below 0 comes from underneath
+		float    jets = 20.0f;        // for the stress test
 	};
 
 	// Where things are this frame.
 	struct TestPlace
 	{
-		Vec3  right, left, above;
-		Vec3  forward;     // away from the body
-		float floor = 0;   // height at which liquid is taken away
+		Vec3                right, left, above;
+		Vec3                hand;               // over the right hand
+		std::array<Vec3, 5> row;                // over the head and shoulders
+		Vec3                face, middle;       // middle: of the body
+		Vec3                tip, tipDirection;  // of the shaft
+		bool                hasTip = false;
+		Vec3                forward;     // away from the body
+		float               floor = 0;   // height at which liquid is taken away
 	};
 
 	struct TestResult
@@ -43,14 +65,29 @@ namespace hs
 		int      mostPieces = 0;
 		float    biggestDrop = 0;  // share of all liquid in the biggest piece that came loose
 		float    lost = 0;         // share of liquid that went missing: must stay 0
+		float    poured = 0;       // ml
+		float    onSkin = 0;       // share of it on skin at the end
+		float    onFloor = 0;      // share that reached the ground
+		float    removed = 0;      // share taken away because there were too many pieces
+		int      merged = 0;
+		int      splashes = 0;
+		int      letGo = 0;
+		float    hardest = 0;      // m/s
+		float    reach = 0;        // m: furthest it landed from where it was thrown
 	};
+
+	bool  UsesBody(TestKind a_kind);
+	float RunLength(const TestSettings& a_set);
 
 	struct StrandTest
 	{
+		static constexpr std::size_t kMaxPieces = 156;  // as many as can be drawn
+
 		std::vector<Thread> pieces;
+		std::vector<Shape>  shapes;  // the bodies, filled in by the caller before each update
 		float               time = 0;
-		TestResult          run;     // the run going on now
-		TestResult          last;    // the one before
+		TestResult          run;      // the run going on now
+		TestResult          last;     // the one before
 		Vec3                ends[2];  // where the ends are now
 
 		enum Event
@@ -63,15 +100,38 @@ namespace hs
 		void  Restart()
 		{
 			pieces.clear();
-			start = 0;
+			again = true;
 		}
 
 	private:
-		Vec3  points[2];  // where the points were last time, to know how fast they move
-		bool  known = false;
-		float start = 0;    // liquid at the start of the run
-		float drained = 0;  // liquid that reached the floor
+		struct Jet
+		{
+			float delay = 0;
+			int   spurt = -1;       // the one going on or last finished
+			Vec3  pos, dir;         // now
+			Vec3  posBefore, dirBefore;
+			float speed = 0, flow = 0;  // of the spurt going on
+			float started = 0;
+			bool  on = false;
+			Vec3  offset, aim;      // stress test: relative to the middle of the body
+		};
+		std::vector<Jet> jets;
+		Vec3             points[2];  // where the points were last time, to know how fast they move
+		bool             known = false;
+		bool             again = false;  // start over at the next update
+		float            poured = 0;   // m3 so far
+		float            drained = 0;  // reached the ground
+		float            removed = 0;
+		float            nextDrop = 0;
+		int              dropped = 0;
+		std::uint32_t    seed = 1;
+		Bodies           bodies;
 
-		void Begin(const TestSettings& a_set, const Vec3& a_a, const Vec3& a_b, const Vec3& a_va, const Vec3& a_vb, const Vec3& a_forward);
+		float Random();  // 0..1
+		void  Begin(const TestSettings& a_set, const TestPlace& a_place, const Vec3& a_a, const Vec3& a_b, const Vec3& a_va, const Vec3& a_vb);
+		void  Pour(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
+		void  AimJets(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
+		void  Combine();
+		void  Add(Thread a_t);
 	};
 }

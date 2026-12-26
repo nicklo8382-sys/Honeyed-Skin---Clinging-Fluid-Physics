@@ -9,7 +9,8 @@ namespace hs
 	namespace
 	{
 		constexpr float         kPi = 3.14159265f;
-		constexpr std::uint32_t kCap = 6;  // rings spent on each rounded end
+		constexpr float         kFlat = 0.55f;  // height of liquid resting on skin, against a round strand
+		constexpr float         kWide = 1.35f;  // and its width
 
 		std::uint8_t Pack(float a_v)
 		{
@@ -28,25 +29,28 @@ namespace hs
 			return static_cast<std::uint16_t>(((e + 14) << 10) + bits);
 		}
 
-		struct Uv
+		struct Table
 		{
-			std::array<std::uint16_t, kRingVerts> u{};
-			std::array<std::uint16_t, kRings>     v{};
-			std::array<float, kRingVerts>         c{}, s{};
-			Uv()
+			std::vector<std::uint16_t> u, v;
+			std::vector<float>         c, s;
+			explicit Table(const TubeKind& k)
 			{
-				for (std::uint32_t k = 0; k < kRingVerts; ++k) {
-					u[k] = Half(static_cast<float>(k) / kSides);
-					const float a = 2.0f * kPi * static_cast<float>(k % kSides) / kSides;
-					c[k] = std::cos(a);
-					s[k] = std::sin(a);
+				for (std::uint32_t i = 0; i < k.RingVerts(); ++i) {
+					u.push_back(Half(static_cast<float>(i) / static_cast<float>(k.sides)));
+					const float a = 2.0f * kPi * static_cast<float>(i % k.sides) / static_cast<float>(k.sides);
+					c.push_back(std::cos(a));
+					s.push_back(std::sin(a));
 				}
-				for (std::uint32_t i = 0; i < kRings; ++i) {
-					v[i] = Half(static_cast<float>(i) / (kRings - 1));
+				for (std::uint32_t i = 0; i < k.rings; ++i) {
+					v.push_back(Half(static_cast<float>(i) / static_cast<float>(k.rings - 1)));
 				}
 			}
 		};
-		const Uv kTable;
+		const Table& For(const TubeKind& k)
+		{
+			static const Table table[2] = { Table(kLong), Table(kShort) };
+			return table[k.rings == kLong.rings ? 0 : 1];
+		}
 
 		Vec3 Unit(const Vec3& a, const Vec3& other)
 		{
@@ -66,9 +70,7 @@ namespace hs
 		const std::size_t n = t.Segments();
 		out.resize(n + 1);
 		for (std::size_t i = 0; i <= n; ++i) {
-			const std::size_t a = i ? i - 1 : 0;
-			const std::size_t b = i < n ? i : n - 1;
-			out[i] = std::sqrt((t.volume[a] + t.volume[b]) / (kPi * (t.len[a] + t.len[b])));
+			out[i] = t.PointRadius(i);
 		}
 		// Rounds off single-point lumps. Only what is drawn: the liquid itself is not touched.
 		float before = out[0];
@@ -79,19 +81,22 @@ namespace hs
 		}
 	}
 
-	void HideTube(Vertex* v)
+	void HideTube(const TubeKind& kind, Vertex* v)
 	{
-		for (std::uint32_t i = 0; i < kRings; ++i) {
-			for (std::uint32_t k = 0; k < kRingVerts; ++k, ++v) {
-				*v = { { 0, 0, 0 }, 0.0f, { kTable.u[k], kTable.v[i] }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128 };
+		const Table& table = For(kind);
+		for (std::uint32_t i = 0; i < kind.rings; ++i) {
+			for (std::uint32_t k = 0; k < kind.RingVerts(); ++k, ++v) {
+				*v = { { 0, 0, 0 }, 0.0f, { table.u[k], table.v[i] }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128 };
 			}
 		}
 	}
 
-	void BuildTube(Vertex* v, std::span<const Vec3> pts, std::span<const float> radii)
+	void BuildTube(const TubeKind& kind, Vertex* v, std::span<const Vec3> pts, std::span<const float> radii, std::span<const Vec3> press)
 	{
+		const Table& table = For(kind);
+		const std::uint32_t rings = kind.rings, cap = kind.cap;
 		if (pts.size() < 2) {
-			return HideTube(v);
+			return HideTube(kind, v);
 		}
 		const auto  last = static_cast<int>(pts.size()) - 1;
 		const auto  at = [&](int i) { return pts[static_cast<std::size_t>(std::clamp(i, 0, last))]; };
@@ -100,45 +105,66 @@ namespace hs
 
 		Vec3 dir = first;
 		Vec3 side = AnySide(dir);
-		for (std::uint32_t i = 0; i < kRings; ++i) {
+		for (std::uint32_t i = 0; i < rings; ++i) {
 			Vec3  p, d;
+			Vec3  up;        // away from the skin, as long as it is flattened
 			float r, slope;  // slope: how fast the radius changes along the strand
-			if (i < kCap || i >= kRings - kCap) {
-				const bool  start = i < kCap;
-				const float a = 0.5f * kPi * static_cast<float>(start ? kCap - i : i - (kRings - kCap - 1)) / kCap;
+			if (i < cap || i >= rings - cap) {
+				const bool  start = i < cap;
+				const float a = 0.5f * kPi * static_cast<float>(start ? cap - i : i - (rings - cap - 1)) / cap;
 				const float R = start ? radii.front() : radii[static_cast<std::size_t>(last)];
 				d = start ? first : final;
 				p = (start ? pts[0] : pts[static_cast<std::size_t>(last)]) + d * ((start ? -R : R) * std::sin(a));
 				r = R * std::cos(a);
+				up = press.empty() ? Vec3{} : press[start ? 0 : static_cast<std::size_t>(last)];
 				slope = (start ? 1.0f : -1.0f) * (std::min)(50.0f, std::tan((std::min)(a, 1.55f)));
 			} else {
-				const float x = static_cast<float>(i - kCap) / (kRings - 2 * kCap - 1) * static_cast<float>(last);
+				const float x = static_cast<float>(i - cap) / (rings - 2 * cap - 1) * static_cast<float>(last);
 				const int   j = (std::min)(static_cast<int>(x), last - 1);
 				const float f = x - static_cast<float>(j), f2 = f * f, f3 = f2 * f;
 				const Vec3  a = at(j - 1), b = at(j), c = at(j + 1), e = at(j + 2);
 				p = (b * 2.0f + (c - a) * f + (a * 2.0f - b * 5.0f + c * 4.0f - e) * f2 + (b * 3.0f - a - c * 3.0f + e) * f3) * 0.5f;
 				d = Unit(((c - a) + (a * 2.0f - b * 5.0f + c * 4.0f - e) * (2.0f * f) + (b * 3.0f - a - c * 3.0f + e) * (3.0f * f2)) * 0.5f, dir);
-				const float ra = radii[static_cast<std::size_t>(j)], rb = radii[static_cast<std::size_t>(j) + 1];
+				// The radius follows a smooth curve through the points too. Easing in and out of every
+				// point instead makes a wide blob look like a stack of rings.
+				const auto  R = [&](int i) { return radii[static_cast<std::size_t>(std::clamp(i, 0, last))]; };
+				const float r0 = R(j - 1), r1 = R(j), r2 = R(j + 1), r3 = R(j + 2);
+				const float lowest = (std::min)(r1, r2), highest = (std::max)(r1, r2);
 				const float gap = (std::max)(1e-5f, Length(c - b));
-				r = ra + (rb - ra) * (3.0f * f2 - 2.0f * f3);
-				slope = std::clamp((rb - ra) * 6.0f * (f - f2) / gap, -4.0f, 4.0f);
+				r = 0.5f * (2 * r1 + (r2 - r0) * f + (2 * r0 - 5 * r1 + 4 * r2 - r3) * f2 + (3 * r1 - r0 - 3 * r2 + r3) * f3);
+				r = std::clamp(r, 0.8f * lowest, 1.15f * highest);
+				slope = 0.5f * ((r2 - r0) + 2 * (2 * r0 - 5 * r1 + 4 * r2 - r3) * f + 3 * (3 * r1 - r0 - 3 * r2 + r3) * f2) / gap;
+				slope = std::clamp(slope, -4.0f, 4.0f);
+				if (!press.empty()) {
+					up = press[static_cast<std::size_t>(j)] * (1 - f) + press[static_cast<std::size_t>(j) + 1] * f;
+				}
 			}
 			// Carry the previous ring's side along, so the tube never twists.
 			side = side - d * Dot(side, d);
 			side = Length(side) > 0.05f ? Unit(side, side) : AnySide(d);
 			dir = d;
 			const Vec3  w = Cross(d, side);
+			const float flat = Length(up);
+			const bool  sits = flat > 0.02f;
+			const Vec3  n0 = sits ? up * (1 / flat) : Vec3{};
+			const float tall = 1 + (kFlat - 1) * (std::min)(1.0f, flat);
+			const float wide = 1 + (kWide - 1) * (std::min)(1.0f, flat);
 			const float nl = 1.0f / std::sqrt(1.0f + slope * slope);
-			for (std::uint32_t k = 0; k < kRingVerts; ++k, ++v) {
-				const Vec3 o = side * kTable.c[k] + w * kTable.s[k];
-				const Vec3 g = w * kTable.c[k] - side * kTable.s[k];
-				const Vec3 n = (o - d * slope) * nl;
+			for (std::uint32_t k = 0; k < kind.RingVerts(); ++k, ++v) {
+				Vec3       o = side * table.c[k] + w * table.s[k];
+				const Vec3 g = w * table.c[k] - side * table.s[k];
+				Vec3       n = (o - d * slope) * nl;
 				const Vec3 b = (d + o * slope) * nl;
+				if (sits) {
+					const float h = Dot(o, n0), m = Dot(n, n0);
+					o = (o - n0 * h) * wide + n0 * (h * tall);
+					n = Unit((n - n0 * m) * (1 / wide) + n0 * (m / tall), n);
+				}
 				v->pos[0] = p.x + o.x * r;
 				v->pos[1] = p.y + o.y * r;
 				v->pos[2] = p.z + o.z * r;
-				v->uv[0] = kTable.u[k];
-				v->uv[1] = kTable.v[i];
+				v->uv[0] = table.u[k];
+				v->uv[1] = table.v[i];
 				v->normal[0] = Pack(n.x);
 				v->normal[1] = Pack(n.y);
 				v->normal[2] = Pack(n.z);

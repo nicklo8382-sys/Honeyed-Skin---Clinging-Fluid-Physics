@@ -2,8 +2,10 @@
 
 #include "render/DrawTest.h"
 
+#include "core/Jobs.h"
 #include "core/StrandTest.h"
 #include "core/TubeMesh.h"
+#include "game/BodyReader.h"
 #include "ui/Menu.h"
 
 #include <atomic>
@@ -58,7 +60,11 @@ namespace hs::DrawTest
 		Clock::time_point   g_lastBeat = Clock::now();
 		StrandTest          g_test;
 		RE::NiPoint3        g_origin;         // the strand's own zero, in the world
-		std::uint32_t       g_shownTubes = kTubes;  // tubes the graphics card still shows
+		std::uint32_t       g_shownLong = kLong.tubes, g_shownShort = kShort.tubes;  // tubes the graphics card still shows
+		std::uint32_t       g_bodySerial = 0;
+		std::shared_ptr<const BodyReader::Ready> g_body;
+		double              g_runUs = 0.0, g_runWorst = 0.0;  // cost of the test run going on
+		std::uint64_t       g_runFrames = 0, g_runOver = 0;
 		std::uint64_t       g_snapsLogged = 0;
 		bool                g_pausedNow = false;
 		std::uint64_t       g_lastDrawnWrite = 0;
@@ -99,7 +105,142 @@ namespace hs::DrawTest
 			return { d.x, d.y, d.z };
 		}
 
-		// Moves the strand on. Drawing thread, with g_lock held.
+		// The body's shapes, where his bones are now. False while there is no body yet.
+		bool PlaceBody()
+		{
+			auto latest = BodyReader::Latest();
+			if (!latest) {
+				return false;
+			}
+			const bool fresh = !g_body || g_body->serial != latest->serial;
+			if (fresh) {
+				g_body = latest;
+				g_bodySerial = latest->serial;
+				g_test.shapes.assign(latest->forms.size(), {});
+				g_test.Restart();
+			}
+			for (std::size_t i = 0; i < g_body->forms.size(); ++i) {
+				auto&       shape = g_test.shapes[i];
+				const auto& world = g_body->nodes[i]->world;
+				Pose        pose;
+				pose.a = FromWorld(world.translate);
+				pose.scale = world.scale;
+				for (int k = 0; k < 3; ++k) {
+					pose.axes[k] = { world.rotate.entry[0][k], world.rotate.entry[1][k], world.rotate.entry[2][k] };
+				}
+				shape.form = &g_body->forms[i];
+				shape.region = shape.form->region;
+				shape.before = fresh || g_test.pieces.empty() ? pose : shape.now;
+				shape.now = pose;
+			}
+			return true;
+		}
+
+		TestPlace Places(RE::NiAVObject* a_root, const Menu::Settings& a_set)
+		{
+			const auto& turn = a_root->world.rotate.entry;
+			const RE::NiPoint3 front{ turn[0][1], turn[1][1], turn[2][1] };
+			const auto         base = a_root->world.translate;
+			const auto         ahead = front * (a_set.distance * kMetre);
+			const float        above = base.z + 128.0f * a_root->world.scale + a_set.height * kMetre;
+			const auto         bone = [&](const char* a_name) { return a_root->GetObjectByName(a_name); };
+			const auto         at = [&](const char* a_name, const RE::NiPoint3& a_else) {
+				auto* node = bone(a_name);
+				return node ? node->world.translate : a_else;
+			};
+			const auto raised = [&](RE::NiPoint3 a_p, float a_z) {
+				a_p.z = a_z;
+				return FromWorld(a_p);
+			};
+
+			TestPlace p;
+			p.right = FromWorld(g_hands[0]->world.translate + ahead);
+			p.left = FromWorld(g_hands[1]->world.translate + ahead);
+			p.above = raised(base + ahead, above);
+			p.forward = { front.x, front.y, front.z };
+			p.floor = FromWorld(base).z;
+
+			const auto hand = g_hands[0]->world.translate;
+			p.hand = raised(hand, hand.z + 25.0f);
+			const auto head = at("NPC Head [Head]", base + RE::NiPoint3{ 0, 0, 120 });
+			const auto neck = at("NPC Neck [Neck]", head);
+			const auto right = at("NPC R UpperArm [RUar]", neck), left = at("NPC L UpperArm [LUar]", neck);
+			p.row = { raised(head, above), raised(neck + (right - neck) * 0.55f, above), raised(neck + (left - neck) * 0.55f, above),
+				raised(neck + (right - neck) * 1.0f, above), raised(neck + (left - neck) * 1.0f, above) };
+			p.middle = FromWorld(at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 }));
+			if (a_set.test.kind == TestKind::kRain) {
+				p.above = raised(base, above);
+			}
+
+			// The face looks along the head's own forward.
+			p.face = FromWorld(head + front * 8.0f);
+			if (auto* node = bone("NPC Head [Head]")) {
+				const auto&        r = node->world.rotate.entry;
+				const RE::NiPoint3 looks{ r[0][1], r[1][1], r[2][1] };
+				p.face = FromWorld(head + looks * (8.0f * node->world.scale));
+				if (a_set.test.kind == TestKind::kFace) {
+					p.forward = { looks.x, looks.y, looks.z };
+				}
+			}
+
+			static constexpr const char* tips[] = { "NPC Genitals06 [Gen06]", "NPC Genitals05 [Gen05]", "NPC Genitals04 [Gen04]", "NPC Genitals03 [Gen03]" };
+			for (std::size_t i = 0; i + 1 < std::size(tips); ++i) {
+				auto* tip = bone(tips[i]);
+				auto* before = bone(tips[i + 1]);
+				if (!tip || !before) {
+					continue;
+				}
+				const auto  d = tip->world.translate - before->world.translate;
+				const float l = d.Length();
+				if (l > 0.05f) {
+					const auto way = d / l;
+					p.tipDirection = { way.x, way.y, way.z };
+					p.tip = FromWorld(tip->world.translate + way * 3.0f);
+					p.hasTip = true;
+					break;
+				}
+			}
+			return p;
+		}
+
+		// One line for each finished run, in the menu and the log.
+		void Report(const Menu::Settings& a_set)
+		{
+			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress" };
+			const auto&                  r = g_test.last;
+			const auto&                  t = a_set.test;
+			std::string                  line;
+			if (UsesBody(r.kind)) {
+				line = std::format("{}: {:.1f} ml, on skin {:.0f}%, on the ground {:.0f}%, up to {} pieces, {} joined, {} splashed, {} let go, hardest hit {:.1f} m/s",
+					names[static_cast<int>(r.kind)], r.poured, r.onSkin * 100.0f, r.onFloor * 100.0f, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest);
+				if (r.kind == TestKind::kShaft) {
+					line += std::format(", reached {:.2f} m", r.reach);
+				}
+				if (r.kind == TestKind::kStress) {
+					line = std::format("{:.0f} shots, ", t.jets) + line;
+				}
+				if (r.removed > 0.001f) {
+					line += std::format(", {:.0f}% taken away (too many pieces)", r.removed * 100.0f);
+				}
+			} else {
+				line = std::format("{}: {} after {:.1f} s at {:.0f} cm, {} breaks, up to {} pieces, biggest loose piece {:.0f}%", names[static_cast<int>(r.kind)],
+					r.snapTime >= 0 ? "snapped" : "NEVER BROKE UP", r.snapTime >= 0 ? r.snapTime : r.seconds, r.snapLength * 100.0f, r.snaps, r.mostPieces, r.biggestDrop * 100.0f);
+			}
+			line += std::format(", {:.2f}% lost", r.lost * 100.0f);
+			const double n = static_cast<double>((std::max<std::uint64_t>)(1, g_runFrames));
+			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us", g_runUs / n, g_runWorst, 100.0 * g_runOver / n);
+			Menu::SetStatus("Last run - " + line + "\n" + cost);
+			g_runUs = g_runWorst = 0.0;
+			g_runFrames = g_runOver = 0;
+			if (++g_snapsLogged <= 300) {
+				const auto& f = t.fluid;
+				SKSE::log::info("{} | {}", line, cost);
+				SKSE::log::info("    viscosity {:.0f}, runny {:.1f}, thinning {:.2f}, spring {:.0f}, breaks {:.2f} mm, tension {:.3f}, skin {:.1f}, grip {:.0f}, splatter {:.2f} | strand {:.1f} ml, blob {:.0f} ml, drops {:.2f} ml at {:.1f} a second, shots {:.1f} ml at {:.1f} m/s, {:.0f} spurts, speed {:.2f}",
+					f.viscosity, f.runny, f.thinning, f.spring, f.breakRadius * 1000.0f, f.surfaceTension, f.skin, f.grip, f.splatter, t.amount, t.blob, t.dropSize, t.dropRate, t.jetAmount, t.strength, t.spurts, a_set.speed);
+			}
+		}
+
+		// Moves the liquid on. Drawing thread, with g_lock held.
 		bool Simulate(const Menu::Settings& a_set, float a_dt)
 		{
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -107,38 +248,33 @@ namespace hs::DrawTest
 			if (!root || !g_hands[0] || !g_hands[1]) {
 				return false;
 			}
-			const RE::NiPoint3 front{ root->world.rotate.entry[0][1], root->world.rotate.entry[1][1], root->world.rotate.entry[2][1] };
-			const auto         ahead = front * (a_set.distance * kMetre);
-			const auto         right = g_hands[0]->world.translate + ahead;
-			const auto         left = g_hands[1]->world.translate + ahead;
-			auto               above = root->world.translate + ahead;
-			above.z += 128.0f * root->world.scale + a_set.height * kMetre;
 			if (Menu::RestartWanted()) {
 				g_test.Restart();
 			}
-			// Positions far from the world's middle are coarse, so the strand counts from where he stands.
-			if (g_test.pieces.empty() || right.GetDistance(g_origin) > 2000.0f) {
-				if (!g_test.pieces.empty()) {
-					g_test.Restart();
+			// Positions far from the world's middle are coarse, so everything counts from where he stands.
+			if (root->world.translate.GetDistance(g_origin) > 2000.0f) {
+				g_test.Restart();
+				g_origin = root->world.translate;
+				for (auto& s : g_test.shapes) {
+					s.now = {};
 				}
-				g_origin = right;
+				g_test.pieces.clear();
 			}
-			const TestPlace place{ FromWorld(right), FromWorld(left), FromWorld(above), { front.x, front.y, front.z }, FromWorld(root->world.translate).z };
-			const auto      event = g_test.Update(a_set.test, place, a_dt * a_set.speed);
+			const bool body = PlaceBody();
+			if (UsesBody(a_set.test.kind) && !body) {
+				Menu::SetStatus("Waiting for his body to be read.");
+				return false;
+			}
+			const auto place = Places(root, a_set);
+			if (a_set.test.kind == TestKind::kShaft && !place.hasTip) {
+				Menu::SetStatus("He has no shaft bones, so this test can't run.");
+				return false;
+			}
+			const auto event = g_test.Update(a_set.test, place, a_dt * a_set.speed);
 			if (event == StrandTest::kFirstSnap) {
 				++g_minute.snaps;
 			} else if (event == StrandTest::kRunEnded) {
-				static constexpr const char* names[] = { "pull", "held", "blob" };
-				const auto&                  r = g_test.last;
-				const auto line = std::format("{}: {} after {:.1f} s at {:.0f} cm, {} breaks, up to {} pieces, biggest loose piece {:.0f}% of the liquid, {:.2f}% lost",
-					names[static_cast<int>(r.kind)], r.snapTime >= 0 ? "snapped" : "NEVER BROKE UP", r.snapTime >= 0 ? r.snapTime : r.seconds,
-					r.snapLength * 100.0f, r.snaps, r.mostPieces, r.biggestDrop * 100.0f, r.lost * 100.0f);
-				Menu::SetStatus("Last run - " + line);
-				if (++g_snapsLogged <= 150) {
-					const auto& t = a_set.test;
-					SKSE::log::info("{} | viscosity {:.0f}, runny {:.1f}, breaks at {:.2f} mm, tension {:.3f}, {:.1f} ml, blob {:.0f} ml, pull {:.1f} s, speed {:.2f}", line,
-						t.fluid.viscosity, t.fluid.runny, t.fluid.breakRadius * 1000.0f, t.fluid.surfaceTension, t.amount, t.blob, t.pullSeconds, a_set.speed);
-				}
+				Report(a_set);
 			}
 			return true;
 		}
@@ -170,44 +306,76 @@ namespace hs::DrawTest
 			const bool visible = a_set.show && Simulate(a_set, a_dt);
 			const auto t1 = Clock::now();
 
-			std::uint32_t used = 0;
+			std::uint32_t usedLong = 0, usedShort = 0;
 			if (visible) {
-				static std::vector<Vec3>  points;
-				static std::vector<float> radii;
-				const auto&               world = a_geom->world;
-				const auto                turn = world.rotate.Transpose();
-				const float               shrink = 1.0f / world.scale;
+				const auto& world = a_geom->world;
+				const auto  turn = world.rotate.Transpose();
+				const float shrink = 1.0f / world.scale;
 				// Never drawn much finer than a pixel, or a thin thread flickers into dots.
 				auto*       camera = RE::PlayerCamera::GetSingleton();
 				const auto  eye = camera && camera->cameraRoot ? camera->cameraRoot->world.translate : world.translate;
 				const float finest = std::clamp(eye.GetDistance(ToWorld(g_test.ends[0])) * 0.0008f, 0.02f, 0.5f);
+
+				// Strands with many points get the long tubes while there are any, the rest the short ones.
+				struct Job
+				{
+					const Thread*   piece;
+					const TubeKind* kind;
+					Vertex*         out;
+				};
+				static std::vector<Job> jobs;
+				jobs.clear();
 				for (const auto& piece : g_test.pieces) {
-					if (used == kTubes) {
-						break;
+					const bool wantsLong = piece.Segments() > 6;
+					if ((wantsLong && usedLong < kLong.tubes) || (usedShort == kShort.tubes && usedLong < kLong.tubes)) {
+						jobs.push_back({ &piece, &kLong, g_verts.data() + usedLong++ * kLong.TubeVerts() });
+					} else if (usedShort < kShort.tubes) {
+						jobs.push_back({ &piece, &kShort, g_verts.data() + kLong.Verts() + usedShort++ * kShort.TubeVerts() });
 					}
+				}
+				Jobs::Run(static_cast<int>(jobs.size()), [&](int a_index) {
+					static thread_local std::vector<Vec3>  points, press;
+					static thread_local std::vector<float> radii;
+					const auto&                            job = jobs[static_cast<std::size_t>(a_index)];
 					points.clear();
-					for (const auto& p : piece.pos) {
+					press.clear();
+					for (const auto& p : job.piece->pos) {
 						const auto l = turn * (ToWorld(p) - world.translate) * shrink;
 						points.push_back({ l.x, l.y, l.z });
 					}
-					PointRadii(piece, radii);
+					if (job.piece->Touching() > 0) {
+						for (const auto& c : job.piece->touch) {
+							const auto n = turn * RE::NiPoint3{ c.normal.x, c.normal.y, c.normal.z } * (c.shape >= 0 ? c.grown : 0.0f);
+							press.push_back({ n.x, n.y, n.z });
+						}
+					}
+					PointRadii(*job.piece, radii);
 					for (float& r : radii) {
 						r = (std::max)(r * kMetre, finest) * shrink;
 					}
-					BuildTube(g_verts.data() + used++ * kTubeVerts, points, radii);
-				}
+					BuildTube(*job.kind, job.out, points, radii, press);
+				});
 			}
-			const auto send = (std::max)(used, g_shownTubes);  // also clears tubes that are no longer used
-			for (auto n = used; n < send; ++n) {
-				HideTube(g_verts.data() + n * kTubeVerts);
+			const auto sendLong = (std::max)(usedLong, g_shownLong), sendShort = (std::max)(usedShort, g_shownShort);  // also clears tubes no longer used
+			for (auto n = usedLong; n < sendLong; ++n) {
+				HideTube(kLong, g_verts.data() + n * kLong.TubeVerts());
+			}
+			for (auto n = usedShort; n < sendShort; ++n) {
+				HideTube(kShort, g_verts.data() + kLong.Verts() + n * kShort.TubeVerts());
 			}
 			const auto t2 = Clock::now();
-			if (send > 0) {
-				const REX::W32::D3D11_BOX box{ 0, 0, 0, send * kTubeVerts * static_cast<std::uint32_t>(sizeof(Vertex)), 1, 1 };
-				context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(tri->vertexBuffer), 0, &box, g_verts.data(), 0, 0);
-			}
+			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
+				if (a_count > 0) {
+					constexpr auto            size = static_cast<std::uint32_t>(sizeof(Vertex));
+					const REX::W32::D3D11_BOX box{ a_first * size, 0, 0, (a_first + a_count) * size, 1, 1 };
+					context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(tri->vertexBuffer), 0, &box, g_verts.data() + a_first, 0, 0);
+				}
+			};
+			send(0, sendLong * kLong.TubeVerts());
+			send(kLong.Verts(), sendShort * kShort.TubeVerts());
 			const auto t3 = Clock::now();
-			g_shownTubes = used;
+			g_shownLong = usedLong;
+			g_shownShort = usedShort;
 
 			const auto us = [](Clock::duration a_d) { return std::chrono::duration<double, std::micro>(a_d).count(); };
 			++g_writeSerial;
@@ -217,6 +385,10 @@ namespace hs::DrawTest
 			g_minute.uploadUs += us(t3 - t2);
 			g_minute.worst = (std::max)(g_minute.worst, us(t3 - t0));
 			g_minute.over += us(t3 - t0) > 100.0;
+			g_runUs += us(t3 - t0);
+			g_runWorst = (std::max)(g_runWorst, us(t3 - t0));
+			g_runOver += us(t3 - t0) > 100.0;
+			++g_runFrames;
 		}
 
 		void LogLine(const char* a_label, const Stats& a_s)
@@ -270,8 +442,11 @@ namespace hs::DrawTest
 			auto* device = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().forwarder;
 			std::vector<Vertex> verts0;
 			verts0.resize(kVerts);
-			for (std::uint32_t n = 0; n < kTubes; ++n) {
-				HideTube(verts0.data() + n * kTubeVerts);
+			for (std::uint32_t n = 0; n < kLong.tubes; ++n) {
+				HideTube(kLong, verts0.data() + n * kLong.TubeVerts());
+			}
+			for (std::uint32_t n = 0; n < kShort.tubes; ++n) {
+				HideTube(kShort, verts0.data() + kLong.Verts() + n * kShort.TubeVerts());
 			}
 			desc.usage = REX::W32::D3D11_USAGE_DEFAULT;
 			desc.cpuAccessFlags = 0;
@@ -377,7 +552,8 @@ namespace hs::DrawTest
 			g_sinceAttach = 0;
 			{
 				const std::scoped_lock lock(g_lock);
-				g_shownTubes = kTubes;
+				g_shownLong = kLong.tubes;
+				g_shownShort = kShort.tubes;
 				g_verts.resize(kVerts);
 				g_test.Restart();
 				g_hands[0].reset(hands[0]);
@@ -441,6 +617,10 @@ namespace hs::DrawTest
 					g_sinceAttach = 0;
 				}
 				KeepClean();
+				if (Menu::RereadWanted()) {
+					BodyReader::Forget();
+				}
+				BodyReader::Check(root, g_geom.load());
 				return;
 			}
 			Attach(a_from);

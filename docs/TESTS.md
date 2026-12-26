@@ -7,14 +7,19 @@ Every test repeats by itself, is measured, and writes one line per run to the lo
 | Pull apart | stretching, thinning, snapping | - | 0.2.1 |
 | Held between both hands | sagging, following movement | - | 0.2.1 |
 | Blob from above | necking, dripping, big blobs that never break up | - | 0.2.1 |
-| Drop on a hand | one drop landing, clinging, letting go | contact | stage 2 |
-| Rain | many drops: size, rate, area; cost and reliability under load | contact | stage 2 |
-| Shake | what is flung off and what stays, by body part | contact | stage 2 |
-| Press and part | two surfaces pulled apart: how many strings form | contact | stage 2 |
+| One drop on the right hand | one drop landing, clinging, letting go | contact | 0.3.0 |
+| Five drops: head and shoulders | several sources meeting and joining | contact | 0.3.0 |
+| Rain | many drops: size, rate, area; cost and reliability | contact | 0.3.0 |
+| Shot at the face | hard hits, splatter; strength, angle, spurts | contact | 0.3.0 |
+| Shot from the shaft | strength and reach | contact | 0.3.0 |
+| Stress | 1 to 100 shots at once: cost for each amount | contact | 0.3.0 |
+| Shake | what is flung off and what stays, by body part (move about during any test) | contact | 0.3.0 |
+| Press and part | two surfaces pulled apart: how many strings form | two bodies | later in stage 2 |
 | Ball above, splatter | one big mass hitting the body and splitting | film | stage 3 |
 | Pour and runoff | rivers forming, splitting and joining down the body | film | stage 3 |
 | Pose change | film running the other way after lying down | film | stage 3 |
 | Soak | an hour of rain in scenes: leaks, stuck pieces, slowdowns | all | stage 4 |
 
 Numbers logged per run: time and length at the first snap, breaks, most pieces at once,
-biggest loose piece as a share of all liquid, liquid lost (must stay 0).
+biggest loose piece as a share of all liquid, liquid lost (must stay 0). On a body also: share on
+skin and on the ground, pieces joined, splashed and let go, hardest hit, and what the run cost a frame.

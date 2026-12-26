@@ -18,6 +18,7 @@ namespace hs::Menu
 		std::string               g_status = "No strand yet.";
 		std::string               g_saved;
 		std::atomic<bool>         g_restart{ false };
+		std::atomic<bool>         g_reread{ false };
 		std::atomic<std::int64_t> g_drawnMs{ -10000 };
 
 		std::int64_t NowMs()
@@ -35,28 +36,85 @@ namespace hs::Menu
 			int         flags;  // 32 = logarithmic
 			float       scale;  // shown value = stored value x scale
 			float*      value;
+			unsigned    tests;  // the tests it matters to, one bit each
 		};
 
-		std::array<Slider, 13> Sliders(Settings& s)
+		constexpr unsigned Bit(TestKind a_k) { return 1u << static_cast<unsigned>(a_k); }
+		constexpr unsigned kAll = (1u << static_cast<unsigned>(TestKind::kTotal)) - 1;
+		constexpr unsigned kFree = Bit(TestKind::kPull) | Bit(TestKind::kHold) | Bit(TestKind::kBlob);
+		constexpr unsigned kSkin = kAll & ~kFree;
+		constexpr unsigned kDrops = Bit(TestKind::kDrop) | Bit(TestKind::kFive) | Bit(TestKind::kRain);
+		constexpr unsigned kJets = Bit(TestKind::kFace) | Bit(TestKind::kShaft) | Bit(TestKind::kStress);
+
+		std::array<Slider, 28> Sliders(Settings& s)
 		{
+			auto& t = s.test;
+			auto& f = t.fluid;
 			return { {
-				{ "Viscosity", "Thickness of the liquid (resists stretching)", "%.0f Pa s", 5.0f, 5000.0f, 32, 1.0f, &s.test.fluid.viscosity },
-				{ "Runny", "Resists running down the strand (low = beads and drops)", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &s.test.fluid.runny },
-				{ "BreakRadius", "Snaps when thinner than", "%.2f mm", 0.1f, 2.0f, 32, 1000.0f, &s.test.fluid.breakRadius },
-				{ "SurfaceTension", "Surface tension (pulls pieces round)", "%.3f N/m", 0.0f, 0.5f, 0, 1.0f, &s.test.fluid.surfaceTension },
-				{ "Amount", "Liquid in the strand", "%.1f ml", 0.5f, 50.0f, 32, 1.0f, &s.test.amount },
-				{ "PullSeconds", "Time to pull it apart", "%.1f s", 0.5f, 20.0f, 32, 1.0f, &s.test.pullSeconds },
-				{ "Blob", "Liquid in the blob", "%.0f ml", 1.0f, 200.0f, 32, 1.0f, &s.test.blob },
-				{ "Height", "Height of the blob above the head", "%.0f cm", 0.0f, 100.0f, 0, 100.0f, &s.height },
-				{ "Distance", "Distance in front of the body", "%.0f cm", 0.0f, 80.0f, 0, 100.0f, &s.distance },
-				{ "Speed", "Speed of the liquid (below 1 is slow motion)", "%.2f x", 0.1f, 1.0f, 0, 1.0f, &s.speed },
-				{ "Shine", "Highlight strength", "%.1f", 0.0f, 15.0f, 0, 1.0f, &s.shine },
-				{ "Sharpness", "Highlight sharpness (higher looks wetter)", "%.0f", 10.0f, 600.0f, 32, 1.0f, &s.sharpness },
-				{ "Reflection", "Reflection strength", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.reflection },
+				{ "Jets", "How many shots at once", "%.0f", 1.0f, 100.0f, 0, 1.0f, &t.jets, Bit(TestKind::kStress) },
+				{ "Strength", "Strength of a shot", "%.1f m/s", 0.5f, 10.0f, 0, 1.0f, &t.strength, kJets },
+				{ "JetAmount", "Liquid in the first spurt", "%.1f ml", 0.2f, 10.0f, 32, 1.0f, &t.jetAmount, kJets },
+				{ "Spurts", "Spurts", "%.0f", 1.0f, 12.0f, 0, 1.0f, &t.spurts, Bit(TestKind::kFace) | Bit(TestKind::kShaft) },
+				{ "JetDistance", "Distance from the face", "%.0f cm", 10.0f, 150.0f, 0, 100.0f, &t.jetDistance, Bit(TestKind::kFace) },
+				{ "JetAngle", "Angle (below 0 comes from underneath)", "%.0f degrees", -80.0f, 80.0f, 0, 1.0f, &t.jetAngle, Bit(TestKind::kFace) },
+				{ "DropSize", "Size of a drop", "%.2f ml", 0.05f, 5.0f, 32, 1.0f, &t.dropSize, kDrops },
+				{ "DropRate", "Drops a second (the row of five falls at a quarter of this)", "%.1f", 0.4f, 60.0f, 32, 1.0f, &t.dropRate, Bit(TestKind::kFive) | Bit(TestKind::kRain) },
+				{ "RainWidth", "Width of the rain", "%.0f cm", 10.0f, 200.0f, 0, 100.0f, &t.rainWidth, Bit(TestKind::kRain) },
+				{ "Amount", "Liquid in the strand", "%.1f ml", 0.5f, 50.0f, 32, 1.0f, &t.amount, Bit(TestKind::kPull) | Bit(TestKind::kHold) },
+				{ "PullSeconds", "Time to pull it apart", "%.1f s", 0.5f, 20.0f, 32, 1.0f, &t.pullSeconds, Bit(TestKind::kPull) },
+				{ "Blob", "Liquid in the blob", "%.0f ml", 1.0f, 200.0f, 32, 1.0f, &t.blob, Bit(TestKind::kBlob) },
+				{ "Height", "Height above the head", "%.0f cm", 0.0f, 100.0f, 0, 100.0f, &s.height, Bit(TestKind::kBlob) | Bit(TestKind::kFive) | Bit(TestKind::kRain) },
+				{ "Distance", "Distance in front of the body", "%.0f cm", 0.0f, 80.0f, 0, 100.0f, &s.distance, kFree },
+				{ "Speed", "Speed of the liquid (below 1 is slow motion)", "%.2f x", 0.1f, 1.0f, 0, 1.0f, &s.speed, kAll },
+				{ "Viscosity", "Thickness (resists stretching)", "%.0f Pa s", 5.0f, 5000.0f, 32, 1.0f, &f.viscosity, kAll },
+				{ "Thinning", "Flows easier when stretched fast", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.thinning, kAll },
+				{ "Spring", "Springs back after a small stretch", "%.0f Pa", 0.0f, 2000.0f, 0, 1.0f, &f.spring, kAll },
+				{ "Runny", "Resists running down a strand (low = beads and drops)", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.runny, kAll },
+				{ "BreakRadius", "Snaps when thinner than", "%.2f mm", 0.1f, 2.0f, 32, 1000.0f, &f.breakRadius, kAll },
+				{ "SurfaceTension", "Surface tension (pulls it round and straight)", "%.3f N/m", 0.0f, 0.5f, 0, 1.0f, &f.surfaceTension, kAll },
+				{ "Skin", "Resists sliding over skin", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.skin, kSkin },
+				{ "Grip", "How hard it clings", "%.0f Pa", 5.0f, 500.0f, 32, 1.0f, &f.grip, kSkin },
+				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
+				{ "Shine", "Highlight strength", "%.1f", 0.0f, 15.0f, 0, 1.0f, &s.shine, kAll },
+				{ "Sharpness", "Highlight sharpness (higher looks wetter)", "%.0f", 10.0f, 600.0f, 32, 1.0f, &s.sharpness, kAll },
+				{ "Reflection", "Reflection strength", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.reflection, kAll },
+				{ "Drag", "Air drag", "%.2f", 0.0f, 2.0f, 0, 1.0f, &f.drag, kAll },
 			} };
 		}
 
-		constexpr const char* kTests[] = { "Pull apart", "Held between both hands", "Blob from above" };
+		constexpr const char* kTests[] = { "Pull apart", "Held between both hands", "Blob from above", "One drop on the right hand", "Five drops: head and shoulders",
+			"Rain", "Shot at the face", "Shot from the shaft", "Stress: many shots at once" };
+		static_assert(std::size(kTests) == static_cast<std::size_t>(TestKind::kTotal));
+
+		struct Preset
+		{
+			const char* name;
+			Fluid       fluid;
+		};
+		const std::array<Preset, 3>& Presets()
+		{
+			static const std::array<Preset, 3> presets = [] {
+				Fluid thin, medium, honey;
+				thin.viscosity = 15;
+				thin.runny = 2;
+				thin.thinning = 0.6f;
+				thin.spring = 50;
+				thin.skin = 3;
+				thin.grip = 25;
+				thin.splatter = 0.8f;
+				thin.surfaceTension = 0.05f;
+				honey.viscosity = 1500;
+				honey.runny = 40;
+				honey.thinning = 0.2f;
+				honey.spring = 0;
+				honey.skin = 60;
+				honey.grip = 150;
+				honey.splatter = 0.1f;
+				honey.surfaceTension = 0.05f;
+				return std::array<Preset, 3>{ { { "Thin", thin }, { "Medium", medium }, { "Honey-thick", honey } } };
+			}();
+			return presets;
+		}
 
 		// The few functions we use, looked up by name in the player's own copy of the framework.
 		// Nothing of the framework itself is included here.
@@ -73,11 +131,11 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.2.1 - strand test bench. Read when the game starts and each time a save loads.\n"
+			out << "; Honeyed Skin 0.3.0 - test bench. Read when the game starts and each time a save loads.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
-				<< "\n; 0 = pull apart, 1 = held between both hands, 2 = blob from above\nTest = " << static_cast<int>(s.test.kind) << "\n";
+				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress\nTest = " << static_cast<int>(s.test.kind) << "\n";
 			for (const auto& w : Sliders(s)) {
 				out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
 			}
@@ -110,7 +168,17 @@ namespace hs::Menu
 			Separator();
 			Text(status.c_str(), nullptr);
 			Separator();
+			Text("Thickness:", nullptr);
+			for (const auto& p : Presets()) {
+				if (Button(p.name, { 0, 0 })) {
+					s.test.fluid = p.fluid;
+					changed = true;
+				}
+			}
 			for (const auto& w : Sliders(s)) {
+				if (!(w.tests & Bit(s.test.kind))) {
+					continue;
+				}
 				float shown = *w.value * w.scale;
 				Text(w.label, nullptr);
 				if (SliderFloat((std::string("##") + w.key).c_str(), &shown, w.low, w.high, w.format, w.flags)) {
@@ -119,6 +187,10 @@ namespace hs::Menu
 				}
 			}
 			if (Button("Start again", { 0, 0 })) {
+				g_restart = true;
+			}
+			if (Button("Read his body again", { 0, 0 })) {
+				g_reread = true;
 				g_restart = true;
 			}
 			if (Button("Back to defaults", { 0, 0 })) {
@@ -155,7 +227,7 @@ namespace hs::Menu
 				SKSE::log::error("menu: this version of SKSE Menu Framework lacks a function we need, using the ini only");
 				return;
 			}
-			add("Honeyed Skin/Strand test", Page);
+			add("Honeyed Skin/Test bench", Page);
 			SKSE::log::info("menu: page added");
 		}
 	}
@@ -209,6 +281,7 @@ namespace hs::Menu
 	}
 
 	bool RestartWanted() { return g_restart.exchange(false); }
+	bool RereadWanted() { return g_reread.exchange(false); }
 	bool PageOpen() { return NowMs() - g_drawnMs.load() < 250; }
 
 	void SetStatus(std::string a_line)

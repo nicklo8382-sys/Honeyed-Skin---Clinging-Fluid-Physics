@@ -1,0 +1,101 @@
+#include "core/Jobs.h"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
+namespace hs::Jobs
+{
+	namespace
+	{
+		struct Pool
+		{
+			std::mutex                       lock;
+			std::condition_variable          wake;
+			const std::function<void(int)>*  work = nullptr;
+			std::uint64_t                    round = 0;
+			int                              count = 0;
+			int                              inside = 0;  // helpers still in this round; under lock
+			std::atomic<int>                 next{ 0 };
+			std::atomic<int>                 done{ 0 };
+			int                              helpers = 0;
+
+			void Take(const std::function<void(int)>& a_work, int a_count)
+			{
+				for (int i = next.fetch_add(1); i < a_count; i = next.fetch_add(1)) {
+					a_work(i);
+					done.fetch_add(1, std::memory_order_release);
+				}
+			}
+			void Loop()
+			{
+				std::uint64_t seen = 0;
+				for (;;) {
+					const std::function<void(int)>* todo = nullptr;
+					int                             many = 0;
+					{
+						std::unique_lock hold(lock);
+						wake.wait(hold, [&] { return round != seen && work; });
+						seen = round;
+						todo = work;
+						many = count;
+						++inside;
+					}
+					Take(*todo, many);
+					const std::scoped_lock hold(lock);
+					--inside;
+				}
+			}
+			Pool()
+			{
+				helpers = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2 - 1, 0, 7);
+				for (int i = 0; i < helpers; ++i) {
+					std::thread([this] { Loop(); }).detach();
+				}
+			}
+		};
+
+		Pool& Get()
+		{
+			static Pool* pool = new Pool;  // never deleted: the helpers live as long as the game
+			return *pool;
+		}
+	}
+
+	int Helpers() { return Get().helpers; }
+
+	void Run(int a_count, const std::function<void(int)>& a_work)
+	{
+		auto& p = Get();
+		if (a_count < 8 || p.helpers == 0) {
+			for (int i = 0; i < a_count; ++i) {
+				a_work(i);
+			}
+			return;
+		}
+		{
+			const std::scoped_lock hold(p.lock);
+			p.work = &a_work;
+			p.count = a_count;
+			p.next = 0;
+			p.done = 0;
+			++p.round;
+		}
+		p.wake.notify_all();
+		p.Take(a_work, a_count);
+		// Everything has been handed out. Wait for the pieces the helpers are still busy with, and
+		// for them to leave, so none can touch the next round.
+		for (;;) {
+			if (p.done.load(std::memory_order_acquire) == a_count) {
+				const std::scoped_lock hold(p.lock);
+				if (p.inside == 0) {
+					p.work = nullptr;
+					return;
+				}
+			}
+			std::this_thread::yield();
+		}
+	}
+}

@@ -3,8 +3,7 @@
 Sizes must match src/core/TubeMesh.h."""
 import math, os, struct, sys
 
-TUBES, RINGS, SIDES = 24, 65, 10
-RV = SIDES + 1
+KINDS = [(24, 65, 10), (132, 17, 8)]  # tubes, rings, sides: long, then short
 
 
 def pack(v):
@@ -14,16 +13,19 @@ def pack(v):
 def mesh():
     """Every tube starts folded up into one point: the DLL fills in the ones it uses."""
     verts, tris = bytearray(), bytearray()
-    for n in range(TUBES):
-        for i in range(RINGS):
-            for k in range(RV):
-                verts += struct.pack('<4f2e4B4B', 0, 0, 0, 0, k / SIDES, i / (RINGS - 1), 128, 128, 255, 128, 255, 128, 128, 128)
-        base = n * RINGS * RV
-        for i in range(RINGS - 1):
-            for k in range(SIDES):
-                a = base + i * RV + k
-                b, c, d = a + 1, a + RV, a + RV + 1
-                tris += struct.pack('<6H', a, b, c, b, d, c)
+    first = 0
+    for tubes, rings, sides in KINDS:
+        rv = sides + 1
+        for n in range(tubes):
+            for i in range(rings):
+                for k in range(rv):
+                    verts += struct.pack('<4f2e4B4B', 0, 0, 0, 0, k / sides, i / (rings - 1), 128, 128, 255, 128, 255, 128, 128, 128)
+            for i in range(rings - 1):
+                for k in range(sides):
+                    a = first + i * rv + k
+                    b, c, d = a + 1, a + rv, a + rv + 1
+                    tris += struct.pack('<6H', a, b, c, b, d, c)
+            first += rings * rv
     return bytes(verts), bytes(tris)
 
 
@@ -34,7 +36,7 @@ def nif(path):
     av = lambda name: struct.pack('<iIiI', name, 0, -1, 0x8000E) + ident + struct.pack('<i', -1)
     root = av(0) + struct.pack('<IiI', 1, 1, 0)
     desc = 7 | (4 << 8) | (5 << 16) | (6 << 20) | (0x1B << 44)
-    nv = TUBES * RINGS * RV
+    nv = sum(t * r * (s + 1) for t, r, s in KINDS)
     shape = av(1) + struct.pack('<4f', 0, 0, 64, 260.0) + struct.pack('<iii', -1, 2, -1)
     shape += struct.pack('<QHHI', desc, len(tris) // 6, nv, len(verts) + len(tris)) + verts + tris + struct.pack('<I', 0)
     # type 1 (reflections), specular + reflections + shadows + own emit + remappable + z test / z write + envmap light fade

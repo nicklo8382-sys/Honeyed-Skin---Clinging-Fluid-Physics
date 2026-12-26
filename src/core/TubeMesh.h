@@ -10,12 +10,20 @@
 // The layout must match tools/make_test_mesh.py.
 namespace hs
 {
-	inline constexpr std::uint32_t kTubes = 24;  // a strand, plus the pieces it breaks into
-	inline constexpr std::uint32_t kRings = 65;
-	inline constexpr std::uint32_t kSides = 10;
-	inline constexpr std::uint32_t kRingVerts = kSides + 1;  // the last repeats the first, for the texture seam
-	inline constexpr std::uint32_t kTubeVerts = kRings * kRingVerts;
-	inline constexpr std::uint32_t kVerts = kTubes * kTubeVerts;
+	// Long tubes for strands, short ones for drops and small pieces.
+	struct TubeKind
+	{
+		std::uint32_t tubes, rings, sides, cap;  // cap: rings spent on each rounded end
+
+		constexpr std::uint32_t RingVerts() const { return sides + 1; }  // the last repeats the first, for the texture seam
+		constexpr std::uint32_t TubeVerts() const { return rings * RingVerts(); }
+		constexpr std::uint32_t Verts() const { return tubes * TubeVerts(); }
+		constexpr std::uint32_t Triangles() const { return tubes * (rings - 1) * sides * 2; }
+	};
+	inline constexpr TubeKind      kLong{ 24, 65, 10, 6 };
+	inline constexpr TubeKind      kShort{ 132, 17, 8, 4 };
+	inline constexpr std::uint32_t kVerts = kLong.Verts() + kShort.Verts();  // long ones first
+	static_assert(kVerts < 65536 && kLong.Triangles() + kShort.Triangles() < 65536);  // the game's limits
 
 	struct Vertex  // the game's static mesh layout, 28 bytes
 	{
@@ -29,12 +37,12 @@ namespace hs
 	};
 	static_assert(sizeof(Vertex) == 28);
 
-	// Fills one tube (kTubeVerts vertices) from a strand's points and the radius at each.
-	// Both ends are rounded.
-	void BuildTube(Vertex* a_out, std::span<const Vec3> a_points, std::span<const float> a_radii);
+	// Fills one tube from a strand's points and the radius at each. Both ends are rounded.
+	// a_press: for each point, the direction away from the skin times how far it has flattened (0..1).
+	void BuildTube(const TubeKind& a_kind, Vertex* a_out, std::span<const Vec3> a_points, std::span<const float> a_radii, std::span<const Vec3> a_press = {});
 
 	// A tube nobody can see.
-	void HideTube(Vertex* a_out);
+	void HideTube(const TubeKind& a_kind, Vertex* a_out);
 
 	// The radius at each point of a strand, from the segments either side.
 	void PointRadii(const Thread& a_t, std::vector<float>& a_out);
