@@ -157,7 +157,10 @@ namespace hs
 			} else if (set.kind == TestKind::kDrop) {
 				// Thrown along with the hand, or a moving one is missed.
 				const float l = Length(handSpeed);
-				fall(place.hand, place.handWay * 0.6f + handSpeed * (std::min)(1.0f, 4 / (std::max)(1e-6f, l)));
+				const float size = std::cbrt(volume * 0.239f);
+				float       to = bodies.March(handStart, place.handWay, 0.3f);
+				to = to < 0 ? 0.08f : to;
+				fall(handStart + place.handWay * (to - size - set.handGap), place.handWay * 0.6f + handSpeed * (std::min)(1.0f, 10 / (std::max)(1e-6f, l)));
 			} else {
 				const float turn = 2 * kPi * Random(), far_ = 0.5f * set.rainWidth * std::sqrt(Random());
 				Vec3        p{ place.middle.x + std::cos(turn) * far_, place.middle.y + std::sin(turn) * far_, place.above.z };
@@ -323,6 +326,7 @@ namespace hs
 			vb = (b - points[1]) * (1 / real);
 		}
 		handSpeed = known && !jumped ? (place.hand - handBefore) * (1 / real) : Vec3{};
+		handStart = place.hand - handSpeed * real;  // where it was when this frame began
 		handBefore = place.hand;
 		points[0] = a;
 		points[1] = b;
@@ -355,20 +359,21 @@ namespace hs
 		const Vec3  to[2] = { a, SecondEnd(set, a, b, place.forward, time + dt) };
 		const int   steps = (std::max)(1, static_cast<int>(std::ceil(dt / kStep - 0.01f)));
 		const float h = dt / static_cast<float>(steps);
+		if (body) {
+			bodies.Begin(figure, pieces, set.kind == TestKind::kDrop ? &handStart : nullptr, dt);
+		} else {
+			bodies.Clear();
+		}
 		AimJets(set, place, dt);
 		Pour(set, place, dt);
 		if (body && !pieces.empty()) {
 			// How much of his movement this step can really show: all of it, unless the frame took too
 			// long, time runs slowly for the liquid, or he moves faster than anything should be thrown.
-			float quickest = 0;
-			for (const auto& x : shapes) {
-				quickest = (std::max)(quickest, Length(x.now.ToWorld(x.form->centre) - x.before.ToWorld(x.form->centre)));
-			}
-			const float keep = (std::min)({ 1.0f, dt * (std::max)(0.01f, slowMotion) / real, kQuickest * dt / (std::max)(1e-6f, quickest) });
+			const float keep = (std::min)({ 1.0f, dt * (std::max)(0.01f, slowMotion) / real, kQuickest * dt / (std::max)(1e-6f, bodies.Quickest()) });
 			if (keep < 0.999f) {
 				for (auto& t : pieces) {
 					if (t.Touching()) {
-						Bodies::Ride(t, shapes, 1 - keep);
+						bodies.Ride(t, 1 - keep);
 					} else if (t.held[0] && !t.feeding && t.source >= 0 && t.source < static_cast<int>(jets.size())) {
 						const auto& j = jets[static_cast<std::size_t>(t.source)];
 						for (auto& p : t.pos) {
@@ -376,15 +381,13 @@ namespace hs
 						}
 					}
 				}
-				for (auto& x : shapes) {
-					x.before = Blend(x.before, x.now, 1 - keep);
-				}
+				bodies.Skip(1 - keep);
 				for (auto& j : jets) {
 					j.posBefore += (j.pos - j.posBefore) * (1 - keep);
 				}
 			}
 		}
-		bodies.Set(body ? shapes : std::vector<Shape>{}, steps);
+		bodies.Cut(steps);
 
 		struct Result
 		{
@@ -401,6 +404,7 @@ namespace hs
 			auto&                                 r = results[static_cast<std::size_t>(a_index)];
 			static thread_local std::vector<Vec3> before;
 			const Jet*                            jet = t.source >= 0 && t.source < static_cast<int>(jets.size()) ? &jets[static_cast<std::size_t>(t.source)] : nullptr;
+			bodies.Look(t, dt);
 			for (int i = 0; i < steps; ++i) {
 				const float f = static_cast<float>(i + 1) / static_cast<float>(steps);
 				Vec3        now[2] = { from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f };

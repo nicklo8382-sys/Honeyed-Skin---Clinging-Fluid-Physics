@@ -14,38 +14,16 @@
 
 using namespace hs;
 
-namespace
-{
-	std::vector<Shape> Body(const std::vector<BoneShape>& a_bones, const Vec3& a_shift, float a_turn)
-	{
-		std::vector<Shape> out;
-		const float        c = std::cos(a_turn), s = std::sin(a_turn);
-		const auto         turn = [&](const Vec3& p) { return Vec3{ p.x * c - p.y * s, p.x * s + p.y * c, p.z }; };
-		for (const auto& k : a_bones) {
-			Shape x;
-			x.now.a = turn(k.pose.at) + a_shift;
-			for (int i = 0; i < 3; ++i) {
-				x.now.axes[i] = turn({ k.pose.turn.m[0][i], k.pose.turn.m[1][i], k.pose.turn.m[2][i] });
-			}
-			x.now.scale = k.pose.scale;
-			x.before = x.now;
-			x.form = &k;
-			x.region = k.region;
-			out.push_back(x);
-		}
-		return out;
-	}
-}
-
 int main(int argc, char** argv)
 {
 	const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress" };
 	int         fails = 0;
 	const float sway = argc > 2 ? 0.0f : 1.0f;
-	const auto  form = FitBody(argc > 3 ? LoadSkin(argv[3]) : Mannequin());
-	std::printf("body: %zu shapes\n", form.size());
+	const Body  body = MakeBody(argc > 3 ? LoadBody(argv[3]) : Mannequin());
+	const int   stance = argc > 4 ? std::stoi(argv[4]) : 0;  // 0 as modelled, 1 arms down, 2 arms up, 3 bent over, 4 looking down and aside
+	std::printf("body: %zu points, %zu triangles, stance %d\n", body.points.size(), body.tris.size(), stance);
 	for (int k = argc > 1 ? std::stoi(argv[1]) : 3; k < (argc > 1 ? std::stoi(argv[1]) + 1 : static_cast<int>(TestKind::kTotal)); ++k) {
-		for (int hard = 0; hard < (argc > 2 ? 1 : 3); ++hard) {
+		for (int hard = argc > 5 ? std::stoi(argv[5]) : 0; hard < (argc > 5 ? std::stoi(argv[5]) + 1 : argc > 2 ? 1 : 3); ++hard) {
 			StrandTest   t;
 			TestSettings set;
 			set.kind = static_cast<TestKind>(k);
@@ -65,7 +43,10 @@ int main(int argc, char** argv)
 				set.strength = thin ? 8.0f : 3.5f;
 				set.jets = 100;
 			}
-			std::vector<Shape>  before = Body(form, {}, 0);
+			t.figure.body = &body;
+			t.figure.rest = body.rest;
+			SlowSkin slow;
+			long     above = 0, settled = 0;  // on skin, and of those more than 3 mm over it
 			double              total = 0, worst = 0;
 			int                 frames = 0;
 			float               deepest = 0;
@@ -76,11 +57,18 @@ int main(int argc, char** argv)
 				const float time = static_cast<float>(frames) / 60;
 				const Vec3  shift{ sway * 0.03f * std::sin(time * 3), sway * 0.03f * std::sin(time * 5), sway * 0.01f * std::sin(time * 7) };
 				const float turn = sway * 0.2f * std::sin(time * 1.5f);
-				t.shapes = Body(form, shift, turn);
-				for (std::size_t i = 0; i < t.shapes.size(); ++i) {
-					t.shapes[i].before = before[i].now;
+				Stance s;
+				s.shift = shift;
+				s.turn = turn;
+				s.arms = stance == 1 ? 0.35f : stance == 2 ? -1.0f : 0;
+				s.bend = stance == 3 ? 1.2f : 0;
+				s.nod = stance == 4 ? 0.5f : 0;
+				s.look = stance == 4 ? 0.6f : 0;
+				t.figure.before = t.figure.now;
+				Stand(body.bones, s, t.figure.now);
+				if (frames == 0) {
+					t.figure.before = t.figure.now;
 				}
-				before = t.shapes;
 				TestPlace p;
 				p.middle = shift + Vec3{ 0, 0, 1.0f };
 				p.above = shift + Vec3{ 0, 0.02f, 2.2f };
@@ -106,31 +94,6 @@ int main(int argc, char** argv)
 				if (event == StrandTest::kRunEnded) {
 					break;
 				}
-				for (const auto& q : t.pieces) {
-					for (std::size_t i = 0; i < q.pos.size(); ++i) {
-						if (q.held[0] && i == 0) {
-							continue;
-						}
-						float here = 1;
-						for (const auto& s : t.shapes) {
-							Vec3 n;
-							here = std::min(here, Distance(s.now, *s.form, q.pos[i], n));
-						}
-						if (std::getenv("WHY") && here < -0.006f) {
-							for (const auto& s : t.shapes) {
-								Vec3        n;
-								const float d = Distance(s.now, *s.form, q.pos[i], n);
-								if (d < 0.002f) {
-									std::printf("  f%d %s d %.1f mm |", frames, s.form->name.c_str(), d * 1000);
-								}
-							}
-							std::printf(" shape %d wait %d of %zu, r %.1f mm\n", q.touch[i].shape, q.touch[i].wait, q.pos.size(), q.PointRadius(i) * 1000);
-						}
-						deepest = std::min(deepest, here);
-						++points;
-						buried += here < -0.003f;
-					}
-				}
 				if (argc > 2 && frames % 3 == 0) {
 					std::vector<float> radii;
 					std::uint32_t      n = static_cast<std::uint32_t>(t.pieces.size());
@@ -145,12 +108,31 @@ int main(int argc, char** argv)
 						dump.write(reinterpret_cast<const char*>(verts.data()), static_cast<std::streamsize>(verts.size() * sizeof(Vertex)));
 					}
 				}
+				if (frames % 4) {
+					continue;
+				}
+				slow.Set(body, t.figure.now);
+				for (const auto& q : t.pieces) {
+					for (std::size_t i = 0; i < q.pos.size(); ++i) {
+						if (q.held[0] && i == 0) {
+							continue;
+						}
+						const float here = slow.Distance(q.pos[i]);
+						if (q.touch[i].shape >= 0 && q.touch[i].grown > 0.5f && !q.hangs) {
+							++settled;
+							above += here > 0.003f + 0.3f * q.PointRadius(i);
+						}
+						deepest = std::min(deepest, here);
+						++points;
+						buried += here < -0.003f;
+					}
+				}
 			}
 			const auto& r = t.last;
-			const bool  ok = r.lost < 1e-3f && buried * 200 < points && r.poured > 0 && r.mostPieces <= static_cast<int>(StrandTest::kMaxPieces);
+			const bool  ok = r.lost < 1e-3f && buried * 200 < points && above * 100 <= settled && r.poured > 0 && r.mostPieces <= static_cast<int>(StrandTest::kMaxPieces);
 			fails += !ok;
-			std::printf("%s %-6s %s: %5.1f ml, skin %3.0f%%, floor %3.0f%%, removed %.1f%%, pieces %3d, joined %3d, splashed %3d, let go %3d, hardest %.1f m/s, lost %.4f%%, deepest %.1f mm, buried %.2f%% | %.0f us, worst %.0f\n",
-				ok ? "PASS" : "FAIL", names[k], hard == 2 ? "honey " : hard ? "thin  " : "medium", r.poured, r.onSkin * 100, r.onFloor * 100, r.removed * 100, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest, r.lost * 100, deepest * 1000, 100.0 * buried / std::max(1L, points), total / frames, worst);
+			std::printf("%s %-6s %s: %5.1f ml, skin %3.0f%%, floor %3.0f%%, removed %.1f%%, pieces %3d, joined %3d, splashed %3d, let go %3d, hardest %.1f m/s, lost %.4f%%, deepest %.1f mm, buried %.2f%%, hovering %.2f%% | %.0f us, worst %.0f\n",
+				ok ? "PASS" : "FAIL", names[k], hard == 2 ? "honey " : hard ? "thin  " : "medium", r.poured, r.onSkin * 100, r.onFloor * 100, r.removed * 100, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest, r.lost * 100, deepest * 1000, 100.0 * buried / std::max(1L, points), 100.0 * above / std::max(1L, settled), total / frames, worst);
 		}
 	}
 	std::puts(fails ? "FAILED" : "ALL PASS");

@@ -23,3 +23,10 @@ Every test repeats by itself, is measured, and writes one line per run to the lo
 Numbers logged per run: time and length at the first snap, breaks, most pieces at once,
 biggest loose piece as a share of all liquid, liquid lost (must stay 0). On a body also: share on
 skin and on the ground, pieces joined, splashed and let go, hardest hit, and what the run cost a frame.
+
+## Offline check
+
+`tests/body_test.cpp` runs the bench against a body in five stances (as modelled, arms down, arms up,
+bent over, head turned) and compares every point of liquid with the real skin, worked out separately.
+It fails if liquid sinks in (over 3 mm, 0.5% of points) or rests in the air (1% of points).
+Run it with helper threads at least once: with a single core some faults can't show.

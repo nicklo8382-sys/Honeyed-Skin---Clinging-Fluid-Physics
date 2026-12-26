@@ -2,11 +2,13 @@
 
 #include "core/Contact.h"
 
+#include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
-// A body to touch, made from whatever body is really there: every bone gets a rounded shape that
-// follows the skin attached to it. No Skyrim code here. Units: metres.
+// A body to touch: the real skin, triangle by triangle, bent by the bones just as the game bends it.
+// Only the parts with liquid close by are worked out. No Skyrim code here. Units: metres.
 namespace hs
 {
 	struct Mat3
@@ -29,49 +31,79 @@ namespace hs
 
 	Region RegionOf(const std::string& a_bone);
 
-	struct BoneShape
+	// What the body is made from. Points are in the mesh's own space.
+	struct BodySource
 	{
-		std::string name;
-		Region      region = Region::kTorso;
-		Vec3        centre, axis, side, other;  // in the bone's own space
-		float       from = 0, to = 0;           // ends along the axis
-		float       reach = 0;                  // of a ball around the centre that holds all of it
-		int                rows = 0, turns = 0;     // as fine as the skin points allow: a face needs more than a thigh
-		std::vector<float> radius;                  // rows x turns
-		BonePose    pose;                       // in the pose the body was modelled in
-
-		void  Cell(const Vec3& a_local, int& a_row, int& a_turn) const;
-		// Distance from a point in the bone's space to the surface: below 0 is inside.
-		float Distance(const Vec3& a_local, Vec3* a_normal = nullptr) const;
+		struct Bone
+		{
+			std::string name;
+			BonePose    rest;  // in the pose the body was modelled in
+		};
+		struct Link  // one bone as one mesh sees it
+		{
+			std::uint32_t bone = 0;
+			BonePose      toBone;  // from the mesh's space to the bone's
+		};
+		struct Mesh
+		{
+			std::vector<Vec3>                         points;
+			std::vector<std::array<std::uint16_t, 4>> link;    // into links
+			std::vector<std::array<float, 4>>         weight;  // all 0: a point that is not used
+			std::vector<std::uint32_t>                tris;
+		};
+		std::vector<Bone> bones;
+		std::vector<Link> links;
+		std::vector<Mesh> meshes;
 	};
 
-	// Builds a shape from the skin points of one bone (in the bone's space). False if there are too few.
-	bool FitBone(BoneShape& a_out, const std::vector<Vec3>& a_points);
-
-	// Skin points of one bone and where that bone is in the pose the body was modelled in.
-	struct BoneSkin
+	struct Body
 	{
-		std::string       name;
-		BonePose          rest;
-		std::vector<Vec3> points;  // in the bone's space
+		struct Point
+		{
+			Vec3                         normal;  // in the mesh's space, away from the skin
+			std::array<std::uint16_t, 4> link{};
+			std::array<float, 4>         weight{};
+			std::uint32_t                mesh = 0, index = 0;  // where it came from
+			bool                         edge = false;         // at an open edge of the skin
+		};
+		struct Tri
+		{
+			std::uint32_t p[3]{};
+			std::uint32_t group = 0;
+			Region        region = Region::kTorso;
+		};
+		struct Patch  // a few points that lie together: searched as one
+		{
+			std::uint32_t first = 0, last = 0;
+			float         span = 0;  // the longest side of the triangles at its points
+		};
+		struct Group  // a few fingers' breadth of skin: bent as one
+		{
+			std::uint32_t                             firstPatch = 0, lastPatch = 0;
+			std::uint32_t                             first = 0, last = 0;  // points
+			std::vector<std::array<std::uint32_t, 2>> beyond;  // points of other groups that its triangles use, and those groups
+			struct Ball
+			{
+				std::uint32_t link = 0;
+				Vec3          c;  // in the mesh's space
+				float         r = 0;
+			};
+			std::vector<Ball> balls;  // one for each bone that moves it
+		};
+		std::vector<BodySource::Bone> bones;
+		std::vector<BodySource::Link> links;
+		std::vector<Point>            points;
+		std::vector<Vec3>             rest;  // where each point is in its mesh
+		std::vector<Tri>              tris;
+		std::vector<std::uint32_t>    around, aroundAt;  // the triangles at each point
+		std::vector<Patch>            patches;
+		std::vector<Group>            groups;
+		std::size_t                   hidden = 0;   // triangles left out: under another layer
 	};
 
-	// Fits every bone, then trims shapes that bulge out over their neighbours' real skin.
-	std::vector<BoneShape> FitBody(const std::vector<BoneSkin>& a_skin);
+	// Joins seams, leaves out skin that lies under another layer and sorts the rest into patches.
+	Body MakeBody(const BodySource& a_source);
 
-	struct SkinHit
-	{
-		int   bone = -1;
-		float distance = 1e9f;
-		Vec3  normal;    // away from the skin
-	};
-
-	struct BoneSet
-	{
-		std::vector<BoneShape> bones;
-		std::vector<Vec3>      centres;  // where each shape is now
-
-		void    Settle();  // call once the poses are set
-		// The nearest skin to a point, if it is nearer than a_within.
-		SkinHit Nearest(const Vec3& a_point, float a_within) const;	};
+	// The closest spot of a triangle to a point; a_w: how much of each corner.
+	Vec3 ClosestOn(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c, float (&a_w)[3]);
 }

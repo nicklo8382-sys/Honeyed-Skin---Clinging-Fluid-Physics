@@ -46,7 +46,7 @@ namespace hs::Menu
 		constexpr unsigned kDrops = Bit(TestKind::kDrop) | Bit(TestKind::kFive) | Bit(TestKind::kRain);
 		constexpr unsigned kJets = Bit(TestKind::kFace) | Bit(TestKind::kShaft) | Bit(TestKind::kStress);
 
-		std::array<Slider, 28> Sliders(Settings& s)
+		std::array<Slider, 29> Sliders(Settings& s)
 		{
 			auto& t = s.test;
 			auto& f = t.fluid;
@@ -58,6 +58,7 @@ namespace hs::Menu
 				{ "JetDistance", "Distance from the face", "%.0f cm", 10.0f, 150.0f, 0, 100.0f, &t.jetDistance, Bit(TestKind::kFace) },
 				{ "JetAngle", "Angle (below 0 comes from underneath)", "%.0f degrees", -80.0f, 80.0f, 0, 1.0f, &t.jetAngle, Bit(TestKind::kFace) },
 				{ "DropSize", "Size of a drop", "%.2f ml", 0.05f, 5.0f, 32, 1.0f, &t.dropSize, kDrops },
+				{ "HandGap", "Distance from the hand (0 touches the skin)", "%.1f cm", 0.0f, 15.0f, 0, 100.0f, &t.handGap, Bit(TestKind::kDrop) },
 				{ "DropRate", "Drops a second (the row of five falls at a quarter of this)", "%.1f", 0.4f, 60.0f, 32, 1.0f, &t.dropRate, Bit(TestKind::kFive) | Bit(TestKind::kRain) },
 				{ "RainWidth", "Width of the rain", "%.0f cm", 10.0f, 200.0f, 0, 100.0f, &t.rainWidth, Bit(TestKind::kRain) },
 				{ "Amount", "Liquid in the strand", "%.1f ml", 0.5f, 50.0f, 32, 1.0f, &t.amount, Bit(TestKind::kPull) | Bit(TestKind::kHold) },
@@ -131,7 +132,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.3.4 - test bench. Read when the game starts and each time a save loads.\n"
+			out << "; Honeyed Skin 0.3.5 - test bench. Read when the game starts and each time a save loads.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

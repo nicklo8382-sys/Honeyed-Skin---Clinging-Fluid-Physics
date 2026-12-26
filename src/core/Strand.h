@@ -47,6 +47,8 @@ namespace hs
 	{
 		int   shape = -1;  // -1: in the air
 		int   wait = 0;    // steps before it may stick again
+		int   idle = 0;    // steps since a resting drop or point last felt for the skin around it
+		float clear = 0;   // in the air: no skin can be closer than this, less how far it has gone since
 		Vec3  local;       // in the space of the shape
 		Vec3  slide;       // speed over the skin
 		Vec3  carry;       // speed of the skin under it

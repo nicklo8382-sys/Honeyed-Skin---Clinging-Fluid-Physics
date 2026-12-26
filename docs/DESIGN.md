@@ -41,6 +41,53 @@ skin beats its hold, then runs and leaves a thin coat behind it.
 
 Regions come from bone weights and are blended, so there is no hard edge.
 
+## What real liquid does on a face and neck
+Seen in six reference clips of water (26 Dec 2026). The film has to show these:
+
+1. **It joins.** Streams that meet become one wider stream, never two lines crossing.
+2. **It keeps to a wet path.** New liquid follows the route already wet, so a few channels carry most
+   of it. Wet skin must resist creep less than dry skin.
+3. **The body picks the path.** Beside the nose, round the corner of the mouth, along the jaw, down the
+   hollows of the neck. Thicker liquid collects in creases.
+4. **It is flat with a rounded edge**, wide where it is slow and narrow where it is steep. Never a tube.
+5. **Channels bend** gently instead of running dead straight.
+6. **It leaves from edges:** jaw, chin, nose tip, the ends of a moustache. A string first, then drops.
+7. **It leaves things behind:** a wet shine, and beads that stay where they are.
+
+Thick liquid differs: slower, wider and thicker, hardly any spray, and much more is left behind.
+
+## What honey does
+Seen in eleven reference clips (26 Dec 2026), two of them honey on a face.
+
+1. **A sheet, not lines.** It covers whole cheeks and stays smooth, with a thicker rounded rim at the front.
+2. **Bare islands stay bare.** The nose tip and lips stick out, so it parts and goes round them.
+3. **Creases fill first:** the corner of the eye, beside the nose, inside the ear.
+4. **It leaves from a few low points** (earlobe, jaw) as two to four strings side by side, which can join.
+5. **A string is wide where it starts** and tapers smoothly to an even thread.
+6. **A drip:** the bead swells, sags, draws a neck, falls; then the thread thins, breaks and the stump is
+   drawn back up into a new bead. The next one starts from the same place.
+7. **It folds and coils where it lands** in a pile, which slowly sinks flat.
+8. **See-through:** thin parts are pale, thick parts dark, with sharp bright highlights.
+
+## One physics, many liquids
+The code knows no particular liquid. A liquid is a small text file of numbers, so anyone can add one
+without touching the code. No rule may ever test which liquid it is dealing with.
+
+**The same for every liquid (rules):** nothing is lost; streams that meet join; it runs downhill along
+the real skin; creases collect it; a wet path is easier than a dry one; it leaves from edges; a string
+thins, then snaps; movement flings only what the region allows.
+
+**Different for each liquid (numbers):** thickness, thinning when stretched, spring, stringiness (snap
+width), surface tension, cling, creep, splatter, coat left behind, drying time and what it dries to
+(gone, a stain, a crust); colour, see-through, shine, glow.
+
+**Two liquids that meet** still join. Every number, colour included, blends by how much there is of
+each, so no pair needs a rule of its own. Each film point and strand therefore carries its own mix.
+
+**Who has which:** built-in default, then body type, then race, then a single actor. A file can name a
+liquid for each use, so one race may differ from another in one liquid and share the rest. Liquids from
+other mods are asked for by name.
+
 ## Settings (from stage 5)
 Order of use: built-in defaults, then the body type, then a race override.
 

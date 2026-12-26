@@ -61,7 +61,6 @@ namespace hs::DrawTest
 		StrandTest          g_test;
 		RE::NiPoint3        g_origin;         // the strand's own zero, in the world
 		std::uint32_t       g_shownLong = kLong.tubes, g_shownShort = kShort.tubes;  // tubes the graphics card still shows
-		std::uint32_t       g_bodySerial = 0;
 		// Looking a bone up by name searches his whole skeleton, so each is looked up once a body.
 		std::vector<std::pair<const char*, RE::NiPointer<RE::NiAVObject>>> g_bones;
 		std::shared_ptr<const BodyReader::Ready> g_body;
@@ -107,35 +106,39 @@ namespace hs::DrawTest
 			return { d.x, d.y, d.z };
 		}
 
-		// The body's shapes, where his bones are now. False while there is no body yet.
+		// His body, where its bones are now. False while there is no body yet.
 		bool PlaceBody()
 		{
 			auto latest = BodyReader::Latest();
 			if (!latest) {
 				return false;
 			}
+			auto&      figure = g_test.figure;
 			const bool fresh = !g_body || g_body->serial != latest->serial;
 			if (fresh) {
+				g_test.Restart();
 				g_body = latest;
 				g_bones.clear();
-				g_bodySerial = latest->serial;
-				g_test.shapes.assign(latest->forms.size(), {});
-				g_test.Restart();
+				figure.body = &g_body->body;
+				figure.rest = g_body->body.rest;
+				figure.now.assign(g_body->nodes.size(), {});
 			}
-			for (std::size_t i = 0; i < g_body->forms.size(); ++i) {
-				auto&       shape = g_test.shapes[i];
+			figure.before = figure.now;
+			for (std::size_t i = 0; i < g_body->nodes.size(); ++i) {
 				const auto& world = g_body->nodes[i]->world;
-				Pose        pose;
-				pose.a = FromWorld(world.translate);
-				pose.scale = world.scale;
-				for (int k = 0; k < 3; ++k) {
-					pose.axes[k] = { world.rotate.entry[0][k], world.rotate.entry[1][k], world.rotate.entry[2][k] };
+				auto&       bone = figure.now[i];
+				bone.at = FromWorld(world.translate);
+				bone.scale = world.scale;
+				for (int j = 0; j < 3; ++j) {
+					for (int k = 0; k < 3; ++k) {
+						bone.turn.m[j][k] = world.rotate.entry[j][k];
+					}
 				}
-				shape.form = &g_body->forms[i];
-				shape.region = shape.form->region;
-				shape.before = fresh || g_test.pieces.empty() ? pose : shape.now;
-				shape.now = pose;
 			}
+			if (fresh || g_test.pieces.empty()) {
+				figure.before = figure.now;
+			}
+			BodyReader::FollowFaces(*g_body, figure.rest);
 			return true;
 		}
 
@@ -188,7 +191,7 @@ namespace hs::DrawTest
 			away = reach_ > 1.0f ? away / reach_ : front;
 			away.z = 0.6f;
 			away /= away.Length();
-			p.hand = FromWorld(hand + away * 6.0f);
+			p.hand = FromWorld(hand + away * 12.0f);
 			p.handWay = { -away.x, -away.y, -away.z };
 			const auto head = at("NPC Head [Head]", base + RE::NiPoint3{ 0, 0, 120 });
 			const auto neck = at("NPC Neck [Neck]", head);
@@ -256,7 +259,7 @@ namespace hs::DrawTest
 			}
 			line += std::format(", {:.2f}% lost", r.lost * 100.0f);
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, g_runFrames));
-			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us", g_runUs / n, g_runWorst, 100.0 * g_runOver / n);
+			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us, {} points of skin in use", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_test.Skin().BentPoints());
 			Menu::SetStatus("Last run - " + line + "\n" + cost);
 			g_runUs = g_runWorst = 0.0;
 			g_runFrames = g_runOver = 0;
@@ -283,9 +286,6 @@ namespace hs::DrawTest
 			if (root->world.translate.GetDistance(g_origin) > 2000.0f) {
 				g_test.Restart();
 				g_origin = root->world.translate;
-				for (auto& s : g_test.shapes) {
-					s.now = {};
-				}
 				g_test.pieces.clear();
 			}
 			if (UsesBody(a_set.test.kind) && !PlaceBody()) {

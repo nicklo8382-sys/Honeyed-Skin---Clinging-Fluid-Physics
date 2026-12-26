@@ -2,30 +2,43 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
+#include <numeric>
 #include <unordered_map>
 
 namespace hs
 {
 	namespace
 	{
-		constexpr float kPi = 3.14159265f;
+		constexpr std::uint32_t kPatch = 16, kGroup = 192;  // points at most
 
-		Vec3 Unit(const Vec3& a)
+		float Part(const Vec3& v, int a) { return a == 0 ? v.x : a == 1 ? v.y : v.z; }
+
+		std::int64_t Cell(const Vec3& p, float a_size)
 		{
-			const float l = Length(a);
-			return l > 1e-9f ? a * (1 / l) : Vec3{ 0, 0, 1 };
+			const auto c = [&](float v) { return static_cast<std::int64_t>(std::floor(v / a_size)) & 0x1FFFFF; };
+			return (c(p.x) << 42) | (c(p.y) << 21) | c(p.z);
 		}
 
-		// Fast enough for thousands of calls a frame; off by less than half a degree.
-		float Angle(float y, float x)
+		// Sorts a run of points so that halves lie apart, again and again, until each part is small.
+		void Split(std::vector<std::uint32_t>& a_order, const std::vector<Vec3>& a_at, std::uint32_t a_first, std::uint32_t a_last, std::uint32_t a_most, std::vector<Body::Patch>& a_out)
 		{
-			const float ax = std::abs(x), ay = std::abs(y);
-			const float a = (std::min)(ax, ay) / ((std::max)(ax, ay) + 1e-12f);
-			float       r = a * (kPi / 4 + 0.273f * (1 - a));
-			r = ay > ax ? kPi / 2 - r : r;
-			r = x < 0 ? kPi - r : r;
-			return y < 0 ? -r : r;
+			if (a_last - a_first <= a_most) {
+				a_out.push_back({ a_first, a_last, 0 });
+				return;
+			}
+			Vec3 lo{ 1e9f, 1e9f, 1e9f }, hi{ -1e9f, -1e9f, -1e9f };
+			for (auto i = a_first; i < a_last; ++i) {
+				const Vec3& p = a_at[a_order[i]];
+				lo = { (std::min)(lo.x, p.x), (std::min)(lo.y, p.y), (std::min)(lo.z, p.z) };
+				hi = { (std::max)(hi.x, p.x), (std::max)(hi.y, p.y), (std::max)(hi.z, p.z) };
+			}
+			const Vec3 size = hi - lo;
+			const int  axis = size.x > size.y && size.x > size.z ? 0 : size.y > size.z ? 1 : 2;
+			const auto middle = a_first + (a_last - a_first) / 2;
+			std::nth_element(a_order.begin() + a_first, a_order.begin() + middle, a_order.begin() + a_last,
+				[&](std::uint32_t a, std::uint32_t b) { return Part(a_at[a], axis) < Part(a_at[b], axis); });
+			Split(a_order, a_at, a_first, middle, a_most, a_out);
+			Split(a_order, a_at, middle, a_last, a_most, a_out);
 		}
 	}
 
@@ -60,378 +73,305 @@ namespace hs
 		return Region::kTorso;
 	}
 
-	bool FitBone(BoneShape& s, const std::vector<Vec3>& pts)
+	Vec3 ClosestOn(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c, float (&w)[3])
 	{
-		if (pts.size() < 12) {
-			return false;
-		}
-		Vec3 mean;
-		for (const auto& p : pts) {
-			mean += p;
-		}
-		mean = mean * (1.0f / pts.size());
-		// The longest direction becomes the axis.
-		float c[3][3]{};
-		for (const auto& p : pts) {
-			const Vec3  d = p - mean;
-			const float v[3] = { d.x, d.y, d.z };
-			for (int i = 0; i < 3; ++i) {
-				for (int j = 0; j < 3; ++j) {
-					c[i][j] += v[i] * v[j];
-				}
-			}
-		}
-		Vec3 axis{ 0.41f, 0.53f, 0.74f };
-		for (int i = 0; i < 60; ++i) {
-			axis = Unit({ c[0][0] * axis.x + c[0][1] * axis.y + c[0][2] * axis.z, c[1][0] * axis.x + c[1][1] * axis.y + c[1][2] * axis.z, c[2][0] * axis.x + c[2][1] * axis.y + c[2][2] * axis.z });
-		}
-		s.axis = axis;
-		s.side = Unit(std::abs(axis.x) < 0.7f ? Cross(axis, { 1, 0, 0 }) : Cross(axis, { 0, 1, 0 }));
-		s.other = Cross(axis, s.side);
-
-		s.from = 1e9f;
-		s.to = -1e9f;
-		float a0 = 1e9f, a1 = -1e9f, b0 = 1e9f, b1 = -1e9f;
-		for (const auto& p : pts) {
-			const Vec3  d = p - mean;
-			const float z = Dot(d, s.axis), a = Dot(d, s.side), b = Dot(d, s.other);
-			s.from = (std::min)(s.from, z);
-			s.to = (std::max)(s.to, z);
-			a0 = (std::min)(a0, a);
-			a1 = (std::max)(a1, a);
-			b0 = (std::min)(b0, b);
-			b1 = (std::max)(b1, b);
-		}
-		// The middle of the box, not the mean, which leans towards finely modelled parts.
-		s.centre = mean + s.side * (0.5f * (a0 + a1)) + s.other * (0.5f * (b0 + b1));
-		if (s.to - s.from < 1e-4f) {
-			return false;
-		}
-
-		// Cells of about a centimetre, but never more of them than there are points to fill them.
-		constexpr float cell = 0.011f;
-		const float     wide = 0.5f * (std::max)(a1 - a0, b1 - b0);
-		float           rows = std::clamp((s.to - s.from) / cell, 6.0f, 32.0f);
-		float           turns = std::clamp(2 * kPi * wide / cell, 10.0f, 48.0f);
-		if (const float few = static_cast<float>(pts.size()) / (1.5f * rows * turns); few < 1) {
-			rows *= std::sqrt(few);
-			turns *= std::sqrt(few);
-		}
-		s.rows = (std::max)(4, static_cast<int>(rows));
-		s.turns = (std::max)(8, static_cast<int>(turns));
-		const auto cells = static_cast<std::size_t>(s.rows * s.turns);
-		const auto at = [&](int i, int k) { return static_cast<std::size_t>(i * s.turns + k); };
-
-		// The skin's average distance from the axis in every cell, the outermost part of it.
-		std::vector<float> outermost(cells, 0.0f);
-		for (const auto& p : pts) {
-			const Vec3  d = p - s.centre;
-			const float z = Dot(d, s.axis), a = Dot(d, s.side), b = Dot(d, s.other);
-			const int   i = std::clamp(static_cast<int>((z - s.from) / (s.to - s.from) * s.rows), 0, s.rows - 1);
-			const int   k = static_cast<int>((Angle(b, a) + kPi) / (2 * kPi) * s.turns) % s.turns;
-			outermost[at(i, k)] = (std::max)(outermost[at(i, k)], std::sqrt(a * a + b * b));
-		}
-		std::vector<float> sum(cells, 0.0f);
-		std::vector<int>   count(cells, 0);
-		for (const auto& p : pts) {
-			const Vec3  d = p - s.centre;
-			const float z = Dot(d, s.axis), a = Dot(d, s.side), b = Dot(d, s.other), r = std::sqrt(a * a + b * b);
-			const int   i = std::clamp(static_cast<int>((z - s.from) / (s.to - s.from) * s.rows), 0, s.rows - 1);
-			const int   k = static_cast<int>((Angle(b, a) + kPi) / (2 * kPi) * s.turns) % s.turns;
-			if (r > 0.75f * outermost[at(i, k)]) {  // leaves out linings and anything else underneath
-				sum[at(i, k)] += r;
-				++count[at(i, k)];
-			}
-		}
-		// Empty cells take the average of their neighbours, over and over until all are filled.
-		bool empty = true;
-		for (int round = 0; round < 64 && empty; ++round) {
-			empty = false;
-			std::vector<float> add(cells, 0.0f);
-			for (int i = 0; i < s.rows; ++i) {
-				for (int k = 0; k < s.turns; ++k) {
-					if (count[at(i, k)]) {
-						continue;
-					}
-					float t = 0;
-					int   n = 0;
-					const auto look = [&](int a, int b) {
-						if (a >= 0 && a < s.rows && count[at(a, (b + s.turns) % s.turns)]) {
-							const int w = (b + s.turns) % s.turns;
-							t += sum[at(a, w)] / count[at(a, w)];
-							++n;
-						}
-					};
-					look(i - 1, k);
-					look(i + 1, k);
-					look(i, k - 1);
-					look(i, k + 1);
-					if (n) {
-						add[at(i, k)] = t / n;
-					}
-					empty = true;
-				}
-			}
-			for (int i = 0; i < s.rows; ++i) {
-				for (int k = 0; k < s.turns; ++k) {
-					if (!count[at(i, k)] && add[at(i, k)] > 0) {
-						sum[at(i, k)] = add[at(i, k)];
-						count[at(i, k)] = 1;
-					}
-				}
-			}
-		}
-		s.reach = 0;
-		s.radius.resize(cells);
-		const float half = (std::max)(std::abs(s.from), std::abs(s.to));
-		for (int i = 0; i < s.rows; ++i) {
-			for (int k = 0; k < s.turns; ++k) {
-				s.radius[at(i, k)] = count[at(i, k)] ? (std::max)(0.001f, sum[at(i, k)] / count[at(i, k)]) : 0.001f;
-				s.reach = (std::max)(s.reach, std::sqrt(half * half + s.radius[at(i, k)] * s.radius[at(i, k)]));
-			}
-		}
-		return true;
-	}
-
-	float BoneShape::Distance(const Vec3& local, Vec3* normal) const
-	{
-		const Vec3  d = local - centre;
-		const float z = Dot(d, axis), a = Dot(d, side), b = Dot(d, other);
-		const float r = std::sqrt(a * a + b * b);
-		if (!(std::abs(z) + r < 1e6f)) {  // not a usable number: it touches nothing
-			if (normal) {
-				*normal = axis;
-			}
-			return 1e9f;
-		}
-		const float step = (to - from) / rows;
-
-		const float x = std::clamp((z - from) / step - 0.5f, 0.0f, static_cast<float>(rows - 1));
-		const int   i = (std::min)(static_cast<int>(x), rows - 2);
-		const float f = x - static_cast<float>(i);
-		const float y = (Angle(b, a) + kPi) / (2 * kPi) * turns - 0.5f + turns;
-		const int   k = static_cast<int>(y);
-		const float g = y - static_cast<float>(k);
-		const int   k0 = k % turns, k1 = (k + 1) % turns;
-		const float* row = radius.data() + static_cast<std::size_t>(i * turns);
-		const float  r00 = row[k0], r01 = row[k1], r10 = row[turns + k0], r11 = row[turns + k1];
-		const float low = r00 + (r01 - r00) * g, high = r10 + (r11 - r10) * g;
-		const float skin = low + (high - low) * f;
-
-		// How the radius changes along and around: tilts the surface, so distances come out right.
-		const bool  ends = z < from || z > to;
-		const float along = ends ? 0 : std::clamp((high - low) / step, -1.5f, 1.5f);
-		const float turn = ((r01 - r00) * (1 - f) + (r11 - r10) * f) * turns / (2 * kPi);
-		const float around = std::clamp(turn / (std::max)(skin, 0.002f), -1.5f, 1.5f);
-		const float tilt = 1 / std::sqrt(1 + along * along + around * around);
-
-		const Vec3 out = r > 1e-6f ? (side * a + other * b) * (1 / r) : side;
-		float      dist = (r - skin) * tilt;
-		Vec3       n = (out - axis * along - Cross(axis, out) * around) * tilt;
-		if (ends) {
-			const float past = z < from ? from - z : z - to;
-			const Vec3  cap = axis * (z < from ? -1.0f : 1.0f);
-			if (dist <= 0) {
-				dist = past;
-				n = cap;
-			} else {
-				const float whole = std::sqrt(past * past + dist * dist);
-				n = Unit(cap * past + n * dist);
-				dist = whole;
-			}
-		} else if (dist < 0) {
-			// Inside, the way out may be through an end rather than the side.
-			const float end = (std::max)(from - z, z - to);
-			if (end > dist) {
-				dist = end;
-				n = axis * (from - z > z - to ? -1.0f : 1.0f);
-			}
-		}
-		if (normal) {
-			*normal = n;
-		}
-		return dist;
-	}
-
-	void BoneShape::Cell(const Vec3& local, int& row, int& turn) const
-	{
-		const Vec3 d = local - centre;
-		row = std::clamp(static_cast<int>((Dot(d, axis) - from) / (to - from) * rows), 0, rows - 1);
-		turn = static_cast<int>((Angle(Dot(d, other), Dot(d, side)) + kPi) / (2 * kPi) * turns) % turns;
-	}
-
-	std::vector<BoneShape> FitBody(const std::vector<BoneSkin>& skin)
-	{
-		BoneSet             body;
-		std::vector<int> from;  // which entry of skin each shape came from
-		for (std::size_t i = 0; i < skin.size(); ++i) {
-			BoneShape s;
-			if (FitBone(s, skin[i].points)) {
-				s.name = skin[i].name;
-				s.region = RegionOf(s.name);
-				s.pose = skin[i].rest;
-				body.bones.push_back(std::move(s));
-				from.push_back(static_cast<int>(i));
-			}
-		}
-		body.Settle();
-
-		// Every outer skin point must lie on or outside every shape. Where one is buried, the shape
-		// over it is too fat there, usually where it has no skin of its own.
-		std::vector<Vec3> outer;
-		for (std::size_t b = 0; b < body.bones.size(); ++b) {
-			const auto&       s = body.bones[b];
-			const auto&       pts = skin[static_cast<std::size_t>(from[b])].points;
-			const std::size_t stride = (std::max<std::size_t>)(1, pts.size() / 500);
-			for (std::size_t i = 0; i < pts.size(); i += stride) {
-				if (s.Distance(pts[i]) > -0.004f) {  // deeper ones are linings, not skin
-					outer.push_back(s.pose.Out(pts[i]));
-				}
-			}
-		}
-		for (int round = 0; round < 6; ++round) {
-			for (std::size_t b = 0; b < body.bones.size(); ++b) {
-				auto& s = body.bones[b];
-				std::vector<float> sum(s.radius.size(), 0.0f);
-				std::vector<int>   count(s.radius.size(), 0);
-				for (const auto& p : outer) {
-					const Vec3  d = p - body.centres[b];
-					const float reach = s.reach * s.pose.scale;
-					if (Dot(d, d) > reach * reach) {
-						continue;
-					}
-					const Vec3  local = s.pose.In(p);
-					const float depth = -s.Distance(local);
-					if (depth <= 0.0005f) {
-						continue;
-					}
-					int row, turn;
-					s.Cell(local, row, turn);
-					const auto at = static_cast<std::size_t>(row * s.turns + turn);
-					sum[at] += depth;
-					++count[at];
-				}
-				for (std::size_t i = 0; i < count.size(); ++i) {
-					if (count[i]) {
-						s.radius[i] = (std::max)(0.001f, s.radius[i] - 1.2f * sum[i] / static_cast<float>(count[i]));
-					}
-				}
-			}
-		}
-		// The other way round: no shape may stand out over the skin where it has none of its own.
-		// There its surface is only a guess, and liquid would catch on something nobody can see.
-		struct Skin
-		{
-			Vec3 at, out;
+		const Vec3  ab = b - a, ac = c - a, ap = p - a;
+		const float d1 = Dot(ab, ap), d2 = Dot(ac, ap);
+		const auto  give = [&](float x, float y, float z) {
+			w[0] = x;
+			w[1] = y;
+			w[2] = z;
+			return a * x + b * y + c * z;
 		};
-		constexpr float                              box = 0.03f;
-		std::unordered_map<std::int64_t, std::vector<Skin>> grid;
-		const auto key = [](int x, int y, int z) { return ((static_cast<std::int64_t>(x) & 0xFFFFF) << 40) | ((static_cast<std::int64_t>(y) & 0xFFFFF) << 20) | (static_cast<std::int64_t>(z) & 0xFFFFF); };
-		const auto cellOf = [](float v) { return static_cast<int>(std::floor(v / box)); };
-		for (std::size_t b = 0; b < body.bones.size(); ++b) {
-			const auto&       s = body.bones[b];
-			const auto&       pts = skin[static_cast<std::size_t>(from[b])].points;
-			const std::size_t stride = (std::max<std::size_t>)(1, pts.size() / 800);
-			for (std::size_t i = 0; i < pts.size(); i += stride) {
-				Vec3 n;
-				if (std::abs(s.Distance(pts[i], &n)) < 0.006f) {
-					const Vec3 w = s.pose.Out(pts[i]);
-					grid[key(cellOf(w.x), cellOf(w.y), cellOf(w.z))].push_back({ w, s.pose.turn * n });
-				}
-			}
+		if (d1 <= 0 && d2 <= 0) {
+			return give(1, 0, 0);
 		}
-		for (int round = 0; round < 5; ++round) {
-			for (auto& s : body.bones) {
-				for (int i = 0; i < s.rows; ++i) {
-					for (int k = 0; k < s.turns; ++k) {
-						float&      r = s.radius[static_cast<std::size_t>(i * s.turns + k)];
-						const float z = s.from + (static_cast<float>(i) + 0.5f) * (s.to - s.from) / static_cast<float>(s.rows);
-						const float a = (static_cast<float>(k) + 0.5f) / static_cast<float>(s.turns) * 2 * kPi - kPi;
-						const Vec3  ray = s.side * std::cos(a) + s.other * std::sin(a);
-						const Vec3  w = s.pose.Out(s.centre + s.axis * z + ray * r);
-						const Vec3  outward = s.pose.turn * ray;
-						// The four nearest skin points, and how far out over each of them this is.
-						constexpr int most = 4;
-						float         d[most] = { 1, 1, 1, 1 }, over[most] = {};
-						const Skin*   near_[most] = {};
-						for (int wide_ = 1; wide_ <= 2 && !near_[most - 1]; ++wide_) {
-						for (int x = -wide_; x <= wide_; ++x) {
-							for (int y = -wide_; y <= wide_; ++y) {
-								for (int q = -wide_; q <= wide_; ++q) {
-									if (wide_ == 2 && (std::max)({ std::abs(x), std::abs(y), std::abs(q) }) < 2) {
-										continue;
-									}
-									const auto it = grid.find(key(cellOf(w.x) + x, cellOf(w.y) + y, cellOf(w.z) + q));
-									if (it == grid.end()) {
-										continue;
-									}
-									for (const auto& p : it->second) {
-										float dist = Length(w - p.at);
-										if (dist >= d[most - 1]) {
-											continue;
-										}
-										int put = most - 1;
-										for (; put > 0 && d[put - 1] > dist; --put) {
-											d[put] = d[put - 1];
-											near_[put] = near_[put - 1];
-										}
-										d[put] = dist;
-										near_[put] = &p;
-									}
-								}
+		const Vec3  bp = p - b;
+		const float d3 = Dot(ab, bp), d4 = Dot(ac, bp);
+		if (d3 >= 0 && d4 <= d3) {
+			return give(0, 1, 0);
+		}
+		const float vc = d1 * d4 - d3 * d2;
+		if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+			const float t = d1 / (std::max)(1e-20f, d1 - d3);
+			return give(1 - t, t, 0);
+		}
+		const Vec3  cp = p - c;
+		const float d5 = Dot(ab, cp), d6 = Dot(ac, cp);
+		if (d6 >= 0 && d5 <= d6) {
+			return give(0, 0, 1);
+		}
+		const float vb = d5 * d2 - d1 * d6;
+		if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+			const float t = d2 / (std::max)(1e-20f, d2 - d6);
+			return give(1 - t, 0, t);
+		}
+		const float va = d3 * d6 - d5 * d4;
+		if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+			const float t = (d4 - d3) / (std::max)(1e-20f, (d4 - d3) + (d5 - d6));
+			return give(0, 1 - t, t);
+		}
+		const float all = 1 / (va + vb + vc);
+		return give(1 - (vb + vc) * all, vb * all, vc * all);
+	}
+
+	Body MakeBody(const BodySource& src)
+	{
+		Body out;
+		out.bones = src.bones;
+		out.links = src.links;
+
+		// Points that share a place are one: texture seams split the skin on paper only.
+		std::vector<Body::Point> points;
+		std::vector<Vec3>        rest, world;  // in the mesh, and standing as modelled
+		std::vector<Body::Tri>   tris;
+		for (std::uint32_t m = 0; m < src.meshes.size(); ++m) {
+			const auto&                                             mesh = src.meshes[m];
+			std::vector<std::uint32_t>                              to(mesh.points.size(), 0xFFFFFFFF);
+			std::unordered_map<std::int64_t, std::vector<std::uint32_t>> same;
+			for (std::uint32_t i = 0; i < mesh.points.size(); ++i) {
+				const auto& w = mesh.weight[i];
+				const float sum = w[0] + w[1] + w[2] + w[3];
+				if (!(sum > 0.01f)) {
+					continue;
+				}
+				constexpr float size = 0.0005f;
+				for (int k = 0; k < 8 && to[i] == 0xFFFFFFFF; ++k) {
+					const Vec3 by{ k & 1 ? 5e-5f : -5e-5f, k & 2 ? 5e-5f : -5e-5f, k & 4 ? 5e-5f : -5e-5f };
+					if (const auto it = same.find(Cell(mesh.points[i] + by, size)); it != same.end()) {
+						for (const auto o : it->second) {
+							if (Length(rest[o] - mesh.points[i]) < 3e-5f) {
+								to[i] = o;
+								break;
 							}
 						}
-						}
-						if (!near_[most - 1]) {
-							continue;
-						}
-						for (int m = 0; m < most; ++m) {
-							over[m] = Dot(w - near_[m]->at, near_[m]->out);
-						}
-						std::sort(over, over + most);
-						const float least = over[1];  // one of the four may face another way
-						if (least > 0.002f) {
-							const float facing = (std::max)(0.4f, Dot(outward, near_[0]->out));
-							r = (std::max)(0.001f, r - (std::min)(0.015f, least / facing));
+					}
+				}
+				if (to[i] != 0xFFFFFFFF) {
+					continue;
+				}
+				to[i] = static_cast<std::uint32_t>(points.size());
+				same[Cell(mesh.points[i], size)].push_back(to[i]);
+				Body::Point p;
+				p.link = mesh.link[i];
+				Vec3 at;
+				for (std::size_t k = 0; k < 4; ++k) {
+					p.weight[k] = w[k] / sum;
+					if (p.weight[k] > 0) {
+						const auto& l = src.links[p.link[k]];
+						at += src.bones[l.bone].rest.Out(l.toBone.Out(mesh.points[i])) * p.weight[k];
+					}
+				}
+				p.mesh = m;
+				p.index = i;
+				points.push_back(p);
+				rest.push_back(mesh.points[i]);
+				world.push_back(at);
+			}
+			for (std::size_t i = 0; i + 2 < mesh.tris.size(); i += 3) {
+				Body::Tri t;
+				bool      good = true;
+				for (std::size_t k = 0; k < 3; ++k) {
+					const auto v = mesh.tris[i + k];
+					good = good && v < to.size() && to[v] != 0xFFFFFFFF;
+					t.p[k] = good ? to[v] : 0;
+				}
+				if (!good || t.p[0] == t.p[1] || t.p[1] == t.p[2] || t.p[0] == t.p[2] ||
+					Length(Cross(world[t.p[1]] - world[t.p[0]], world[t.p[2]] - world[t.p[0]])) < 1e-9f) {
+					continue;
+				}
+				tris.push_back(t);
+			}
+		}
+
+		// Skin under another layer is left out: whatever is straight above it faces the same way.
+		{
+			constexpr float                                              size = 0.012f, high = 0.025f;
+			std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
+			std::vector<Vec3>                                            out_(tris.size());
+			for (std::uint32_t i = 0; i < tris.size(); ++i) {
+				const Vec3 &a = world[tris[i].p[0]], &b = world[tris[i].p[1]], &c = world[tris[i].p[2]];
+				const Vec3  n = Cross(b - a, c - a);
+				out_[i] = n * (1 / Length(n));
+				const auto lo = [&](float x, float y, float z) { return static_cast<int>(std::floor((std::min)({ x, y, z }) / size)); };
+				const auto hi = [&](float x, float y, float z) { return static_cast<int>(std::floor((std::max)({ x, y, z }) / size)); };
+				for (int x = lo(a.x, b.x, c.x); x <= hi(a.x, b.x, c.x); ++x) {
+					for (int y = lo(a.y, b.y, c.y); y <= hi(a.y, b.y, c.y); ++y) {
+						for (int z = lo(a.z, b.z, c.z); z <= hi(a.z, b.z, c.z); ++z) {
+							grid[Cell(Vec3{ static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, static_cast<float>(z) + 0.5f } * size, size)].push_back(i);
 						}
 					}
 				}
 			}
-		}
-		return body.bones;
-	}
-
-	void BoneSet::Settle()
-	{
-		centres.resize(bones.size());
-		for (std::size_t i = 0; i < bones.size(); ++i) {
-			centres[i] = bones[i].pose.Out(bones[i].centre);
-		}
-	}
-
-	SkinHit BoneSet::Nearest(const Vec3& p, float within) const
-	{
-		SkinHit t;
-		t.distance = within;
-		for (std::size_t i = 0; i < bones.size(); ++i) {
-			const BoneShape& b = bones[i];
-			const Vec3       d = p - centres[i];
-			const float      far2 = b.reach * b.pose.scale + (std::max)(0.0f, t.distance);
-			if (Dot(d, d) > far2 * far2) {
-				continue;
+			std::vector<Body::Tri> kept;
+			for (std::uint32_t i = 0; i < tris.size(); ++i) {
+				const Vec3 from = (world[tris[i].p[0]] + world[tris[i].p[1]] + world[tris[i].p[2]]) * (1 / 3.0f), way = out_[i];
+				float      first = high;
+				bool       under = false;
+				std::int64_t last = -1;
+				for (float s = 0; s <= high; s += size / 3) {
+					const auto cell = Cell(from + way * s, size);
+					if (cell == last) {
+						continue;
+					}
+					last = cell;
+					const auto it = grid.find(cell);
+					if (it == grid.end()) {
+						continue;
+					}
+					for (const auto o : it->second) {
+						const float facing = Dot(way, out_[o]);
+						if (o == i || std::abs(facing) < 0.05f) {
+							continue;
+						}
+						const Vec3 &a = world[tris[o].p[0]], &b = world[tris[o].p[1]], &c = world[tris[o].p[2]];
+						const float t = Dot(a - from, out_[o]) / facing;
+						if (t < 0.0004f || t >= first) {
+							continue;
+						}
+						const Vec3 p = from + way * t;
+						if (Dot(Cross(b - a, p - a), out_[o]) >= 0 && Dot(Cross(c - b, p - b), out_[o]) >= 0 && Dot(Cross(a - c, p - c), out_[o]) >= 0) {
+							first = t;
+							under = facing > 0.3f;
+						}
+					}
+				}
+				if (under) {
+					++out.hidden;
+				} else {
+					kept.push_back(tris[i]);
+				}
 			}
-			Vec3        n;
-			const float dist = b.Distance(b.pose.In(p), &n) * b.pose.scale;
-			if (dist < t.distance) {
-				t.distance = dist;
-				t.bone = static_cast<int>(i);
-				t.normal = n;
+			tris = std::move(kept);
+		}
+
+		std::vector<bool> used(points.size(), false);
+		for (const auto& t : tris) {
+			used[t.p[0]] = used[t.p[1]] = used[t.p[2]] = true;
+		}
+		std::vector<std::uint32_t> order;
+		for (std::uint32_t i = 0; i < points.size(); ++i) {
+			if (used[i]) {
+				order.push_back(i);
 			}
 		}
-		if (t.bone >= 0) {
-			const BoneShape& b = bones[static_cast<std::size_t>(t.bone)];
-			t.normal = b.pose.turn * t.normal;
+		if (order.empty()) {
+			return out;
 		}
-		return t;
+		std::vector<Body::Patch> groups;
+		Split(order, world, 0, static_cast<std::uint32_t>(order.size()), kGroup, groups);
+		for (const auto& g : groups) {
+			Body::Group group;
+			group.first = g.first;
+			group.last = g.last;
+			group.firstPatch = static_cast<std::uint32_t>(out.patches.size());
+			Split(order, world, g.first, g.last, kPatch, out.patches);
+			group.lastPatch = static_cast<std::uint32_t>(out.patches.size());
+			out.groups.push_back(std::move(group));
+		}
+		std::vector<std::uint32_t> place(points.size(), 0), groupOf(order.size(), 0);
+		for (std::uint32_t i = 0; i < order.size(); ++i) {
+			place[order[i]] = i;
+			out.points.push_back(points[order[i]]);
+			out.rest.push_back(rest[order[i]]);
+		}
+		for (std::uint32_t g = 0; g < out.groups.size(); ++g) {
+			std::fill(groupOf.begin() + out.groups[g].first, groupOf.begin() + out.groups[g].last, g);
+		}
+
+		std::unordered_map<std::uint64_t, int> sides;
+		std::vector<Vec3>                      normals(out.points.size());
+		for (auto& t : tris) {
+			for (auto& p : t.p) {
+				p = place[p];
+			}
+			t.group = groupOf[t.p[0]];
+			// The bone that moves it most gives the part of the body.
+			float         best = 0;
+			std::uint32_t bone = 0;
+			for (const auto p : t.p) {
+				for (std::size_t k = 0; k < 4; ++k) {
+					if (out.points[p].weight[k] > best) {
+						best = out.points[p].weight[k];
+						bone = out.links[out.points[p].link[k]].bone;
+					}
+				}
+			}
+			t.region = RegionOf(out.bones[bone].name);
+			const Vec3 n = Cross(out.rest[t.p[1]] - out.rest[t.p[0]], out.rest[t.p[2]] - out.rest[t.p[0]]);
+			const Vec3 unit = n * (1 / (std::max)(1e-20f, Length(n)));
+			for (int k = 0; k < 3; ++k) {
+				const auto  a = t.p[k], b = t.p[(k + 1) % 3], c = t.p[(k + 2) % 3];
+				const Vec3  x = out.rest[b] - out.rest[a], y = out.rest[c] - out.rest[a];
+				const float l = Length(x), angle = std::acos(std::clamp(Dot(x, y) / (std::max)(1e-20f, l * Length(y)), -1.0f, 1.0f));
+				normals[a] += unit * angle;
+				++sides[(static_cast<std::uint64_t>((std::min)(a, b)) << 32) | (std::max)(a, b)];
+			}
+		}
+		for (const auto& [side, count] : sides) {
+			if (count == 1) {
+				out.points[side >> 32].edge = out.points[side & 0xFFFFFFFF].edge = true;
+			}
+		}
+		for (std::size_t i = 0; i < out.points.size(); ++i) {
+			out.points[i].normal = normals[i] * (1 / (std::max)(1e-20f, Length(normals[i])));
+		}
+		out.tris = std::move(tris);
+
+		out.aroundAt.assign(out.points.size() + 1, 0);
+		for (const auto& t : out.tris) {
+			for (const auto p : t.p) {
+				++out.aroundAt[p + 1];
+			}
+		}
+		std::partial_sum(out.aroundAt.begin(), out.aroundAt.end(), out.aroundAt.begin());
+		out.around.resize(out.aroundAt.back());
+		auto next = out.aroundAt;
+		for (std::uint32_t i = 0; i < out.tris.size(); ++i) {
+			for (const auto p : out.tris[i].p) {
+				out.around[next[p]++] = i;
+			}
+		}
+
+		for (auto& patch : out.patches) {
+			for (auto i = patch.first; i < patch.last; ++i) {
+				for (auto a = out.aroundAt[i]; a < out.aroundAt[i + 1]; ++a) {
+					for (const auto p : out.tris[out.around[a]].p) {
+						patch.span = (std::max)(patch.span, Length(out.rest[p] - out.rest[i]));
+					}
+				}
+			}
+		}
+		for (std::uint32_t g = 0; g < out.groups.size(); ++g) {
+			auto& group = out.groups[g];
+			struct Box
+			{
+				Vec3 lo{ 1e9f, 1e9f, 1e9f }, hi{ -1e9f, -1e9f, -1e9f };
+			};
+			std::unordered_map<std::uint32_t, Box> boxes;
+			for (auto i = group.first; i < group.last; ++i) {
+				for (std::size_t k = 0; k < 4; ++k) {
+					if (out.points[i].weight[k] > 0.02f) {
+						auto&       b = boxes[out.points[i].link[k]];
+						const Vec3& p = out.rest[i];
+						b.lo = { (std::min)(b.lo.x, p.x), (std::min)(b.lo.y, p.y), (std::min)(b.lo.z, p.z) };
+						b.hi = { (std::max)(b.hi.x, p.x), (std::max)(b.hi.y, p.y), (std::max)(b.hi.z, p.z) };
+					}
+				}
+				for (auto a = out.aroundAt[i]; a < out.aroundAt[i + 1]; ++a) {
+					for (const auto p : out.tris[out.around[a]].p) {
+						if (p < group.first || p >= group.last) {
+							group.beyond.push_back({ p, groupOf[p] });
+						}
+					}
+				}
+			}
+			for (const auto& [link, b] : boxes) {
+				group.balls.push_back({ link, (b.lo + b.hi) * 0.5f, 0.5f * Length(b.hi - b.lo) });
+			}
+			std::sort(group.beyond.begin(), group.beyond.end());
+			group.beyond.erase(std::unique(group.beyond.begin(), group.beyond.end()), group.beyond.end());
+		}
+		return out;
 	}
 }

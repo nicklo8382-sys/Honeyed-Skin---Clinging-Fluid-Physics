@@ -32,6 +32,7 @@ namespace hs
 		float    blob = 20.0f;        // ml in the blob
 		float    pullSeconds = 4.0f;  // how long the second end takes to reach its place
 		float    dropSize = 0.5f;     // ml in each drop
+		float    handGap = 0.01f;     // m from the skin of the hand to the drop
 		float    dropRate = 8.0f;     // drops a second in the rain; the row of five falls at a quarter of it
 		float    rainWidth = 0.6f;    // m across
 		float    strength = 3.5f;     // m/s at the start of a jet
@@ -46,7 +47,7 @@ namespace hs
 	struct TestPlace
 	{
 		Vec3                right, left, above;
-		Vec3                hand, handWay;      // beside the right hand, and the way to it
+		Vec3                hand, handWay;      // a little way off the right hand, and the way to it
 		std::array<Vec3, 5> row;                // over the head and shoulders
 		Vec3                face, middle;       // middle: of the body
 		Vec3                tip, tipDirection;  // of the shaft
@@ -84,7 +85,7 @@ namespace hs
 		static constexpr std::size_t kMaxPieces = 156;  // as many as can be drawn
 
 		std::vector<Thread> pieces;
-		std::vector<Shape>  shapes;  // the bodies, filled in by the caller before each update
+		Figure              figure;  // the body, filled in by the caller before each update
 		float               time = 0;
 		float               slowMotion = 1;  // how fast time runs for the liquid: his body does not slow down
 		TestResult          run;      // the run going on now
@@ -101,6 +102,7 @@ namespace hs
 		void  Restart()
 		{
 			pieces.clear();
+			bodies.Clear();  // the next body may be another one
 			again = true;
 		}
 
@@ -118,7 +120,7 @@ namespace hs
 		};
 		std::vector<Jet> jets;
 		Vec3             points[2];  // where the points were last time, to know how fast they move
-		Vec3             handBefore, handSpeed;
+		Vec3             handBefore, handSpeed, handStart;
 		bool             known = false;
 		bool             again = false;  // start over at the next update
 		float            poured = 0;   // m3 so far
@@ -128,6 +130,11 @@ namespace hs
 		int              dropped = 0;
 		std::uint32_t    seed = 1;
 		Bodies           bodies;
+
+	public:
+		const Bodies& Skin() const { return bodies; }
+
+	private:
 
 		float Random();  // 0..1
 		void  Begin(const TestSettings& a_set, const TestPlace& a_place, const Vec3& a_a, const Vec3& a_b, const Vec3& a_va, const Vec3& a_vb);

@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -14,12 +15,11 @@ namespace hs::BodyReader
 	{
 		using Clock = std::chrono::steady_clock;
 		constexpr float kUnit = 0.0142875f;     // metres in a game unit
-		constexpr float kShare = 0.3f;          // a point belongs to every bone that moves it this much
 		constexpr auto  kEvery = std::chrono::seconds(2);
 
 		std::mutex                   g_lock;
 		std::shared_ptr<const Ready> g_ready;    // swapped on the main thread only, so old nodes are let go there
-		std::shared_ptr<const Ready> g_pending;  // fresh from the helper
+		std::shared_ptr<Ready>       g_making;   // the helper is at work on it while busy; main thread only
 		std::atomic<bool>            g_busy{ false };
 		std::atomic<bool>            g_forget{ true };
 		std::atomic<std::uint32_t>   g_serial{ 0 };
@@ -37,7 +37,7 @@ namespace hs::BodyReader
 			return s;
 		}
 
-		// Skin and clothes that can be seen. Not hair, eyes, painted-on layers or hidden helper shapes.
+		// Skin and clothes that can be seen. Not hair, painted-on layers or hidden helper shapes.
 		bool Counts(RE::BSGeometry* a_geom, const RE::BSGeometry* a_ours)
 		{
 			if (a_geom == a_ours || a_geom->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
@@ -54,7 +54,7 @@ namespace hs::BodyReader
 			}
 			using Feature = RE::BSShaderMaterial::Feature;
 			const auto feature = prop->material->GetFeature();
-			if (feature == Feature::kHairTint || feature == Feature::kEye ||
+			if (feature == Feature::kHairTint ||
 				static_cast<RE::BSLightingShaderMaterialBase*>(prop->material)->materialAlpha < 0.05f) {
 				return false;
 			}
@@ -82,28 +82,58 @@ namespace hs::BodyReader
 
 		struct Gathered
 		{
-			std::map<std::string, BoneSkin>                      skin;
-			std::map<std::string, RE::NiPointer<RE::NiAVObject>> nodes;
-			std::size_t                                          points = 0;
-			int                                                  pieces = 0;
+			BodySource                                 source;
+			std::map<std::string, std::uint32_t>       known;  // bones by name
+			std::vector<RE::NiPointer<RE::NiAVObject>> nodes;  // one for each bone
+			std::vector<Ready::Face>                   faces;
+			std::size_t                                points = 0;
 		};
 
-		BonePose RestPose(const RE::NiTransform& a_skinToBone)
+		BonePose ToBone(const RE::NiTransform& a_t)
 		{
 			BonePose p;
-			const float s = a_skinToBone.scale > 1e-4f ? a_skinToBone.scale : 1.0f;
 			for (int i = 0; i < 3; ++i) {
 				for (int j = 0; j < 3; ++j) {
-					p.turn.m[i][j] = a_skinToBone.rotate.entry[j][i];
+					p.turn.m[i][j] = a_t.rotate.entry[i][j];
 				}
 			}
-			const auto& t = a_skinToBone.translate;
-			p.scale = 1 / s;
-			p.at = (p.turn * Vec3{ t.x, t.y, t.z }) * (-kUnit / s);
+			p.at = Vec3{ a_t.translate.x, a_t.translate.y, a_t.translate.z } * kUnit;
+			p.scale = a_t.scale > 1e-4f ? a_t.scale : 1.0f;
 			return p;
 		}
 
-		// Takes a copy of everything the fit needs, so the fit itself can run elsewhere.
+		// Where a face's points are now, in game units. False if it can't be read.
+		bool Moving(RE::BSGeometry* a_geom, std::uint32_t a_count, const std::function<void(const float*)>& a_use)
+		{
+			auto* face = a_geom->AsDynamicTriShape();
+			if (!face) {
+				return false;
+			}
+			auto& run = face->GetDynamicTrishapeRuntimeData();
+			run.lock.Lock();
+			const bool good = run.dynamicData && run.dataSize >= a_count * 16;
+			if (good) {
+				a_use(static_cast<const float*>(run.dynamicData));
+			}
+			run.lock.Unlock();
+			return good;
+		}
+
+		// Where a bone was when the mesh was made.
+		BonePose RestPose(const BonePose& a_toBone)
+		{
+			BonePose p;
+			for (int i = 0; i < 3; ++i) {
+				for (int j = 0; j < 3; ++j) {
+					p.turn.m[i][j] = a_toBone.turn.m[j][i];
+				}
+			}
+			p.scale = 1 / a_toBone.scale;
+			p.at = (p.turn * a_toBone.at) * -p.scale;
+			return p;
+		}
+
+		// Takes a copy of everything that is needed, so the rest of the work can run elsewhere.
 		void Read(RE::BSGeometry* a_geom, Gathered& a_out)
 		{
 			auto*       skin = a_geom->GetGeometryRuntimeData().skinInstance.get();
@@ -117,24 +147,23 @@ namespace hs::BodyReader
 
 			// Faces keep their points somewhere else, because expressions move them.
 			std::vector<Vec3> moving;
-			if (auto* face = a_geom->AsDynamicTriShape()) {
-				auto&      run = face->GetDynamicTrishapeRuntimeData();
-				run.lock.Lock();
-				if (run.dynamicData && run.dataSize >= vertexCount * 16) {
-					const auto* v = static_cast<const float*>(run.dynamicData);
-					moving.reserve(vertexCount);
-					for (std::uint32_t i = 0; i < vertexCount; ++i) {
-						moving.push_back({ v[i * 4], v[i * 4 + 1], v[i * 4 + 2] });
-					}
-				}
-				run.lock.Unlock();
-				if (moving.empty()) {
+			if (a_geom->AsDynamicTriShape()) {
+				moving.reserve(vertexCount);
+				if (!Moving(a_geom, vertexCount, [&](const float* v) {
+						for (std::uint32_t i = 0; i < vertexCount; ++i) {
+							moving.push_back({ v[i * 4], v[i * 4 + 1], v[i * 4 + 2] });
+						}
+					})) {
 					return;
 				}
 			}
 
-			std::vector<BoneSkin*> slots(boneCount, nullptr);
-			bool                   used = false;
+			BodySource::Mesh mesh;
+			mesh.points.resize(vertexCount);
+			mesh.link.resize(vertexCount);
+			mesh.weight.resize(vertexCount);
+			std::vector<std::uint32_t> slots(boneCount, 0xFFFFFFFF);  // links of this mesh
+			std::vector<bool>          taken(vertexCount, false);
 			for (std::uint32_t q = 0; q < parts->numPartitions; ++q) {
 				const auto& part = parts->partitions[q];
 				const auto* buffer = part.buffData;
@@ -221,7 +250,7 @@ namespace hs::BodyReader
 				const int way = !fits[1] || (fits[0] && near_[0] <= near_[1]) ? 0 : 1;
 
 				for (std::uint32_t i = 0; i < vertexCount; ++i) {
-					if (!mine[i]) {
+					if (!mine[i] || taken[i]) {
 						continue;
 					}
 					const auto*   at = buffer->rawVertexData + static_cast<std::size_t>(i) * stride + weights;
@@ -231,35 +260,63 @@ namespace hs::BodyReader
 					if (!std::isfinite(p.x + p.y + p.z)) {
 						continue;
 					}
-					for (int k = 0; k < 4; ++k) {
-						if (Half(w[k]) < kShare) {
+					mesh.points[i] = p * kUnit;
+					for (std::size_t k = 0; k < 4; ++k) {
+						const float share = Half(w[k]);
+						const auto  b = bone(way, at[8 + k]);
+						if (!(share > 0.001f) || share > 1.5f || b >= boneCount || !skin->bones[b]) {
 							continue;
 						}
-						const auto b = bone(way, at[8 + k]);
-						if (b >= boneCount || !skin->bones[b]) {
-							continue;
-						}
-						if (!slots[b]) {
+						if (slots[b] == 0xFFFFFFFF) {
 							auto*             node = skin->bones[b];
 							const std::string name = node->name.c_str() ? node->name.c_str() : "";
-							if (name.empty()) {
-								continue;
-							}
-							auto [it, added] = a_out.skin.try_emplace(name);
+							const auto        toBone_ = ToBone(data->GetBoneDataSkinToBone(b));
+							// Bones without a name are told apart by where they are.
+							const auto [it, added] = a_out.known.try_emplace(name.empty() ? std::to_string(reinterpret_cast<std::uintptr_t>(node)) : name, static_cast<std::uint32_t>(a_out.nodes.size()));
 							if (added) {
-								it->second.name = name;
-								it->second.rest = RestPose(data->GetBoneDataSkinToBone(b));
-								a_out.nodes[name].reset(node);
+								a_out.nodes.emplace_back(node);
+								a_out.source.bones.push_back({ name, RestPose(toBone_) });
 							}
-							slots[b] = &it->second;
+							slots[b] = static_cast<std::uint32_t>(a_out.source.links.size());
+							a_out.source.links.push_back({ it->second, toBone_ });
 						}
-						slots[b]->points.push_back(toBone(b, p) * kUnit);
-						++a_out.points;
-						used = true;
+						mesh.link[i][k] = static_cast<std::uint16_t>(slots[b]);
+						mesh.weight[i][k] = share;
+					}
+					taken[i] = true;
+					++a_out.points;
+				}
+				if (tris) {
+					for (std::uint32_t i = 0; i < part.triangles * 3u; ++i) {
+						mesh.tris.push_back(tris[i]);
 					}
 				}
 			}
-			a_out.pieces += used;
+			if (mesh.tris.empty()) {
+				return;
+			}
+			if (!moving.empty()) {
+				Ready::Face face;
+				face.geom.reset(a_geom);
+				face.mesh = static_cast<std::uint32_t>(a_out.source.meshes.size());
+				face.count = vertexCount;
+				a_out.faces.push_back(std::move(face));
+			}
+			a_out.source.meshes.push_back(std::move(mesh));
+		}
+	}
+
+	void FollowFaces(const Ready& a_ready, std::vector<Vec3>& a_rest)
+	{
+		for (const auto& f : a_ready.faces) {
+			Moving(f.geom.get(), f.count, [&](const float* v) {
+				for (const auto& [mine, theirs] : f.points) {
+					const Vec3 p = Vec3{ v[theirs * 4], v[theirs * 4 + 1], v[theirs * 4 + 2] } * kUnit;
+					if (std::isfinite(p.x + p.y + p.z)) {
+						a_rest[mine] = p;
+					}
+				}
+			});
 		}
 	}
 
@@ -278,8 +335,11 @@ namespace hs::BodyReader
 		std::shared_ptr<const Ready> old;
 		{
 			const std::scoped_lock lock(g_lock);
-			if (g_pending) {
-				old = std::exchange(g_ready, std::exchange(g_pending, nullptr));
+			if (g_making && !g_busy) {
+				if (!g_making->body.tris.empty()) {
+					old = std::exchange(g_ready, g_making);
+				}
+				g_making = nullptr;
 			}
 		}
 		if (g_busy || !a_root || (!forget && now - g_last < kEvery)) {
@@ -309,37 +369,32 @@ namespace hs::BodyReader
 			Read(geom, *gathered);
 		}
 		const double ms = std::chrono::duration<double, std::milli>(Clock::now() - now).count();
-		if (gathered->skin.empty()) {
+		if (gathered->source.meshes.empty()) {
 			SKSE::log::error("body: no skin could be read from {} meshes", found.size());
 			return;
 		}
 
-		// The nodes must be let go of on this thread, so only the points go to the helper.
+		// Nodes and faces may only be let go of on this thread. The helper gets the plain numbers; what
+		// it hands back is taken over at a later check, on this thread again.
 		auto ready = std::make_shared<Ready>();
-		auto skin = std::make_shared<std::vector<BoneSkin>>();
-		for (auto& [name, s] : gathered->skin) {
-			skin->push_back(std::move(s));
-		}
-		static std::map<std::string, RE::NiPointer<RE::NiAVObject>> nodes;  // main thread, and the helper while busy
-		nodes = std::move(gathered->nodes);
-		const auto points = gathered->points;
-		const auto pieces = gathered->pieces;
+		ready->nodes = std::move(gathered->nodes);
+		ready->faces = std::move(gathered->faces);
+		g_making = ready;
 		g_busy = true;
-		std::thread([ready, skin, points, pieces, ms] {
+		std::thread([ready = ready.get(), gathered, ms] {
 			const auto t0 = Clock::now();
-			ready->forms = FitBody(*skin);
-			for (const auto& f : ready->forms) {
-				ready->nodes.push_back(nodes[f.name]);
-			}
-			ready->serial = ++g_serial;
-			SKSE::log::info("body: {} shapes from {} meshes and {} skin points, read in {:.1f} ms, fitted in {:.1f} ms beside the game",
-				ready->forms.size(), pieces, points, ms, std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
-			{
-				const std::scoped_lock lock(g_lock);
-				if (!ready->forms.empty()) {
-					g_pending = ready;
+			ready->body = MakeBody(gathered->source);
+			for (std::uint32_t i = 0; i < ready->body.points.size(); ++i) {
+				for (auto& f : ready->faces) {
+					if (ready->body.points[i].mesh == f.mesh) {
+						f.points.push_back({ i, ready->body.points[i].index });
+					}
 				}
 			}
+			ready->serial = ++g_serial;
+			const auto& b = ready->body;
+			SKSE::log::info("body: {} points and {} triangles from {} meshes and {} bones ({} triangles under another layer left out, {} meshes that move by themselves), read in {:.1f} ms, sorted in {:.1f} ms beside the game",
+				b.points.size(), b.tris.size(), gathered->source.meshes.size(), b.bones.size(), b.hidden, ready->faces.size(), ms, std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
 			g_busy = false;
 		}).detach();
 	}
