@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Contact.h"
+#include "core/Film.h"
 
 #include <array>
 #include <cstdint>
@@ -103,6 +104,8 @@ namespace hs
 		std::size_t                   hidden = 0;   // triangles left out: under another layer
 		std::vector<std::uint64_t>    keys;    // each triangle's own number, the same in every body made with that mesh
 		std::vector<std::pair<std::uint64_t, std::uint32_t>> byKey;  // sorted
+
+		FineSkin fine;  // for the layer of liquid on it
 
 		int Find(std::uint64_t a_key) const;  // -1: not in this body
 	};

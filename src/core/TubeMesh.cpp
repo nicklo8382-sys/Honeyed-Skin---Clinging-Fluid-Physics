@@ -144,6 +144,25 @@ namespace hs
 		}
 	}
 
+	void BuildSpot(Vertex& v, const Vec3& p, const Vec3& n, float solid)
+	{
+		const Vec3 side = AnySide(n), along = Cross(n, side);
+		v.pos[0] = p.x;
+		v.pos[1] = p.y;
+		v.pos[2] = p.z;
+		v.uv[0] = Half(0.01f + 0.98f * std::clamp(solid, 0.0f, 1.0f));
+		v.uv[1] = Half(0.5f);
+		v.normal[0] = Pack(n.x);
+		v.normal[1] = Pack(n.y);
+		v.normal[2] = Pack(n.z);
+		v.tangent[0] = Pack(side.x);
+		v.tangent[1] = Pack(side.y);
+		v.tangent[2] = Pack(side.z);
+		v.bitangentX = along.x;
+		v.bitangentY = Pack(along.y);
+		v.bitangentZ = Pack(along.z);
+	}
+
 	void BuildTube(const TubeKind& kind, Vertex* v, std::span<const Vec3> pts, std::span<const float> radii, std::span<const Vec3> press)
 	{
 		const Table& table = For(kind);

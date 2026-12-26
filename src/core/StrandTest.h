@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Contact.h"
+#include "core/Film.h"
 #include "core/Strand.h"
 #include "core/Trail.h"
 
@@ -73,6 +74,8 @@ namespace hs
 		float    removed = 0;      // share taken away because there were too many pieces
 		int      merged = 0;
 		float    streaks = 0;      // share left behind in streaks
+		float    film = 0;         // share lying in a layer
+		float    thickest = 0;     // mm: of that layer
 		int      splashes = 0;
 		int      letGo = 0;
 		float    hardest = 0;      // m/s
@@ -88,6 +91,7 @@ namespace hs
 
 		std::vector<Thread> pieces;
 		Trails              trails;  // what they left on the skin
+		Film                film;    // what lies on it in a layer
 		Figure              figure;  // the body, filled in by the caller before each update
 		float               time = 0;
 		float               slowMotion = 1;  // how fast time runs for the liquid: his body does not slow down
@@ -106,6 +110,7 @@ namespace hs
 		{
 			pieces.clear();
 			trails.Clear();
+			film.Clear();
 			bodies.Clear();  // the next body may be another one
 			again = true;
 		}

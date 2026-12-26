@@ -44,6 +44,7 @@ namespace hs
 		float splashFlight = 0.2f;     // m: nor before it has flown this far
 		float coat = 0.00025f;         // m: the layer a running drop leaves behind
 		float stay = 60.0f;            // s before that has dried
+		float puddle = 1.0f;           // how thick a layer on skin gets before it runs off, 1 = as its grip allows. 0: no layers
 	};
 
 	// A point that sits on a body.
@@ -81,6 +82,7 @@ namespace hs
 		bool               hangs = false;  // a drop too heavy for the skin it hangs from
 		bool               spray = false;  // came from a splash, or has made one: it makes no more
 		int                trail = -1;     // the streak it is laying
+		bool               leaving = false;  // it has just run off a layer of liquid and is not taken back in
 
 		std::size_t Segments() const { return len.size(); }
 		float       Radius(std::size_t s) const;  // from volume and length

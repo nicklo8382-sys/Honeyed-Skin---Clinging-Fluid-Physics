@@ -469,6 +469,13 @@ namespace hs
 			out.byKey.push_back({ key, i });
 		}
 		std::sort(out.byKey.begin(), out.byKey.end());
+		{
+			std::vector<Vec3> stands;
+			for (const auto i : order) {
+				stands.push_back(world[i]);
+			}
+			out.fine = MakeFine(out, stands);
+		}
 		return out;
 	}
 

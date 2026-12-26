@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 
@@ -17,6 +18,7 @@ namespace hs::Menu
 		Settings                  g_set;
 		std::string               g_status = "No strand yet.";
 		std::string               g_saved;
+		std::filesystem::file_time_type g_read{};  // when the file was changed that we last read or wrote
 		std::atomic<bool>         g_restart{ false };
 		std::atomic<bool>         g_reread{ false };
 		std::atomic<std::int64_t> g_drawnMs{ -10000 };
@@ -46,7 +48,7 @@ namespace hs::Menu
 		constexpr unsigned kDrops = Bit(TestKind::kDrop) | Bit(TestKind::kFive) | Bit(TestKind::kRain);
 		constexpr unsigned kJets = Bit(TestKind::kFace) | Bit(TestKind::kShaft) | Bit(TestKind::kStress);
 
-		std::array<Slider, 33> Sliders(Settings& s)
+		std::array<Slider, 34> Sliders(Settings& s)
 		{
 			auto& t = s.test;
 			auto& f = t.fluid;
@@ -79,7 +81,8 @@ namespace hs::Menu
 				{ "SplashSpeed", "Speed needed to splash: higher = fewer splashes", "%.1f m/s", 0.5f, 12.0f, 0, 1.0f, &f.splashSpeed, kSkin },
 				{ "SplashFlight", "Fall needed to splash: higher = fewer splashes", "%.0f cm", 0.0f, 200.0f, 0, 100.0f, &f.splashFlight, kSkin },
 				{ "Coat", "Layer a running drop leaves behind (0 = no streaks)", "%.2f mm", 0.0f, 1.0f, 0, 1000.0f, &f.coat, kSkin },
-				{ "Stay", "Streaks dry after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
+				{ "Stay", "Streaks and puddles dry after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
+				{ "Puddle", "How thick puddles get before they run (0 = no puddles)", "%.2f x", 0.0f, 2.5f, 0, 1.0f, &f.puddle, kSkin },
 				{ "Shine", "Highlight strength", "%.1f", 0.0f, 15.0f, 0, 1.0f, &s.shine, kAll },
 				{ "Sharpness", "Highlight sharpness (higher looks wetter)", "%.0f", 10.0f, 600.0f, 32, 1.0f, &s.sharpness, kAll },
 				{ "Reflection", "Reflection strength", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.reflection, kAll },
@@ -138,7 +141,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.3.9 - test bench. Read when the game starts and each time a save loads.\n"
+			out << "; Honeyed Skin 0.4.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -148,6 +151,9 @@ namespace hs::Menu
 			}
 			const bool ok = static_cast<bool>(out.flush());
 			SKSE::log::info("settings {}", ok ? "saved" : "could NOT be saved");
+			std::error_code failed;
+			out.close();
+			g_read = std::filesystem::last_write_time(kIni, failed);
 			const std::scoped_lock lock(g_lock);
 			g_saved = ok ? "Saved." : "Could not write the ini file.";
 		}
@@ -239,8 +245,19 @@ namespace hs::Menu
 		}
 	}
 
+	void ReadIniIfChanged()
+	{
+		std::error_code failed;
+		const auto      when = std::filesystem::last_write_time(kIni, failed);
+		if (!failed && when != g_read) {
+			ReadIni();
+		}
+	}
+
 	void ReadIni()
 	{
+		std::error_code failed;
+		g_read = std::filesystem::last_write_time(kIni, failed);
 		std::ifstream in(kIni);
 		if (!in) {
 			return;

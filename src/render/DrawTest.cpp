@@ -2,6 +2,7 @@
 
 #include "render/DrawTest.h"
 
+#include "core/Film.h"
 #include "core/Jobs.h"
 #include "core/StrandTest.h"
 #include "core/TubeMesh.h"
@@ -60,6 +61,11 @@ namespace hs::DrawTest
 		std::vector<Vertex> g_verts;
 		std::vector<Vertex> g_streakVerts;
 		std::uint32_t       g_shownStreaks = StreakKind::streaks;
+		std::vector<Vertex> g_filmVerts;
+		std::vector<std::uint16_t> g_filmCorners;
+		std::uint32_t       g_shownFilm = 0;           // corners the graphics card still shows
+		std::uint32_t       g_filmSerial = 0xFFFFFFFF;  // of the triangles it has
+		std::size_t         g_mostSpots = 0;
 		std::size_t         g_mostStreaks = 0;
 		Stats               g_minute;
 		Stats               g_total;
@@ -85,6 +91,7 @@ namespace hs::DrawTest
 		std::atomic<std::uint32_t>   g_frame{ 0xFFFFFFFF };
 		std::atomic<RE::BSGeometry*> g_geom{ nullptr };
 		std::atomic<RE::BSGeometry*> g_streaks{ nullptr };  // the second shape, in the same node
+		std::atomic<RE::BSGeometry*> g_film{ nullptr };     // and the third
 		std::atomic<std::uint64_t>   g_writeSerial{ 0 };
 		std::atomic<std::uint64_t>   g_updates{ 0 };
 		std::atomic<std::uint32_t>   g_updateThread{ 0 };
@@ -281,6 +288,7 @@ namespace hs::DrawTest
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
 				line += std::format(", {:.0f}% left in up to {} streaks", r.streaks * 100.0f, std::exchange(g_mostStreaks, 0));
+				line += std::format(", {:.0f}% in a layer of up to {} spots, thickest {:.1f} mm", r.film * 100.0f, std::exchange(g_mostSpots, 0), r.thickest);
 				if (r.removed > 0.001f) {
 					line += std::format(", {:.0f}% taken away (too many pieces)", r.removed * 100.0f);
 				}
@@ -298,9 +306,9 @@ namespace hs::DrawTest
 			if (++g_snapsLogged <= 300) {
 				const auto& f = t.fluid;
 				SKSE::log::info("{} | {}", line, cost);
-				SKSE::log::info("    viscosity {:.0f}, runny {:.1f}, thinning {:.2f}, spring {:.0f}, breaks {:.2f} mm, tension {:.3f}, skin {:.1f}, grip {:.0f}, splatter {:.2f} | strand {:.1f} ml, blob {:.0f} ml, drops {:.2f} ml at {:.1f} a second, shots {:.1f} ml at {:.1f} m/s, {:.0f} spurts, speed {:.2f} | splash above {:.1f} m/s and {:.0f} cm, leaves {:.2f} mm, dry in {:.0f} s",
+				SKSE::log::info("    viscosity {:.0f}, runny {:.1f}, thinning {:.2f}, spring {:.0f}, breaks {:.2f} mm, tension {:.3f}, skin {:.1f}, grip {:.0f}, splatter {:.2f} | strand {:.1f} ml, blob {:.0f} ml, drops {:.2f} ml at {:.1f} a second, shots {:.1f} ml at {:.1f} m/s, {:.0f} spurts, speed {:.2f} | splash above {:.1f} m/s and {:.0f} cm, leaves {:.2f} mm, dry in {:.0f} s, puddles {:.2f}",
 					f.viscosity, f.runny, f.thinning, f.spring, f.breakRadius * 1000.0f, f.surfaceTension, f.skin, f.grip, f.splatter, t.amount, t.blob, t.dropSize, t.dropRate, t.jetAmount, t.strength, t.spurts, a_set.speed,
-					f.splashSpeed, f.splashFlight * 100.0f, f.coat * 1000.0f, f.stay);
+					f.splashSpeed, f.splashFlight * 100.0f, f.coat * 1000.0f, f.stay, f.puddle);
 			}
 		}
 
@@ -335,7 +343,7 @@ namespace hs::DrawTest
 			if (!root || !g_hands[0] || !g_hands[1]) {
 				return now;
 			}
-			bool fresh = g_test.pieces.empty() && g_test.trails.lines.empty();  // nothing yet to draw
+			bool fresh = g_test.pieces.empty() && g_test.trails.lines.empty() && g_test.film.Empty();  // nothing yet to draw
 			if (Menu::RestartWanted()) {
 				g_test.Restart();
 				fresh = true;
@@ -439,6 +447,60 @@ namespace hs::DrawTest
 			}
 		}
 
+		// The layer on the skin. Its triangles change as it spreads, so they are sent too, but only then.
+		// Drawing thread, with g_lock held.
+		void WriteFilm(const Menu::Settings& a_set, bool a_visible, REX::W32::ID3D11DeviceContext* a_context, double& a_upload)
+		{
+			auto* geom = g_film.load();
+			auto* tri = geom ? geom->GetGeometryRuntimeData().rendererData : nullptr;
+			if (!tri || !tri->vertexBuffer || !tri->indexBuffer) {
+				return;
+			}
+			SetSurface(geom, a_set);
+			const auto& film = g_test.film;
+			const auto  spots = a_visible ? (std::min)(film.drawn.size(), static_cast<std::size_t>(Film::kSpots)) : 0;
+			const auto  corners = spots > 0 ? static_cast<std::uint32_t>(film.corners.size()) : 0;
+			g_mostSpots = (std::max)(g_mostSpots, spots);
+			if (corners > 0) {
+				const auto&   world = geom->world;
+				const auto    turn = world.rotate.Transpose();
+				const float   shrink = 1.0f / world.scale;
+				constexpr int each = 256;
+				Jobs::Run((static_cast<int>(spots) + each - 1) / each, [&](int a_index) {
+					int  last = -1;
+					Pose pose;
+					for (auto k = static_cast<std::size_t>(a_index) * each; k < (std::min)(spots, static_cast<std::size_t>(a_index + 1) * each); ++k) {
+						const auto& d = film.drawn[k];
+						if (d.tri != last) {
+							pose = g_test.Skin().Placed(d.tri);
+							last = d.tri;
+						}
+						const auto l = turn * (ToWorld(pose.ToWorld(d.at)) - world.translate) * shrink;
+						const Vec3 out = pose.ToWorld(d.out) - pose.a;
+						const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
+						BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, d.solid);
+					}
+				});
+			}
+			const auto t0 = Clock::now();
+			const auto send = [&](auto* a_buffer, const void* a_from, std::size_t a_bytes) {
+				const REX::W32::D3D11_BOX box{ 0, 0, 0, static_cast<std::uint32_t>(a_bytes), 1, 1 };
+				a_context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(a_buffer), 0, &box, a_from, 0, 0);
+			};
+			if (corners > 0) {
+				send(tri->vertexBuffer, g_filmVerts.data(), spots * sizeof(Vertex));
+			}
+			if (corners != g_shownFilm || (corners > 0 && film.serial != g_filmSerial)) {
+				std::copy_n(film.corners.begin(), corners, g_filmCorners.begin());
+				const auto most = (std::max)(corners, g_shownFilm);
+				std::fill(g_filmCorners.begin() + corners, g_filmCorners.begin() + most, std::uint16_t{ 0 });  // the rest are no triangles at all
+				send(tri->indexBuffer, g_filmCorners.data(), most * sizeof(std::uint16_t));
+				g_shownFilm = corners;
+				g_filmSerial = film.serial;
+			}
+			a_upload += std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+		}
+
 		// Drawing thread, with g_lock held.
 		void Write(RE::BSGeometry* a_geom, const Menu::Settings& a_set, float a_dt)
 		{
@@ -512,6 +574,7 @@ namespace hs::DrawTest
 			}
 			double streakUpload = 0;
 			WriteStreaks(a_set, visible, context, streakUpload);
+			WriteFilm(a_set, visible, context, streakUpload);
 			const auto t2 = Clock::now();
 			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
 				if (a_count > 0) {
@@ -596,8 +659,8 @@ namespace hs::DrawTest
 			// This buffer can't be written, so swap in one of ours. The mesh is only ever used by us.
 			auto* device = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().forwarder;
 			std::vector<Vertex> verts0(a_verts);  // all in one point, so nothing shows until it is filled
-			for (std::uint32_t n = 0; n < a_verts / StreakKind::kEach; ++n) {
-				BuildStreak(verts0.data() + n * StreakKind::kEach, {});
+			for (auto& v : verts0) {
+				BuildSpot(v, {}, { 0, 0, 1 }, 0);
 			}
 			desc.usage = REX::W32::D3D11_USAGE_DEFAULT;
 			desc.cpuAccessFlags = 0;
@@ -614,10 +677,48 @@ namespace hs::DrawTest
 			return true;
 		}
 
-		// The strands' shape comes first, then the streaks'.
-		std::array<RE::BSGeometry*, 2> FindGeometry(RE::NiNode* a_node)
+		// The layer's triangles have to be writable as well: in most setups the game makes them fixed.
+		bool CheckCorners(RE::BSGeometry* a_geom)
 		{
-			std::array<RE::BSGeometry*, 2> found{};
+			auto* shape = a_geom->AsTriShape();
+			auto* tri = a_geom->GetGeometryRuntimeData().rendererData;
+			if (!shape || !tri || !tri->indexBuffer) {
+				SKSE::log::error("test mesh has no triangles");
+				return false;
+			}
+			REX::W32::D3D11_BUFFER_DESC desc{};
+			auto*                       buffer = reinterpret_cast<REX::W32::ID3D11Buffer*>(tri->indexBuffer);
+			buffer->GetDesc(&desc);
+			constexpr auto bytes = static_cast<std::uint32_t>(Film::kTriangles * 3 * sizeof(std::uint16_t));
+			SKSE::log::info("test mesh: {} triangles, buffer {} bytes, usage {}", shape->GetTrishapeRuntimeData().triangleCount, desc.byteWidth, static_cast<int>(desc.usage));
+			if (desc.byteWidth != bytes) {
+				SKSE::log::error("test mesh does not match this DLL (expected {} bytes of triangles)", bytes);
+				return false;
+			}
+			if (desc.usage == REX::W32::D3D11_USAGE_DEFAULT) {
+				return true;
+			}
+			auto*                            device = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().forwarder;
+			const std::vector<std::uint16_t> none(Film::kTriangles * 3, 0);
+			desc.usage = REX::W32::D3D11_USAGE_DEFAULT;
+			desc.cpuAccessFlags = 0;
+			REX::W32::D3D11_SUBRESOURCE_DATA init{};
+			init.sysMem = none.data();
+			REX::W32::ID3D11Buffer* mine = nullptr;
+			if (!device || device->CreateBuffer(&desc, &init, &mine) < 0 || !mine) {
+				SKSE::log::error("could not make a writable buffer for triangles");
+				return false;
+			}
+			tri->indexBuffer = reinterpret_cast<decltype(tri->indexBuffer)>(mine);
+			buffer->Release();
+			SKSE::log::info("test mesh: replaced its fixed triangles with writable ones");
+			return true;
+		}
+
+		// The strands' shape comes first, then the streaks', then the layer's.
+		std::array<RE::BSGeometry*, 3> FindGeometry(RE::NiNode* a_node)
+		{
+			std::array<RE::BSGeometry*, 3> found{};
 			std::size_t                    n = 0;
 			for (auto& child : a_node->GetChildren()) {
 				auto* geom = child ? child->AsGeometry() : nullptr;
@@ -681,18 +782,19 @@ namespace hs::DrawTest
 			}
 			auto* copy = model->Clone();
 			auto* node = copy ? copy->AsNode() : nullptr;
-			const auto shapes = node ? FindGeometry(node) : std::array<RE::BSGeometry*, 2>{};
+			const auto shapes = node ? FindGeometry(node) : std::array<RE::BSGeometry*, 3>{};
 			auto*      geom = shapes[0];
-			if (!geom || !shapes[1]) {
-				return Fail("the test mesh is from another version: it needs two shapes");
+			if (!geom || !shapes[1] || !shapes[2]) {
+				return Fail("the test mesh is from another version: it needs three shapes");
 			}
 
 			RemoveOld(parent);
 			g_geom = nullptr;
 			g_streaks = nullptr;
+			g_film = nullptr;
 			g_oldNode = g_node;
 			g_node.reset(node);
-			if (!CheckMesh(geom, kVerts) || !CheckMesh(shapes[1], StreakKind::kVerts)) {
+			if (!CheckMesh(geom, kVerts) || !CheckMesh(shapes[1], StreakKind::kVerts) || !CheckMesh(shapes[2], Film::kSpots) || !CheckCorners(shapes[2])) {
 				return Fail("the test mesh can't be used");
 			}
 
@@ -715,11 +817,16 @@ namespace hs::DrawTest
 				g_shownStreaks = StreakKind::streaks;
 				g_verts.resize(kVerts);
 				g_streakVerts.resize(StreakKind::kVerts);
+				g_filmVerts.resize(Film::kSpots);
+				g_filmCorners.assign(Film::kTriangles * 3, 0);
+				g_shownFilm = Film::kTriangles * 3;
+				g_filmSerial = 0xFFFFFFFF;
 				g_test.Restart();
 				g_bones.clear();
 				g_hands[0].reset(hands[0]);
 				g_hands[1].reset(hands[1]);
 			}
+			g_film = shapes[2];
 			g_streaks = shapes[1];
 			g_geom = geom;
 			SKSE::log::info("test strand attached to the player (from {}, thread {}, time {})", a_from, ThreadId(), ++g_attaches);
@@ -743,7 +850,7 @@ namespace hs::DrawTest
 		{
 			static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* a_this, RE::BSGeometry* a_geometry, std::uint32_t a_arg2, RE::BSShaderAccumulator* a_accumulator)
 			{
-				if (a_geometry && (a_geometry == g_geom.load(std::memory_order_relaxed) || a_geometry == g_streaks.load(std::memory_order_relaxed)) && a_this->effectData) {
+				if (a_geometry && (a_geometry == g_geom.load(std::memory_order_relaxed) || a_geometry == g_streaks.load(std::memory_order_relaxed) || a_geometry == g_film.load(std::memory_order_relaxed)) && a_this->effectData) {
 					a_this->SetEffectShaderData(RE::BSTSmartPointer<RE::BSEffectShaderData>{});
 					static std::atomic<std::uint32_t> count{ 0 };
 					if (++count <= 3) {
@@ -908,7 +1015,7 @@ namespace hs::DrawTest
 
 	void OnSaveLoad()
 	{
-		Menu::ReadIni();
+		Menu::ReadIniIfChanged();  // what was changed in the menu stays, saved or not
 		g_loadedMs = NowMs();
 		g_justLoaded = true;
 		SKSE::log::info("save loaded: checking the strand once the game has settled");

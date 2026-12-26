@@ -12,8 +12,8 @@ Values marked (start) are first guesses to tune in game, not measurements.
 | Forearm | 12 mm | 14 mm |
 | Fingertip | 4-6 mm | 3 mm |
 
-A thin trail is about 5 mm wide, so the film runs on a finer patch attached to
-the body's triangles, made only where the body is wet. Target spacing 3-4 mm.
+A thin trail is about 5 mm wide, so the film runs on a finer skin attached to
+the body's triangles.
 Seam copies (473 on HIMBO, 389 on 3BA) must be joined or film stops at seams.
 
 ## Clinging
@@ -79,6 +79,30 @@ on what is gone: every triangle has a number that is the same each time that mes
 
 A splash needs speed and distance: above a speed that rises for smaller drops, and after a minimum fall.
 A drop splashes once, and what flew off never splashes again.
+
+## The layer on the skin (0.4.0)
+The body's skin is cut finer once, while it is read: every side longer than 4.5 mm is halved, so there is a
+spot of skin about every 2.6 mm (some 300,000 on a body, 0.4 s on a helper thread). Only spots with liquid
+cost anything. Each has a thickness; neighbours hand each other liquid directly, never more than they have, so
+the total cannot change. The way of working follows *Dripping Thin Films for Real-time Digital Painting*
+(Herson, Paris, Michel 2026), which does it on a flat canvas; moving it to a body's triangles is ours.
+
+- **Flow** grows with the third power of the thickness: thick places run, a thin rest hardly moves.
+- **Pressure** from the layer's weight and from surface tension: lower in a crease, so creases fill first.
+- **Edge:** a dry spot is covered only once the layer beside it is thick enough. That keeps a rounded rim.
+- **In:** a drop over 2.5 ml spreads; a drop that runs into a puddle joins it; a strand that has come to lie
+  on the skin sinks into a layer.
+- **Out:** where it is thicker than the skin can hold (least underneath, most on top), the liquid within a
+  finger's breadth gathers into one drop, which runs, streaks, hangs and falls like any other.
+- **Seams:** head, body, hands and feet are separate meshes; spots that meet there are linked.
+- **Drawing:** up to 24,000 spots. Nearly full, the oldest dries first. A big layer is worked out every
+  second to fourth frame; what is drawn is kept relative to the skin, so it still moves with him every frame.
+
+Not yet: flinging it off, streaks turning into it, strings between two bodies, pools on the ground.
+
+## What does not belong here
+A general resource for other modders (spells, world objects, neutral names) will be a mod of its own. Its
+features stay out of this one.
 
 ## Beside the game (0.3.9)
 The physics has a thread of its own. Each frame: wait for it (it is nearly always done), find out where he

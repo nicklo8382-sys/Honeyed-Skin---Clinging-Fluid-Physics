@@ -159,6 +159,7 @@ namespace hs
 	void StrandTest::NewBody(const Body& from, const Body& to)
 	{
 		trails.Move(from, to);
+		film.Move(from, to);
 		bodies.Clear();
 		for (auto& t : pieces) {
 			for (auto& c : t.touch) {
@@ -177,6 +178,7 @@ namespace hs
 	{
 		pieces.clear();
 		trails.Clear();
+		film.Clear();
 		jets.clear();
 		time = 0;
 		poured = drained = removed = 0;
@@ -431,7 +433,8 @@ namespace hs
 					skin += t.Touching() ? t.TotalVolume() : 0;
 				}
 				run.streaks = (trails.Volume() + trails.dried) / poured;
-				run.onSkin = skin / poured + run.streaks;
+				run.film = (film.Volume() + film.dried) / poured;
+				run.onSkin = skin / poured + run.streaks + run.film;
 				run.onFloor = drained / poured;
 				run.removed = removed / poured;
 			}
@@ -570,10 +573,13 @@ namespace hs
 				trails.Follow(t, set.fluid, bodies, dt);
 			}
 			trails.Age(set.fluid, dt);
+			film.Update(pieces, kMaxPieces - 16, set.fluid, bodies, kGravity, dt);
+			film.Wet(trails.wetUntil, trails.wetBy, trails.clock);
+			run.thickest = (std::max)(run.thickest, film.Thickest() * 1000);
 			trails.Prepare(bodies);
 		}
 		run.mostPieces = (std::max)(run.mostPieces, static_cast<int>(pieces.size()));
-		float left = trails.Volume() + trails.dried;
+		float left = trails.Volume() + trails.dried + film.Volume() + film.dried;
 		for (const auto& t : pieces) {
 			left += t.TotalVolume();
 		}

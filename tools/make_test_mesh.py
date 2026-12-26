@@ -5,6 +5,7 @@ import math, os, struct, sys
 
 KINDS = [(24, 65, 10), (132, 17, 8)]  # tubes, rings, sides: long, then short
 STREAKS = (240, 34, 5)  # streaks, rings, points across: the second shape
+FILM = (24000, 50000)  # spots and triangles of the layer on skin: the third. See src/core/Film.h
 
 
 def pack(v):
@@ -44,11 +45,17 @@ def streaks():
     return bytes(verts), bytes(tris)
 
 
+def film():
+    """Only room: the DLL fills in both the spots and the triangles."""
+    spots, count = FILM
+    return struct.pack('<4f2e4B4B', 0, 0, 0, 0, 0, 0, 128, 128, 255, 128, 255, 128, 128, 128) * spots, bytes(6 * count)
+
+
 def nif(path):
-    strings = ['HoneyedSkinTestTube', 'HoneyedSkinTube', 'HoneyedSkinStreaks']
+    strings = ['HoneyedSkinTestTube', 'HoneyedSkinTube', 'HoneyedSkinStreaks', 'HoneyedSkinLayer']
     ident = struct.pack('<12f', 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1) + struct.pack('<f', 1)
     av = lambda name: struct.pack('<iIiI', name, 0, -1, 0x8000E) + ident + struct.pack('<i', -1)
-    root = av(0) + struct.pack('<IiiI', 2, 1, 4, 0)
+    root = av(0) + struct.pack('<IiiiI', 3, 1, 4, 8, 0)
     desc = 7 | (4 << 8) | (5 << 16) | (6 << 20) | (0x1B << 44)
 
     def shape(name, made, prop, alpha):
@@ -71,7 +78,8 @@ def nif(path):
     blocks = [('BSFadeNode', root), ('BSTriShape', shape(1, mesh(), 2, -1)), ('BSLightingShaderProperty', light(0x82400381, 0x00008001, 3)),
               ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\TestTube.dds')),
               ('BSTriShape', shape(2, streaks(), 5, 7)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 6)),
-              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Streak.dds')), ('NiAlphaProperty', blend)]
+              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Streak.dds')), ('NiAlphaProperty', blend),
+              ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 6)), ('NiAlphaProperty', blend)]
     h = b'Gamebryo File Format, Version 20.2.0.7\n' + struct.pack('<IBIII', 0x14020007, 1, 12, len(blocks), 100)
     for s in ('Honeyed Skin', '', ''):
         h += struct.pack('<B', len(s) + 1) + s.encode() + b'\0'

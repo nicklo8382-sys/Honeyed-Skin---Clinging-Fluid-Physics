@@ -36,3 +36,7 @@ skin, never folded over, nothing lost, never more of them than can be drawn.
 
 `tests/beside_test.cpp` works like the game: physics on its own thread, drawn on the next pose of a body
 that moves fast and roughly. At most 1% of what lies on skin may be drawn off it.
+
+`tests/film_test.cpp` checks the layer on the skin: the finer skin covers the same area, nothing is lost, every
+spot lies on the skin while he moves, it survives a change of clothes, and a puddle creeps the other way when he
+is turned over.

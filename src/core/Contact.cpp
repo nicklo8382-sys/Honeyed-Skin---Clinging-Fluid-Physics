@@ -299,6 +299,13 @@ namespace hs
 		}
 	}
 
+	Vec3 Bodies::Moved(int tri) const
+	{
+		const auto i = body->tris[static_cast<std::size_t>(tri)].p[0];
+		const auto a = Mix(body->points[i], oldLinks), b = Mix(body->points[i], nowLinks);
+		return Get(_mm_sub_ps(_mm_add_ps(Turn(b, figure_->rest[i]), b.at), _mm_add_ps(Turn(a, figure_->rest[i]), a.at))) * (1 - start);
+	}
+
 	std::size_t Bodies::Triangles() const { return body ? body->tris.size() : 0; }
 
 	bool Bodies::Stick(const Vec3& p, Anchor& a) const
@@ -954,7 +961,7 @@ namespace hs
 		if (IsWet(c.shape)) {
 			want = want * kWetEase;  // it goes on over what is there already
 		} else if (const float l = Length(towards); l > 0.1f) {
-			want += towards * (0.7f * Length(want) / l);  // and is drawn to it
+			want += towards * (0.25f * Length(want) / l);  // and leans to it, without turning off its way
 		}
 		if (const float w = Length(want); w > kFastest) {
 			want = want * (kFastest / w);
@@ -1213,7 +1220,7 @@ namespace hs
 					Vec3              in = t.pos[other] - t.pos[i];
 					in = in - c.normal * Dot(in, c.normal);
 					if (const float l = Length(in); l > 1e-6f && t.len[seg] > 0.3f * r) {
-						want += in * ((std::min)(0.08f, 4 * f.surfaceTension / f.skin) / l);
+						want += in * ((std::min)(0.035f, 2 * f.surfaceTension / f.skin) / l);
 					}
 				}
 			}

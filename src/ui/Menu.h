@@ -19,7 +19,8 @@ namespace hs::Menu
 	};
 
 	void          Install();         // reads the ini and adds the page
-	void          ReadIni();         // also on every save load, so the ini can be edited while playing
+	void          ReadIni();
+	void          ReadIniIfChanged();  // on every save load, so the ini can be edited while playing
 	Settings      Get();             // a copy, from any thread
 	bool          RestartWanted();   // once per press of the button
 	bool          RereadWanted();    // read his body again, once per press

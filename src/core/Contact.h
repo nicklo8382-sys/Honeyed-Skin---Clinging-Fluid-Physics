@@ -95,6 +95,8 @@ namespace hs
 
 		int BentPoints() const { return bentPoints; }
 
+		const Body* Skin() const { return figure_ ? body : nullptr; }  // the one in use
+		Vec3        Moved(int a_tri) const;  // how far a triangle went in this frame
 		std::size_t Triangles() const;
 		// The spot of the skin under a point, as it is at the end of the frame. After Look. False if there is none.
 		bool Stick(const Vec3& a_p, Anchor& a_out) const;
