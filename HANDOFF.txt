@@ -1,26 +1,16 @@
-HONEYED SKIN 0.2.0 - stage 1: the first real strand        (changes since 0.1.3)
+HONEYED SKIN 0.2.1 - strand look and test bench        (changes since 0.2.0)
 
 UPLOAD TO GITHUB (this whole folder except HANDOFF.txt, into the repo root, keeping subfolders)
-  README.md, THIRD_PARTY.md, xmake.lua
+  README.md, xmake.lua
+  docs\TESTS.md                                  (new)
   data\SKSE\Plugins\HoneyedSkin.ini
-  data\meshes\HoneyedSkin\TestTube.nif          (new shape - must match the new DLL)
-  data\textures\HoneyedSkin\TestTube.dds, TestTube_n.dds
-  src\pch.h
-  src\core\Strand.h, Strand.cpp                 (new)
-  src\core\StrandTest.h, StrandTest.cpp         (new)
-  src\core\TubeMesh.h, TubeMesh.cpp
+  data\meshes\HoneyedSkin\TestTube.nif
+  src\core\Strand.h, Strand.cpp, StrandTest.h, StrandTest.cpp, TubeMesh.cpp
   src\game\main.cpp
-  src\render\DrawTest.h, DrawTest.cpp
-  src\ui\Menu.h, Menu.cpp                       (new)
-  tests\strand_test.cpp (new), tests\tube_test.cpp
+  src\render\DrawTest.cpp
+  src\ui\Menu.h, Menu.cpp
+  tests\strand_test.cpp, tube_test.cpp
   tools\make_test_mesh.py
 The build workflow has not changed.
 
 THEN: put the built HoneyedSkin.zip in _Claude tools.
-
-IN GAME
-  One strand on the player, pulled from the right hand towards the left, over and over.
-  Settings: SKSE Menu Framework menu, "Honeyed Skin", "Strand test". Or edit the ini and load a save.
-
-PASS: visibly stretches, thins, necks and snaps, clearly better than OStrands, under 0.1 ms a frame.
-NOT IN THIS BUILD: contact with the body or floor (stage 2 and later).

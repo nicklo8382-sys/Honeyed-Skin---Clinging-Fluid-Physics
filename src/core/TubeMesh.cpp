@@ -70,6 +70,13 @@ namespace hs
 			const std::size_t b = i < n ? i : n - 1;
 			out[i] = std::sqrt((t.volume[a] + t.volume[b]) / (kPi * (t.len[a] + t.len[b])));
 		}
+		// Rounds off single-point lumps. Only what is drawn: the liquid itself is not touched.
+		float before = out[0];
+		for (std::size_t i = 1; i < n; ++i) {
+			const float own = out[i];
+			out[i] = 0.25f * before + 0.5f * own + 0.25f * out[i + 1];
+			before = own;
+		}
 	}
 
 	void HideTube(Vertex* v)

@@ -50,6 +50,7 @@ namespace
 			std::vector<Thread> fresh;
 			for (auto& t : all) {
 				Step(t, f, ends, kDown, 1 / 120.0f, passes, how);
+				Drain(t, f, kDown, 1 / 120.0f);
 				Remesh(t, 0.004f);
 				if (Snap(t, f, fresh) && r.snap < 0) {
 					r.snap = i / 120.0f;
@@ -128,19 +129,19 @@ int main()
 	// 3. Pull apart: thins, necks, snaps, keeps its volume.
 	Fluid f;
 	std::puts("      pulling the default strand:");
-	const Pull a = Run(f, 4, Positions::kExact, 0.12f, 0.55f, true);
+	const Pull a = Run(f, 2, Positions::kExact, 0.12f, 0.55f, true);
 	Check("snaps when pulled", a.snap > 0.5f && a.snap < 11, F("after %.2f s, %.0f cm apart", a.snap, a.atLength * 100));
 	Check("necks before it snaps", a.thick > 2.5f * a.thin, F("radius %.2f to %.2f mm in the last moment", a.thin * 1000, a.thick * 1000));
 	Check("volume", a.volumeError < 1e-3f, F("worst change %.4f%%", a.volumeError * 100));
 	// 4. Settled: more passes must not change the answer much. Necking exaggerates tiny differences,
 	// so compare with a fully settled run.
 	const Pull b = Run(f, 64, Positions::kExact);
-	std::printf("      snap time with 4, 8, 16, 64 passes: %.3f %.3f %.3f %.3f s\n", a.snap, Run(f, 8, Positions::kExact).snap, Run(f, 16, Positions::kExact).snap, b.snap);
-	Check("4 passes are enough", std::abs(b.snap / a.snap - 1) < 0.05f, F("snaps at %.3f s, settled %.3f s", a.snap, b.snap));
+	std::printf("      snap time with 2, 4, 16, 64 passes: %.3f %.3f %.3f %.3f s\n", a.snap, Run(f, 4, Positions::kExact).snap, Run(f, 16, Positions::kExact).snap, b.snap);
+	Check("2 passes are enough", std::abs(b.snap / a.snap - 1) < 0.05f, F("snaps at %.3f s, settled %.3f s", a.snap, b.snap));
 	for (const float mu : { 150.0f, 1500.0f }) {
 		Fluid g;
 		g.viscosity = mu;
-		const Pull e = Run(g, 4, Positions::kExact), o = Run(g, 4, Positions::kGaussSeidel), o2 = Run(g, 64, Positions::kGaussSeidel);
+		const Pull e = Run(g, 2, Positions::kExact), o = Run(g, 4, Positions::kGaussSeidel), o2 = Run(g, 64, Positions::kGaussSeidel);
 		std::printf("      mu %.0f, snap time: exact %.2f s | original point-by-point, 4 passes %.2f s, 64 passes %.2f s\n", mu, e.snap, o.snap, o2.snap);
 	}
 	// 5. Nothing explodes over the whole range of the sliders.
@@ -152,7 +153,7 @@ int main()
 				g.viscosity = mu;
 				g.surfaceTension = st;
 				g.breakRadius = br;
-				const Pull p = Run(g, 4, Positions::kExact);
+				const Pull p = Run(g, 2, Positions::kExact);
 				if (!(p.volumeError < 2e-3f) || !std::isfinite(p.worstSpeed) || p.pieces > 200) {
 					++bad;
 					std::printf("      bad: mu %.0f tension %.2f break %.4f: volume %.4f speed %.1f pieces %d\n", mu, st, br, p.volumeError, p.worstSpeed, p.pieces);
@@ -161,7 +162,22 @@ int main()
 		}
 	}
 	Check("stable over the slider range", bad == 0, F("%d of 45 went wrong", bad));
-	// 6. Cost: a full 32-segment strand, 2 steps a frame.
+	// 6. Both ends in exactly the same place, as with touching skin.
+	{
+		Thread     t = MakeThread({ 0, 0, 1 }, { 0, 0, 1 }, 5e-6f, 8);
+		const Vec3 ends[2] = { { 0, 0, 1 }, { 0, 0, 1 } };
+		float      reach = 0;
+		for (int i = 0; i < 600; ++i) {
+			Step(t, Fluid{}, ends, kDown, 1 / 120.0f, 2);
+			Drain(t, Fluid{}, kDown, 1 / 120.0f);
+			Remesh(t, 0.004f);
+			for (const auto& p : t.pos) {
+				reach = std::max(reach, Length(p - ends[0]));
+			}
+		}
+		Check("ends in one place", std::isfinite(t.TotalVolume()) && std::isfinite(t.pos[1].x) && std::isfinite(reach), F("volume %.2f ml, reach %.2f m", t.TotalVolume() * 1e6f, reach));
+	}
+	// 7. Cost: a full 32-segment strand, 2 steps a frame.
 	{
 		Thread     t = Even({ 0, 0, 1 }, { 0.4f, 0, 1 }, 0.001f, 32);
 		const Vec3 ends[2] = { { 0, 0, 1 }, { 0.4f, 0, 1 } };
@@ -170,7 +186,8 @@ int main()
 		g.viscosity = 5000;
 		const auto t0 = std::chrono::steady_clock::now();
 		for (int i = 0; i < 4000; ++i) {
-			Step(t, g, ends, {}, 1 / 120.0f);
+			Step(t, g, ends, {}, 1 / 120.0f, 2);
+			Drain(t, g, kDown, 1 / 120.0f);
 			Remesh(t, 0.004f);
 		}
 		const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 2000;

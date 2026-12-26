@@ -1,8 +1,8 @@
 # Honeyed Skin - Clinging Fluid Physics
 
 Thick liquid for Skyrim SE that clings to skin, creeps, strings, drips and pools.
-MIT licence. Stage 1: one strand on the player, pulled from the right hand to the left.
-It stretches, thins, necks and snaps. No contact with the body yet.
+MIT licence. Stage 1: a strand test bench on the player: pull apart, held between
+both hands, and a blob from above. Every run is measured and logged. No contact with the body yet.
 
 Settings: SKSE Menu Framework (optional), page "Honeyed Skin", or `SKSE/Plugins/HoneyedSkin.ini`.
 

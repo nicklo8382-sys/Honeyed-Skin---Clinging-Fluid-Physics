@@ -37,16 +37,26 @@ namespace hs::Menu
 			float*      value;
 		};
 
-		std::array<Slider, 5> Sliders(Settings& s)
+		std::array<Slider, 13> Sliders(Settings& s)
 		{
 			return { {
-				{ "Viscosity", "Thickness of the liquid (viscosity)", "%.0f Pa s", 5.0f, 5000.0f, 32, 1.0f, &s.test.fluid.viscosity },
+				{ "Viscosity", "Thickness of the liquid (resists stretching)", "%.0f Pa s", 5.0f, 5000.0f, 32, 1.0f, &s.test.fluid.viscosity },
+				{ "Runny", "Resists running down the strand (low = beads and drops)", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &s.test.fluid.runny },
 				{ "BreakRadius", "Snaps when thinner than", "%.2f mm", 0.1f, 2.0f, 32, 1000.0f, &s.test.fluid.breakRadius },
-				{ "SurfaceTension", "Surface tension (pulls it into beads)", "%.3f N/m", 0.0f, 0.5f, 0, 1.0f, &s.test.fluid.surfaceTension },
-				{ "Amount", "Liquid in the strand", "%.1f ml", 0.5f, 20.0f, 32, 1.0f, &s.test.amount },
+				{ "SurfaceTension", "Surface tension (pulls pieces round)", "%.3f N/m", 0.0f, 0.5f, 0, 1.0f, &s.test.fluid.surfaceTension },
+				{ "Amount", "Liquid in the strand", "%.1f ml", 0.5f, 50.0f, 32, 1.0f, &s.test.amount },
 				{ "PullSeconds", "Time to pull it apart", "%.1f s", 0.5f, 20.0f, 32, 1.0f, &s.test.pullSeconds },
+				{ "Blob", "Liquid in the blob", "%.0f ml", 1.0f, 200.0f, 32, 1.0f, &s.test.blob },
+				{ "Height", "Height of the blob above the head", "%.0f cm", 0.0f, 100.0f, 0, 100.0f, &s.height },
+				{ "Distance", "Distance in front of the body", "%.0f cm", 0.0f, 80.0f, 0, 100.0f, &s.distance },
+				{ "Speed", "Speed of the liquid (below 1 is slow motion)", "%.2f x", 0.1f, 1.0f, 0, 1.0f, &s.speed },
+				{ "Shine", "Highlight strength", "%.1f", 0.0f, 15.0f, 0, 1.0f, &s.shine },
+				{ "Sharpness", "Highlight sharpness (higher looks wetter)", "%.0f", 10.0f, 600.0f, 32, 1.0f, &s.sharpness },
+				{ "Reflection", "Reflection strength", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.reflection },
 			} };
 		}
+
+		constexpr const char* kTests[] = { "Pull apart", "Held between both hands", "Blob from above" };
 
 		// The few functions we use, looked up by name in the player's own copy of the framework.
 		// Nothing of the framework itself is included here.
@@ -63,11 +73,11 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.2.0 - one test strand. Read when the game starts and each time a save loads.\n"
+			out << "; Honeyed Skin 0.2.1 - strand test bench. Read when the game starts and each time a save loads.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
-				<< "\n; 1 = the second end pulls away from the first, over and over. 0 = held between both hands\nPull = " << s.test.pull << "\n";
+				<< "\n; 0 = pull apart, 1 = held between both hands, 2 = blob from above\nTest = " << static_cast<int>(s.test.kind) << "\n";
 			for (const auto& w : Sliders(s)) {
 				out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
 			}
@@ -88,22 +98,31 @@ namespace hs::Menu
 				status = g_status;
 				saved = g_saved;
 			}
-			Text("One strand, pulled from the right hand to the left. Changes apply at once.", nullptr);
+			bool changed = Checkbox("Show the test", &s.show);
+			for (int i = 0; i < static_cast<int>(TestKind::kTotal); ++i) {
+				const auto kind = static_cast<TestKind>(i);
+				bool       on = s.test.kind == kind;
+				if (Checkbox(kTests[i], &on) && on) {
+					s.test.kind = kind;
+					changed = true;
+				}
+			}
 			Separator();
-			bool changed = Checkbox("Show the strand", &s.show);
-			changed |= Checkbox("Pull it apart, over and over", &s.test.pull);
+			Text(status.c_str(), nullptr);
+			Separator();
 			for (const auto& w : Sliders(s)) {
 				float shown = *w.value * w.scale;
-				if (SliderFloat(w.label, &shown, w.low, w.high, w.format, w.flags)) {
+				Text(w.label, nullptr);
+				if (SliderFloat((std::string("##") + w.key).c_str(), &shown, w.low, w.high, w.format, w.flags)) {
 					*w.value = std::clamp(shown, w.low, w.high) / w.scale;
 					changed = true;
 				}
 			}
-			if (Button("New strand", { 0, 0 })) {
+			if (Button("Start again", { 0, 0 })) {
 				g_restart = true;
 			}
 			if (Button("Back to defaults", { 0, 0 })) {
-				s.test = {};
+				s = {};
 				changed = true;
 			}
 			if (Button("Save", { 0, 0 })) {
@@ -112,8 +131,6 @@ namespace hs::Menu
 			if (!saved.empty()) {
 				Text(saved.c_str(), nullptr);
 			}
-			Separator();
-			Text(status.c_str(), nullptr);
 			if (changed) {
 				const std::scoped_lock lock(g_lock);
 				g_set = s;
@@ -164,8 +181,8 @@ namespace hs::Menu
 				s.enable = val != 0;
 			} else if (key == "Show") {
 				s.show = val != 0;
-			} else if (key == "Pull") {
-				s.test.pull = val != 0;
+			} else if (key == "Test") {
+				s.test.kind = static_cast<TestKind>(std::clamp(static_cast<int>(val), 0, static_cast<int>(TestKind::kTotal) - 1));
 			}
 			for (const auto& w : sliders) {
 				if (key == w.key) {

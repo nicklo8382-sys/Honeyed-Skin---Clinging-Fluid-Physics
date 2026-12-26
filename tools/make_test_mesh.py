@@ -39,9 +39,9 @@ def nif(path):
     shape += struct.pack('<QHHI', desc, len(tris) // 6, nv, len(verts) + len(tris)) + verts + tris + struct.pack('<I', 0)
     # type 1 (reflections), specular + reflections + shadows + own emit + remappable + z test / z write + envmap light fade
     prop = struct.pack('<IiIi', 1, -1, 0, -1) + struct.pack('<II4f', 0x82400381, 0x00008001, 0, 0, 1, 1)
-    prop += struct.pack('<i4fI', 3, 0, 0, 0, 1, 3) + struct.pack('<4f4f', 1, 0, 120, 1, 1, 1, 3, 0.3) + struct.pack('<ff', 2, 0.45)
+    prop += struct.pack('<i4fI', 3, 0, 0, 0, 1, 3) + struct.pack('<4f4f', 1, 0, 120, 1, 1, 1, 3, 0.3) + struct.pack('<ff', 2, 1.0)
     tex = [r'textures\HoneyedSkin\TestTube.dds', r'textures\HoneyedSkin\TestTube_n.dds', '', '',
-           r'textures\cubemaps\QuickSkyDark_e.dds'] + [''] * 4  # the game's own reflection, not shipped
+           r'textures\cubemaps\ShinyBright_e.dds'] + [''] * 4  # the game's own reflection, not shipped
     texset = struct.pack('<I', 9) + b''.join(struct.pack('<I', len(x)) + x.encode() for x in tex)
 
     blocks = [('BSFadeNode', root), ('BSTriShape', shape), ('BSLightingShaderProperty', prop), ('BSShaderTextureSet', texset)]

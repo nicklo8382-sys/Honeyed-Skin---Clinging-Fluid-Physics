@@ -108,26 +108,53 @@ namespace hs::DrawTest
 				return false;
 			}
 			const RE::NiPoint3 front{ root->world.rotate.entry[0][1], root->world.rotate.entry[1][1], root->world.rotate.entry[2][1] };
-			const auto         right = g_hands[0]->world.translate + front * 8.0f;
-			const auto         left = g_hands[1]->world.translate + front * 8.0f;
+			const auto         ahead = front * (a_set.distance * kMetre);
+			const auto         right = g_hands[0]->world.translate + ahead;
+			const auto         left = g_hands[1]->world.translate + ahead;
+			auto               above = root->world.translate + ahead;
+			above.z += 128.0f * root->world.scale + a_set.height * kMetre;
 			if (Menu::RestartWanted()) {
 				g_test.Restart();
 			}
 			// Positions far from the world's middle are coarse, so the strand counts from where he stands.
 			if (g_test.pieces.empty() || right.GetDistance(g_origin) > 2000.0f) {
-				g_test.Restart();
+				if (!g_test.pieces.empty()) {
+					g_test.Restart();
+				}
 				g_origin = right;
 			}
-			if (g_test.Update(a_set.test, FromWorld(right), FromWorld(left), { front.x, front.y, front.z }, a_dt)) {
+			const TestPlace place{ FromWorld(right), FromWorld(left), FromWorld(above), { front.x, front.y, front.z }, FromWorld(root->world.translate).z };
+			const auto      event = g_test.Update(a_set.test, place, a_dt * a_set.speed);
+			if (event == StrandTest::kFirstSnap) {
 				++g_minute.snaps;
-				const auto line = std::format("Snapped after {:.1f} s, with its ends {:.0f} cm apart.", g_test.snapTime, g_test.snapLength * 100.0f);
-				Menu::SetStatus(line);
-				if (++g_snapsLogged <= 40) {
-					SKSE::log::info("{} (viscosity {:.0f}, breaks at {:.2f} mm, tension {:.3f}, {:.1f} ml, pull {:.1f} s)", line, a_set.test.fluid.viscosity,
-						a_set.test.fluid.breakRadius * 1000.0f, a_set.test.fluid.surfaceTension, a_set.test.amount, a_set.test.pullSeconds);
+			} else if (event == StrandTest::kRunEnded) {
+				static constexpr const char* names[] = { "pull", "held", "blob" };
+				const auto&                  r = g_test.last;
+				const auto line = std::format("{}: {} after {:.1f} s at {:.0f} cm, {} breaks, up to {} pieces, biggest loose piece {:.0f}% of the liquid, {:.2f}% lost",
+					names[static_cast<int>(r.kind)], r.snapTime >= 0 ? "snapped" : "NEVER BROKE UP", r.snapTime >= 0 ? r.snapTime : r.seconds,
+					r.snapLength * 100.0f, r.snaps, r.mostPieces, r.biggestDrop * 100.0f, r.lost * 100.0f);
+				Menu::SetStatus("Last run - " + line);
+				if (++g_snapsLogged <= 150) {
+					const auto& t = a_set.test;
+					SKSE::log::info("{} | viscosity {:.0f}, runny {:.1f}, breaks at {:.2f} mm, tension {:.3f}, {:.1f} ml, blob {:.0f} ml, pull {:.1f} s, speed {:.2f}", line,
+						t.fluid.viscosity, t.fluid.runny, t.fluid.breakRadius * 1000.0f, t.fluid.surfaceTension, t.amount, t.blob, t.pullSeconds, a_set.speed);
 				}
 			}
 			return true;
+		}
+
+		// The surface settings, straight from the menu. The material is only ever used by us.
+		void SetSurface(RE::BSGeometry* a_geom, const Menu::Settings& a_set)
+		{
+			auto* prop = a_geom->GetGeometryRuntimeData().shaderProperty.get();
+			auto* material = prop ? prop->material : nullptr;
+			if (!material || material->GetFeature() != RE::BSShaderMaterial::Feature::kEnvironmentMap) {
+				return;
+			}
+			auto* env = static_cast<RE::BSLightingShaderMaterialEnvmap*>(material);
+			env->specularColorScale = a_set.shine;
+			env->specularPower = a_set.sharpness;
+			env->envMapScale = a_set.reflection;
 		}
 
 		// Drawing thread, with g_lock held.
@@ -138,6 +165,7 @@ namespace hs::DrawTest
 			if (!tri || !tri->vertexBuffer || !context) {
 				return;
 			}
+			SetSurface(a_geom, a_set);
 			const auto t0 = Clock::now();
 			const bool visible = a_set.show && Simulate(a_set, a_dt);
 			const auto t1 = Clock::now();
@@ -149,6 +177,10 @@ namespace hs::DrawTest
 				const auto&               world = a_geom->world;
 				const auto                turn = world.rotate.Transpose();
 				const float               shrink = 1.0f / world.scale;
+				// Never drawn much finer than a pixel, or a thin thread flickers into dots.
+				auto*       camera = RE::PlayerCamera::GetSingleton();
+				const auto  eye = camera && camera->cameraRoot ? camera->cameraRoot->world.translate : world.translate;
+				const float finest = std::clamp(eye.GetDistance(ToWorld(g_test.ends[0])) * 0.0008f, 0.02f, 0.5f);
 				for (const auto& piece : g_test.pieces) {
 					if (used == kTubes) {
 						break;
@@ -160,7 +192,7 @@ namespace hs::DrawTest
 					}
 					PointRadii(piece, radii);
 					for (float& r : radii) {
-						r *= kMetre * shrink;
+						r = (std::max)(r * kMetre, finest) * shrink;
 					}
 					BuildTube(g_verts.data() + used++ * kTubeVerts, points, radii);
 				}
@@ -510,7 +542,7 @@ namespace hs::DrawTest
 	{
 		Menu::Install();
 		const auto set = Menu::Get();
-		SKSE::log::info("strand test: enabled {}, viscosity {}, pull {}", set.enable, set.test.fluid.viscosity, set.test.pull);
+		SKSE::log::info("strand test: enabled {}, test {}, viscosity {}", set.enable, static_cast<int>(set.test.kind), set.test.fluid.viscosity);
 		if (!set.enable) {
 			return;
 		}

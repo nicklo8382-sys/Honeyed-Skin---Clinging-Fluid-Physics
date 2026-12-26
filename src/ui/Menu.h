@@ -10,6 +10,12 @@ namespace hs::Menu
 		bool         enable = true;
 		bool         show = true;
 		TestSettings test;
+		float        distance = 0.2f;    // metres in front of the hands
+		float        height = 0.4f;      // metres above the head, for the blob
+		float        speed = 1.0f;       // slow motion below 1
+		float        shine = 3.0f;       // strength of highlights
+		float        sharpness = 120.0f;  // size of highlights: higher is smaller and wetter
+		float        reflection = 1.0f;
 	};
 
 	void          Install();         // reads the ini and adds the page

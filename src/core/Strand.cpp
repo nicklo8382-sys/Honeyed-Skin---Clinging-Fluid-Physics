@@ -13,6 +13,7 @@ namespace hs
 	{
 		constexpr float kPi = 3.14159265f;
 		constexpr Vec3  kX{ 1, 0, 0 };
+		constexpr float kTiny = 1e-4f;     // m: no segment counts as shorter, even with both ends in one place
 		constexpr float kFastest = 15.0f;  // m/s: only tiny scraps of watery liquid ever get near this
 
 		Quat operator*(const Quat& a, const Quat& b) { return { b.v * a.w + a.v * b.w + Cross(a.v, b.v), a.w * b.w - Dot(a.v, b.v) }; }
@@ -57,6 +58,9 @@ namespace hs
 			if (lv < 1e-20f) {
 				return;
 			}
+			if (Length(edge) < 1e-7f) {
+				return;
+			}
 			if (lb < 1e-6f * lv) {
 				t.rot[s] = FromTo(kX, edge * (1 / Length(edge)));
 				return;
@@ -87,21 +91,23 @@ namespace hs
 		return static_cast<float>(v);
 	}
 
-	Thread MakeThread(const Vec3& a, const Vec3& b, float a_volume, std::size_t a_segments)
+	Thread MakeThread(const Vec3& a, const Vec3& b, float a_volume, std::size_t a_segments, const Vec3& a_va, const Vec3& a_vb)
 	{
 		Thread      t;
 		const Vec3  d = b - a;
-		const float l = (std::max)(1e-5f, Length(d));
+		const float l = (std::max)(kTiny * a_segments, Length(d));
 		float       sum = 0;
 		for (std::size_t i = 0; i <= a_segments; ++i) {
 			t.pos.push_back(a + d * (static_cast<float>(i) / a_segments));
-			t.vel.push_back({});
+			t.vel.push_back(a_va + (a_vb - a_va) * (static_cast<float>(i) / a_segments));
 		}
 		for (std::size_t s = 0; s < a_segments; ++s) {
 			const float u = 2.0f * (s + 0.5f) / a_segments - 1.0f;
 			t.len.push_back(l / a_segments);
-			t.volume.push_back(1.0f + 1.5f * u * u * u * u);
-			t.rot.push_back(FromTo(kX, d * (1 / l)));
+			const float x = static_cast<float>(s);
+			const float uneven = 0.10f * std::sin(x * 1.9f + 0.7f) + 0.08f * std::sin(x * 3.1f + 2.0f);
+			t.volume.push_back((1.0f + 0.5f * u * u) * (1.0f + uneven));
+			t.rot.push_back(Length(d) > 1e-6f ? FromTo(kX, d * (1 / Length(d))) : Quat{});
 			sum += t.volume.back();
 		}
 		for (float& v : t.volume) {
@@ -132,7 +138,7 @@ namespace hs
 
 		// Viscous thread: the shape it has now is its rest shape, so it only resists CHANGE.
 		for (std::size_t s = 0; s < n; ++s) {
-			t.len[s] = (std::max)(1e-6f, Length(t.pos[s + 1] - t.pos[s]));
+			t.len[s] = (std::max)(kTiny, Length(t.pos[s + 1] - t.pos[s]));
 			// Stretching stiffness 3 mu A / h. The solver stores it times the length, and A x length
 			// is the volume, so this never changes as the thread thins. The force does: it is kss / len.
 			kss[s] = 3 * f.viscosity * t.volume[s] / h;
@@ -270,9 +276,48 @@ namespace hs
 			t.pos[i] += dx[i];
 		}
 		for (std::size_t s = 0; s < n; ++s) {
-			t.len[s] = (std::max)(1e-6f, Length(t.pos[s + 1] - t.pos[s]));
+			t.len[s] = (std::max)(kTiny, Length(t.pos[s + 1] - t.pos[s]));
 		}
 		t.age += h;
+	}
+
+	void Drain(Thread& t, const Fluid& f, const Vec3& g, float h)
+	{
+		const std::size_t n = t.Segments();
+		if (n < 2) {
+			return;
+		}
+		for (std::size_t s = 0; s + 1 < n; ++s) {
+			// Laminar flow down a round thread: pi r^4 density g / (8 viscosity).
+			const Vec3  d = t.pos[s + 2] - t.pos[s];
+			const float along = Dot(g, d) / (std::max)(1e-6f, Length(d));
+			const auto  from = along > 0 ? s : s + 1;
+			const auto  to = along > 0 ? s + 1 : s;
+			if ((from == 0 && t.held[0]) || (from + 1 == n && t.held[1])) {
+				continue;  // liquid touching a surface stays on it, so a foot is left behind
+			}
+			const float r = t.Radius(from);
+			const float flow = kPi * r * r * r * r * f.density * std::abs(along) / (8 * f.runny);
+			const float move = (std::min)(flow * h, 0.1f * t.volume[from]);
+			t.volume[from] -= move;
+			t.volume[to] += move;
+		}
+		// A place much fatter than its neighbours spreads out: surface tension does not allow a disc.
+		for (std::size_t s = 0; s < n; ++s) {
+			const float r = t.Radius(s);
+			for (int side = -1; side <= 1; side += 2) {
+				if ((side < 0 && s == 0) || (side > 0 && s + 1 == n)) {
+					continue;
+				}
+				const std::size_t o = side < 0 ? s - 1 : s + 1;
+				const float       step = 0.5f * (t.len[s] + t.len[o]);
+				if (r - t.Radius(o) > 0.7f * step) {
+					const float move = 0.08f * t.volume[s];
+					t.volume[s] -= move;
+					t.volume[o] += move;
+				}
+			}
+		}
 	}
 
 	void Remesh(Thread& t, float shortest)
@@ -319,8 +364,10 @@ namespace hs
 			t.len.erase(t.len.begin() + at + 1);
 			t.rot.erase(t.rot.begin() + at + 1);
 			const Vec3 d = t.pos[s + 1] - t.pos[s];
-			t.len[s] = (std::max)(1e-6f, Length(d));
-			t.rot[s] = FromTo(kX, d * (1 / t.len[s]));
+			t.len[s] = (std::max)(kTiny, Length(d));
+			if (const float real = Length(d); real > 1e-7f) {
+				t.rot[s] = FromTo(kX, d * (1 / real));
+			}
 		}
 	}
 

@@ -33,7 +33,7 @@ int main(int argc, char** argv)
 	std::memcpy(rest.data(), nif.data() + at + 8, bytes);
 	std::memcpy(tris.data(), nif.data() + at + 8 + bytes, triBytes);
 
-	// The whole in-game test, with hands that sway, at 60 frames a second.
+	// The whole in-game bench, with hands that sway, at 60 frames a second: 60 s of each test.
 	StrandTest   test;
 	TestSettings set;
 	double       solve = 0, build = 0, worst = 0;
@@ -42,14 +42,25 @@ int main(int argc, char** argv)
 	std::vector<Vec3>  pts;
 	std::vector<float> radii;
 	std::ofstream      dump(argc > 2 ? argv[2] : "/dev/null", std::ios::binary);
-	constexpr int      frames = 60 * 60;
+	constexpr int      frames = 3 * 60 * 60;
+	float              lost = 0;
 	for (int f = 0; f < frames; ++f) {
+		set.kind = static_cast<TestKind>(f / 3600);
 		const float time = f / 60.0f;
 		const Vec3  a{ 0.02f * std::sin(time * 1.3f), 0, 0.02f * std::sin(time * 2.1f) };
 		const Vec3  b{ 0.55f + 0.02f * std::sin(time * 1.7f), 0, 0.02f * std::cos(time) };
 		const auto  t0 = std::chrono::steady_clock::now();
-		snaps += test.Update(set, a, b, { 0, 1, 0 }, 1 / 60.0f);
+		const auto  event = test.Update(set, { a, b, { 0.3f, 0, 1.0f }, { 0, 1, 0 }, -1.0f }, 1 / 60.0f);
 		const auto t1 = std::chrono::steady_clock::now();
+		if (event == StrandTest::kRunEnded) {
+			const auto& r = test.last;
+			++snaps;
+			lost = std::max(lost, r.lost);
+			if (snaps < 4 || f % 3600 > 3000) {
+				std::printf("test %d: snapped at %.2f s, %.0f cm, %d snaps, up to %d pieces, biggest drop %.0f%%, lost %.4f%%\n", static_cast<int>(r.kind),
+					r.snapTime, r.snapLength * 100, r.snaps, r.mostPieces, r.biggestDrop * 100, r.lost * 100);
+			}
+		}
 		std::uint32_t used = 0;
 		for (const auto& t : test.pieces) {
 			pts.clear();
@@ -85,7 +96,7 @@ int main(int argc, char** argv)
 				}
 			}
 		}
-		if (f % 6 == 0 && f < 480) {
+		if (f % 6 == 0 && f % 3600 < 480) {
 			dump.write(reinterpret_cast<const char*>(&used), 4);
 			dump.write(reinterpret_cast<const char*>(v.data()), used * kTubeVerts * sizeof(Vertex));
 		}
@@ -95,10 +106,10 @@ int main(int argc, char** argv)
 	for (std::uint32_t i = 0; i < kTubeVerts; ++i) {
 		order += v[i].uv[0] != rest[i].uv[0] || std::abs(v[i].uv[1] - rest[i].uv[1]) > 1;
 	}
-	std::printf("%d snaps in 60 s, up to %zu pieces\n", snaps, most);
+	std::printf("%d runs in 3 minutes, up to %zu pieces\n", snaps, most);
 	std::printf("not a number or too far: %d | triangles facing inward: %d of %d | out of order: %d\n", bad, inward, checked, order);
 	std::printf("per frame: strand %.1f us, tube %.1f us, worst together %.0f us\n", solve / frames, build / frames, worst);
-	const bool ok = !bad && inward * 1000 < checked && !order && snaps > 3 && most < kTubes;
+	const bool ok = !bad && inward * 1000 < checked && !order && snaps > 15 && lost < 1e-3f && most < kTubes;
 	std::puts(ok ? "PASS" : "FAIL");
 	return ok ? 0 : 1;
 }
