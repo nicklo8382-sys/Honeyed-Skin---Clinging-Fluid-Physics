@@ -1,28 +1,22 @@
-Honeyed Skin 0.1.1 - drawing test fix (changes since the 0.1.0 build)
+Honeyed Skin 0.1.2 - safer attaching (changes since the 0.1.1 build)
 
 FIXED
-The tube froze during OStim scenes. The game stops updating the player there, and 0.1.0
-relied on that update. It now runs once per drawn frame instead.
+After a save was loaded, 0.1.1 attached the tube from a background thread, and the game
+froze about half a second later. Not proven to be the cause, but it was unsafe. The tube is
+now only attached on the main thread, at least 2 seconds after a load.
 
-UPLOAD
-1. xmake.lua to the repo's main page.
-2. src/game/main.cpp and src/render/DrawTest.cpp, each into its own folder.
-3. The whole data folder to the repo's main page. It was missing from the 0.1.0 build.
-4. .github/workflows/build.yml: it should contain the line
-     if [ -d data ]; then cp -r data/. out/; fi
-   If not, replace all of it with "workflow to paste.txt".
-5. Download the zip from the last build and put it in _Claude tools.
+UPLOAD (each into its own folder, replacing the old one)
+  xmake.lua
+  src/game/main.cpp
+  src/render/DrawTest.cpp
+  data/SKSE/Plugins/HoneyedSkin.ini
+The workflow has not changed. Put the built zip in _Claude tools.
 
 TEST
-- The tube always has a bead sliding down it, so you can see if it stops.
-- It should keep moving in scenes, and stand still only in menus that pause the game.
+Load a save, wait for the tube, load again. Do that 5 times, once straight after a scene.
 
 MD5
-1c0009c3e0c2519573e8f94c91fdb9da  workflow to paste.txt
-09e40c18731d37ca87ca03447ae2bd77  xmake.lua
-054ec9ccfb142d83b59658a8ec043756  src/game/main.cpp
-1822433f13b175012c978e03e4e70c90  src/render/DrawTest.cpp
-2e98414b7e0ce963dd2c6bed20f84656  data/SKSE/Plugins/HoneyedSkin.ini
-529bda1ec3aaea61a207c5611a2f527a  data/meshes/HoneyedSkin/TestTube.nif
-62530f477b020459f05255503a1e9429  data/textures/HoneyedSkin/TestTube.dds
-522c735ab6ebe351b598926ea6a2fb57  data/textures/HoneyedSkin/TestTube_n.dds
+ff9deb6a54028589fe80516d4f883a23  xmake.lua
+97d40131a22ee69d7b14fa2b843d35b6  src/game/main.cpp
+c3a8504df415b789486e0a20880f2342  src/render/DrawTest.cpp
+a553497ec2c8c358838d64ca3c980930  data/SKSE/Plugins/HoneyedSkin.ini

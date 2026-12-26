@@ -59,7 +59,6 @@ namespace hs::DrawTest
 		bool                g_pausedNow = false;
 		std::uint64_t       g_lastDrawnWrite = 0;
 		std::uint32_t       g_lastDrawnFrame = 0xFFFFFFFF;
-		std::uint32_t       g_drawThread = 0;
 
 		std::atomic<std::uint32_t>   g_frame{ 0xFFFFFFFF };
 		std::atomic<RE::BSGeometry*> g_geom{ nullptr };
@@ -67,7 +66,9 @@ namespace hs::DrawTest
 		std::atomic<std::uint64_t>   g_updates{ 0 };
 		std::atomic<std::uint32_t>   g_updateThread{ 0 };
 		std::atomic<std::uint32_t>   g_attaches{ 0 };
-		std::atomic<std::int64_t>    g_lastUpdateMs{ 0 };
+		std::atomic<std::uint32_t>   g_drawThread{ 0 };
+		std::atomic<std::int64_t>    g_loadedMs{ 0 };  // when a save last finished loading
+		std::atomic<std::uint32_t>   g_sinceAttach{ 0 };  // frames drawn since the last attach
 		std::atomic<bool>            g_attaching{ false };
 		std::atomic<bool>            g_failed{ false };
 		std::atomic<RE::NiAVObject*> g_parent{ nullptr };  // compared only, never followed
@@ -155,7 +156,7 @@ namespace hs::DrawTest
 			g_total.Add(g_minute);
 			g_minute = {};
 			LogLine("TOTAL", g_total);
-			SKSE::log::info("threads: player update {}, draw {} | attached {} times", g_updateThread.load(), g_drawThread, g_attaches.load());
+			SKSE::log::info("threads: player update {}, draw {} | attached {} times", g_updateThread.load(), g_drawThread.load(), g_attaches.load());
 		}
 
 		bool CheckMesh(RE::BSGeometry* a_geom)
@@ -217,7 +218,7 @@ namespace hs::DrawTest
 			g_failed = true;
 		}
 
-		// Player update when it runs, otherwise an SKSE task. g_attaching keeps it to one at a time.
+		// Only ever on the main thread, between frames: see TryAttach.
 		void Attach(const char* a_from)
 		{
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -258,6 +259,7 @@ namespace hs::DrawTest
 			node->Update(data);
 
 			g_parent = root;
+			g_sinceAttach = 0;
 			g_geom = geom;
 			SKSE::log::info("test tube attached to the player (from {}, thread {}, time {})", a_from, ThreadId(), ++g_attaches);
 		}
@@ -267,16 +269,24 @@ namespace hs::DrawTest
 			return a_root && (a_root != g_parent.load() || !g_geom.load());
 		}
 
-		void OnUpdate(RE::PlayerCharacter* a_player)
+		// Adding to his skeleton from any other thread can corrupt it while the game is using it.
+		// SKSE tasks do NOT run on the main thread in every setup, so they are never used here.
+		// Actor updates happen before drawing; the thread check makes sure of the right one.
+		void TryAttach(const char* a_from)
 		{
-			++g_updates;
-			g_updateThread = ThreadId();
-			g_lastUpdateMs = NowMs();
-			if (g_failed || !NeedsAttach(a_player->Get3D(false)) || g_attaching.exchange(true)) {
+			constexpr std::int64_t settleMs = 2000;  // let the game finish loading first
+			if (g_failed || ThreadId() != g_drawThread.load() || NowMs() - g_loadedMs.load() < settleMs) {
 				return;
 			}
-			g_geom = nullptr;
-			Attach("player update");
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !NeedsAttach(player->Get3D(false)) || g_attaching.exchange(true)) {
+				return;
+			}
+			auto* ui = RE::UI::GetSingleton();
+			if (ui && !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) {
+				g_geom = nullptr;
+				Attach(a_from);
+			}
 			g_attaching = false;
 		}
 
@@ -299,17 +309,6 @@ namespace hs::DrawTest
 				}
 			}
 			MinuteLog();
-
-			// His 3D can be replaced during a scene, when the player's update is not running.
-			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!g_pausedNow && !g_failed && player && NowMs() - g_lastUpdateMs.load() > 1000 &&
-				NeedsAttach(player->Get3D(false)) && !g_attaching.exchange(true)) {
-				g_geom = nullptr;
-				SKSE::GetTaskInterface()->AddTask([] {
-					Attach("task");
-					g_attaching = false;
-				});
-			}
 		}
 
 		// Each time our own shape is about to be drawn: checks only, no writing.
@@ -325,6 +324,10 @@ namespace hs::DrawTest
 			} else {
 				g_lastDrawnFrame = frame;
 				++g_minute.frames;
+				// Written straight away, so a freeze can be placed before or after these.
+				if (const auto n = ++g_sinceAttach; n == 1 || n == 10 || n == 300) {
+					SKSE::log::info("frame {} since the tube was attached: drawn", n);
+				}
 				if (g_pausedNow) {
 					++g_minute.paused;
 				} else if (serial == g_lastDrawnWrite) {
@@ -339,7 +342,20 @@ namespace hs::DrawTest
 			static void thunk(RE::PlayerCharacter* a_this, float a_delta)
 			{
 				func(a_this, a_delta);
-				OnUpdate(a_this);
+				++g_updates;
+				g_updateThread = ThreadId();
+				TryAttach("player update");
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// The player's update stops during scenes, so anyone else's near him will do.
+		struct CharacterUpdate
+		{
+			static void thunk(RE::Character* a_this, float a_delta)
+			{
+				func(a_this, a_delta);
+				TryAttach("someone else's update");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -378,12 +394,15 @@ namespace hs::DrawTest
 		SetupGeometry<1>::func = utility.write_vfunc(0x6, SetupGeometry<1>::thunk);
 		REL::Relocation<std::uintptr_t> player{ RE::VTABLE_PlayerCharacter[0] };
 		PlayerUpdate::func = player.write_vfunc(REL::Relocate(0xAD, 0xAD, 0xAF), PlayerUpdate::thunk);
+		REL::Relocation<std::uintptr_t> character{ RE::VTABLE_Character[0] };
+		CharacterUpdate::func = character.write_vfunc(REL::Relocate(0xAD, 0xAD, 0xAF), CharacterUpdate::thunk);
 		SKSE::log::info("drawing test: hooks in place");
 	}
 
 	void OnSaveLoad()
 	{
 		g_geom = nullptr;
-		SKSE::log::info("save loaded: the tube will be attached again");
+		g_loadedMs = NowMs();
+		SKSE::log::info("save loaded: the tube will be attached again once the game has settled");
 	}
 }
