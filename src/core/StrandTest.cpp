@@ -692,6 +692,8 @@ namespace hs
 				run.onSkin = skin / poured + run.streaks + run.film;
 				run.onFloor = drained / poured;
 				run.removed = removed / poured;
+				run.strung = film.strung;  // before it starts over and these are gone
+				run.pressed = film.pressed;
 			}
 			last = run;
 			event = kRunEnded;
@@ -828,7 +830,9 @@ namespace hs
 					r.poured += some;
 				}
 				Drain(t, fluid, kGravity, h);
-				DrawIn(t, fluid, h);
+				if (!t.spent) {
+					DrawIn(t, fluid, h);
+				}
 				r.drained += CutBelow(t, place.floor);
 				if (!t.feeding && Snap(t, fluid, r.fresh)) {
 					++r.snaps;

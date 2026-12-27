@@ -720,31 +720,37 @@ namespace hs
 	int LetGo(Thread& t, const Fluid& f, float blocked, float h, std::vector<Thread>& out)
 	{
 		const bool both = t.held[0] && t.held[1];
-		if (t.bead || t.feeding || t.Segments() < 1 || (!t.held[0] && !t.held[1])) {
+		// The tail a drop leaves as it slides or falls from skin: stuck there at one end only.
+		const std::size_t points = t.pos.size();
+		const int         stuck = t.held[0] || t.held[1] || t.bead || points < 4 ? -1 : t.touch[0].shape >= 0 && t.touch[points - 1].shape < 0 ? 0 : t.touch[points - 1].shape >= 0 && t.touch[0].shape < 0 ? 1 : -1;
+		const bool        tail = stuck >= 0 && static_cast<std::size_t>(t.Touching()) * 3 <= points;
+		if (t.bead || t.feeding || t.Segments() < 1 || (!t.held[0] && !t.held[1] && !tail)) {
 			t.blocked = 0;
 			return 0;
 		}
+		const bool first = tail ? stuck == 0 : t.held[0];  // which end stays
 		t.blocked = blocked >= 0 ? t.blocked + h : 0.0f;
 		const float long_ = both ? Length(t.pos.back() - t.pos[0]) : t.TotalLength();
 		// What hangs from skin lets go sooner than what spans two skins or hangs from the tip.
-		const bool  skin = !both && (t.Rooted(0) || t.Rooted(1));
-		const bool  far_ = long_ > f.reach * (skin ? 0.6f : 1.0f) * (0.85f + 0.15f * t.thick);
+		const bool  skin = !both && (tail || t.Rooted(0) || t.Rooted(1));
+		const bool  far_ = long_ > f.reach * (skin ? 0.4f + 0.6f * f.hanging * f.hanging : 1.0f) * (0.85f + 0.15f * t.thick);
 		// Between two skins it sags and gives way by itself after a while, stretched or not.
 		const bool  old = both && t.age > (2 + 6 * f.sticky) * (0.7f + 0.3f * t.thick);
 		// Hanging from one place, there is only so much that can hang there before it drips.
 		const float most = (0.05f + 0.35f * f.tip) * 1e-6f, all = t.TotalVolume();
 		// One that is still sinking is on its way to becoming a string: that is left to its length.
-		const float sinks = both ? 0.0f : Length((t.held[0] ? t.vel.back() : t.vel[0]) - (t.held[0] ? t.vel[0] : t.vel.back()));
-		bool        heavy = !both && all > most && t.age > 0.3f && long_ < 0.3f * f.reach && (sinks < 0.02f || all > 4 * most);
+		const float sinks = both ? 0.0f : Length((first ? t.vel.back() : t.vel[0]) - (first ? t.vel[0] : t.vel.back()));
+		bool        heavy = !both && !tail && all > most && t.age > 0.3f && long_ < 0.3f * f.reach && (sinks < 0.02f || all > 4 * most);
 		if (heavy && all <= 4 * most) {
 			// Not as a ball popping off: it first draws out into a teardrop on a short neck.
 			const float ball = std::cbrt(all * 0.2387f);
 			if (long_ < 3.2f * ball) {
-				const float       by = (0.01f + 0.03f * (all / most - 1)) * h;
+				const float       sag = 0.01f + 0.03f * (all / most - 1);  // m/s
 				const std::size_t n_ = t.pos.size();
 				for (std::size_t i = 0; i < n_; ++i) {
-					const float along = static_cast<float>(t.held[0] ? i : n_ - 1 - i) / static_cast<float>(n_ - 1);
-					t.pos[i].z -= by * along;
+					const float along = static_cast<float>(first ? i : n_ - 1 - i) / static_cast<float>(n_ - 1);
+					t.pos[i].z -= sag * h * along;
+					t.vel[i].z = (std::min)(t.vel[i].z, -sag * along);
 				}
 				heavy = false;
 			}
@@ -777,20 +783,21 @@ namespace hs
 				at = t.Radius(s) < t.Radius(at) ? s : at;
 			}
 		} else {
-			const float keep = (0.1f + 0.25f * f.tip) * long_;
+			// At the tip only a stump stays, so nothing has to curl back up: it breaks off there.
+			const float keep = skin ? (0.1f + 0.25f * f.tip) * long_ : (std::min)((0.1f + 0.25f * f.tip) * long_, 0.006f);
 			float       run = 0;
 			at = 1;
 			for (std::size_t k = 0; k + 2 < n; ++k) {
-				const std::size_t s = t.held[0] ? k : n - 1 - k;
+				const std::size_t s = first ? k : n - 1 - k;
 				run += t.len[s];
 				at = s;
 				if (run >= keep) {
 					break;
 				}
 			}
-			at = t.held[0] ? std::clamp<std::size_t>(at, 2, n - 2) : std::clamp<std::size_t>(at, 1, n - 3);
+			at = first ? std::clamp<std::size_t>(at, 2, n - 2) : std::clamp<std::size_t>(at, 1, n - 3);
 			// What stays behind takes its share along, so there is something to see there.
-			const std::size_t a = t.held[0] ? 0 : at + 1, b = t.held[0] ? at : n, c = t.held[0] ? at + 1 : 0, d = t.held[0] ? n : at;
+			const std::size_t a = first ? 0 : at + 1, b = first ? at : n, c = first ? at + 1 : 0, d = first ? n : at;
 			float             stays = 0, falls = 0;
 			for (std::size_t s = a; s < b; ++s) {
 				stays += t.volume[s];
@@ -809,6 +816,7 @@ namespace hs
 				}
 			}
 		}
+			t.spent = !skin;  // both halves
 		t.blocked = 0;
 		return Cut(t, at, out);
 	}

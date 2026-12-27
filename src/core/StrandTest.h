@@ -87,6 +87,7 @@ namespace hs
 		int      splashes = 0;
 		int      letGo = 0;
 		float    swapStreaks = 0, swapLayer = 0;  // m3 that went missing when the body was read again: must stay 0
+		int      strung = 0, pressed = 0;  // strings begun from skin, and times skin squashed the layer
 		int      parted = 0;       // strings that grew too long, or had skin come between their ends
 		float    hardest = 0;      // m/s
 		int      roll = 0;         // which throw of the dice this was, see TestSettings

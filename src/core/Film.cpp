@@ -763,7 +763,7 @@ namespace hs
 				if (!bridge && fed < 2e-9f * dt && t.age > 0.2f) {
 					const std::size_t n = t.Segments();
 					const bool        lies = static_cast<std::size_t>(t.Touching()) + 1 >= n;
-					if (t.TotalLength() < 0.007f || n < 2) {
+					if (t.TotalLength() < 0.04f || n < 2) {  // a stump goes back in, it does not stand there as a rod
 						float      share = 1 - std::exp(-dt * 3);
 						const float has = t.TotalVolume();
 						share = has * (1 - share) < 1e-8f ? 1.0f : share;
@@ -788,9 +788,34 @@ namespace hs
 
 	// Skin pressed on a thick patch squashes it: what does not fit in the gap goes on to the other skin
 	// and out to the sides. A share of the thick spots is looked at each time, in turn.
-	void Film::Press(const Bodies& bodies)
+	void Film::Press(std::vector<Thread>& liquid, const Fluid& f, const Bodies& bodies)
 	{
 		const auto& fine = body->fine;
+		// A loose drop caught between two skins does not stand there on edge: it goes into the layer.
+		int looked_ = 0;
+		for (auto& t : liquid) {
+			if (!t.bead || t.Segments() != 2 || t.touch[1].shape < 0 || static_cast<std::size_t>(t.touch[1].shape) >= body->tris.size() || looked_++ >= 40) {
+				continue;
+			}
+			Vec3   on, out_;
+			Anchor there;
+			bodies.Where({ t.touch[1].shape, { 0.34f, 0.33f, 0.33f } }, on, out_);
+			if (!bodies.Facing(t.pos[1], out_, 2 * t.BallRadius() + 0.002f, there)) {
+				continue;
+			}
+			const float has = t.TotalVolume();
+			const float in = Lay(t.touch[1].shape, t.pos[1], t.pos[1], 2.5f * t.BallRadius(), has, 3 * Heaviest(f), bodies);
+			if (in >= 0.98f * has) {
+				dried += has - in;
+				t.volume.clear();
+				++pressed;
+			} else if (in > 0) {
+				for (float& v : t.volume) {
+					v = (std::max)(v * (1 - in / has), 1e-13f);
+				}
+			}
+		}
+		std::erase_if(liquid, [](const Thread& t) { return t.volume.empty(); });
 		static thread_local std::vector<std::uint32_t> thick;
 		thick.clear();
 		for (const auto i : wet) {
@@ -1080,7 +1105,7 @@ namespace hs
 		Flow(f, g, dt);
 		Feed(liquid, f, bodies, g, dt);
 		Bridge(liquid, most, f, bodies, dt);
-		Press(bodies);
+		Press(liquid, f, bodies);
 		Drip(liquid, most, f, bodies, g, dt);
 
 		// Nearly more than can be drawn: what has been there longest dries first.

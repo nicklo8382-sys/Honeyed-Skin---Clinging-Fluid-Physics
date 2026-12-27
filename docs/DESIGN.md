@@ -191,6 +191,19 @@ the ground for seconds, and a string between two skins was fed from the layer fo
   little darker than dry skin); the liquid fades in from there to solid at about 1 mm, with no line at
   its edge. Dry, the sheen goes and what is left is a soft amber tint.
 
+## Breaking off at the tip, tails, stumps (0.6.3)
+
+- A string at the tip that lets go leaves only a stump of 6 mm at most, with its share of the liquid,
+  and neither half draws itself up afterwards (`Thread::spent`): it breaks off and falls as it is.
+  The bead that stays sinks at 1 to 10 cm/s once it is too heavy, then drips.
+- The tail a drop leaves as it slides or falls from skin (stuck there at one end, in the air for the
+  rest, not held) lets go like a hanging string. What hangs from skin may be as long as Reach times
+  0.4 + 0.6 x Hanging squared, so a liquid made for long strands keeps them (Webbing.ini).
+- A stump of up to 4 cm that the layer no longer feeds goes back into it (was 7 mm).
+- A loose drop on skin with other skin facing it within twice its width goes into the layer.
+- Layer.dds: the sheen and the dried tint fade in over a wider band.
+- The log's "strings from skin" and "squashed" are now taken before the run starts over.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

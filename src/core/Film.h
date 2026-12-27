@@ -128,7 +128,7 @@ namespace hs
 		// and takes in what is left of them.
 		void Feed(std::vector<Thread>& a_liquid, const Fluid& a_f, const Bodies& a_bodies, const Vec3& a_gravity, float a_dt);
 		// Skin that touches skin and parts again: strings form in between.
-		void Press(const Bodies& a_bodies);
+		void Press(std::vector<Thread>& a_liquid, const Fluid& a_f, const Bodies& a_bodies);
 		void Bridge(std::vector<Thread>& a_liquid, std::size_t a_most, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
 		// Takes a part of what is around a spot and above a thickness. Nothing if there is less than a_least. Returns how much, m3.
 		float Gather(std::uint32_t a_spot, float a_reach, float a_low, float a_part, float a_most, float a_least = 0);
