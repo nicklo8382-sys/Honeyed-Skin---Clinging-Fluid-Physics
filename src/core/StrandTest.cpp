@@ -676,12 +676,23 @@ namespace hs
 		points[1] = b;
 
 		Event      event = kNothing;
+		if (body) {  // which kind of strand grows long, for the log
+			for (const auto& t : pieces) {
+				if (t.bead || t.feeding || t.Segments() < 3) {
+					continue;
+				}
+				const bool both = t.held[0] && t.held[1], one = t.held[0] != t.held[1];
+				const int  kind = both ? 1 : one ? 0 : t.Touching() > 0 ? 2 : 3;
+				run.longest[kind] = (std::max)(run.longest[kind], both ? Length(t.pos.back() - t.pos[0]) : t.TotalLength());
+			}
+		}
 		const bool finished = known && !again && time > 0 && !jumped && set.kind == run.kind &&
 		                      (time > RunLength(set) || (!body && poured > 0 && (pieces.empty() || (run.snapTime >= 0 && time - run.snapTime > kRestartAfter))));
 		if (finished && !(set.keepGoing && told)) {
 			told = true;
 			run.seconds = time;
 			run.poured = poured * 1e6f;
+
 			if (poured > 0) {
 				float skin = 0;
 				for (const auto& t : pieces) {

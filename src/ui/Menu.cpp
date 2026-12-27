@@ -76,7 +76,7 @@ namespace hs::Menu
 				{ "Hold", "Slow to start: lies still until pulled harder than this, or shaken", "%.0f Pa", 0.0f, 100.0f, 0, 1.0f, &f.hold, kSkin },
 				{ "Warming", "Gets runnier as it warms up on the skin", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.warming, kSkin },
 				{ "Stay", "Dries after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
-				{ "Drying", "Drying: how much it dulls, slows and leaves a mark. Any value above 0.33 turns fully amber (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
+				{ "Drying", "Drying: how much it dulls, slows and leaves a mark. Any value above 0.33 turns fully pale (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
 				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
 				{ "SplashSpeed", "Speed needed to splash: higher = fewer splashes", "%.1f m/s", 0.5f, 12.0f, 0, 1.0f, &f.splashSpeed, kSkin },
 				{ "SplashFlight", "Fall needed to splash: higher = fewer splashes", "%.0f cm", 0.0f, 200.0f, 0, 100.0f, &f.splashFlight, kSkin },
@@ -215,7 +215,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.6.4 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.6.5 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -350,9 +350,9 @@ namespace hs::Menu
 			if (UsesBody(s.test.kind)) {
 				changed = Checkbox("Keep going: does not start over at the end, to watch it dry", &s.test.keepGoing) || changed;
 				// To find out which part draws something odd. They go back on when the game restarts.
-				Checkbox("Show strings", &s.showStrings);
-				Checkbox("Show the layer on the skin", &s.showLayer);
-				Checkbox("Show loose drops", &s.showDrops);
+				changed = Checkbox("Show strings", &s.showStrings) || changed;
+				changed = Checkbox("Show the layer on the skin", &s.showLayer) || changed;
+				changed = Checkbox("Show loose drops", &s.showDrops) || changed;
 			}
 			changed = Show(BenchSliders(s), Bit(s.test.kind)) || changed;
 			if (Button("Start again", { 0, 0 })) {

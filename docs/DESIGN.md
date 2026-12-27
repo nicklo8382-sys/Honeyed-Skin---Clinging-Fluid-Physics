@@ -216,6 +216,18 @@ the ground for seconds, and a string between two skins was fed from the layer fo
 - Press lays what it moves across over a 6 mm patch of the other skin, and looks at 48 spots and 20
   drops a step (was 96 and 40).
 
+## Loose strands, paler when dry (0.6.5)
+
+- A strand held nowhere that touches skin in places (`LooseLetGo`): what hangs free past the last place
+  it touches lets go at the hanging length of its liquid, and the widest gap it spans in the air
+  between two places lets go by length or age like a string between skins.
+- The log gives the longest strand of each kind in a run: hanging (from skin or the tip), between two
+  skins, loose on skin, and all in the air. In game some strands still grew far longer than any
+  offline run shows; this is to find out which kind they are.
+- Dried liquid is a paler, chalkier white (was amber), 30% more see-through. Colours per liquid, chosen
+  in the menu, are still to come.
+- The three "show" tick boxes of the test bench could not be changed: they were not reported as changed.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

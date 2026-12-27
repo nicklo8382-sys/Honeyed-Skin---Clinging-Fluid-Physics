@@ -723,8 +723,65 @@ namespace hs
 		return !held[0] && !held[1] && !bead && !feeding && n >= 4 && touch[0].shape >= 0 && touch[n - 1].shape >= 0 && static_cast<std::size_t>(Touching()) * 2 <= n;
 	}
 
+	// A loose strand, held nowhere, that lies on skin in places: what hangs free from the last place it
+	// touches may only be so long, and so may what spans the air between two places it touches.
+	static int LooseLetGo(Thread& t, const Fluid& f, std::vector<Thread>& out)
+	{
+		const std::size_t n = t.Segments();
+		if (t.held[0] || t.held[1] || t.bead || t.feeding || n < 4) {
+			return 0;
+		}
+		std::size_t first = n + 1, last = 0;
+		for (std::size_t i = 0; i <= n; ++i) {
+			if (t.touch[i].shape >= 0) {
+				first = (std::min)(first, i);
+				last = i;
+			}
+		}
+		if (first > n) {
+			return 0;  // in the air all of it: it falls
+		}
+		const float hang = f.reach * (0.4f + 0.6f * f.hanging * f.hanging) * (0.85f + 0.15f * t.thick);
+		float       before = 0, after = 0;
+		for (std::size_t s = 0; s < first; ++s) {
+			before += t.len[s];
+		}
+		for (std::size_t s = last; s < n; ++s) {
+			after += t.len[s];
+		}
+		if (after > hang && last + 2 <= n) {
+			return Cut(t, std::clamp<std::size_t>(last + 1, 1, n - 2), out);
+		}
+		if (before > hang && first >= 2) {
+			return Cut(t, std::clamp<std::size_t>(first - 2, 1, n - 2), out);
+		}
+		// Between two places: the widest gap.
+		std::size_t from = first, a = first, b = first;
+		for (std::size_t i = first + 1; i <= last; ++i) {
+			if (t.touch[i].shape >= 0) {
+				if (i - from > b - a) {
+					a = from;
+					b = i;
+				}
+				from = i;
+			}
+		}
+		if (b - a >= 3 && (Length(t.pos[b] - t.pos[a]) > f.reach * (0.85f + 0.15f * t.thick) || t.age > (2 + 6 * f.sticky) * (0.7f + 0.3f * t.thick))) {
+			std::size_t at = a + 1;
+			for (std::size_t s = a + 1; s + 1 < b; ++s) {
+				at = t.Radius(s) < t.Radius(at) ? s : at;
+			}
+			return Cut(t, std::clamp<std::size_t>(at, 1, n - 2), out);
+		}
+		return 0;
+	}
+
 	int LetGo(Thread& t, const Fluid& f, float blocked, float h, std::vector<Thread>& out)
 	{
+		if (const int cut = LooseLetGo(t, f, out)) {
+			t.blocked = 0;
+			return cut;
+		}
 		const bool both = (t.held[0] && t.held[1]) || t.Spans();
 		// The tail a drop leaves as it slides or falls from skin: stuck there at one end only.
 		const std::size_t points = t.pos.size();

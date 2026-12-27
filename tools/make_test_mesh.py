@@ -108,7 +108,7 @@ def soft(x, a, b):
     return x * x * (3 - 2 * x)
 
 
-FRESH, DRY = (214, 230, 236), (70, 160, 205)
+FRESH, DRY = (214, 230, 236), (226, 232, 234)  # dried: a paler, chalkier white
 
 
 def look(alpha):
@@ -127,11 +127,11 @@ def body(x):
 def layer_look(x, y):
     """The layer on the skin. Barely covered: only a wet sheen, clear and a little darker than dry skin.
     More: the liquid itself, fading in with no line at its edge. Dry (y): the sheen goes, and what is
-    left shows as a soft amber tint."""
+    left is paler, thinner and dull."""
     b = body(x)
     sheen = 0.22 * soft(x, 0.03, 0.2) * (1 - 0.85 * y)
-    mark = 0.3 * y * soft(x, 0.05, 0.3) * (1 - b)
-    alpha = (max(sheen, b) + mark) * (1 - 0.15 * y)
+    mark = 0.25 * y * soft(x, 0.05, 0.3) * (1 - b)
+    alpha = (max(sheen, b) + mark) * (1 - 0.3 * y)
     t = max(soft(x, 0.3, 0.55), y * soft(x, 0.05, 0.3))
     liquid = tuple(a + (c - a) * y for a, c in zip(FRESH, DRY))
     return tuple(s + (l - s) * t for s, l in zip(SHEEN, liquid)) + (255 * alpha,)
