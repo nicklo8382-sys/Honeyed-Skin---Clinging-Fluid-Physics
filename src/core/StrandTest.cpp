@@ -784,6 +784,14 @@ namespace hs
 						inTheWay = hit + 0.012f;
 					}
 				}
+				// Or it has come to lie against him somewhere along its length.
+				float run = 0;
+				for (std::size_t i = 1; i + 1 < t.pos.size() && inTheWay < 0; ++i) {
+					run += t.len[i - 1];
+					if (t.touch[i].shape >= 0 && run > 0.008f && run < t.TotalLength() - 0.008f) {
+						inTheWay = run;
+					}
+				}
 			}
 			for (int i = 0; i < steps; ++i) {
 				const float f = static_cast<float>(i + 1) / static_cast<float>(steps);

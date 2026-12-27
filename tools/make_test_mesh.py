@@ -116,6 +116,26 @@ def look(alpha):
     return lambda x, y: tuple(a + (b - a) * y for a, b in zip(FRESH, DRY)) + (255 * alpha(x) * (1 - 0.15 * y),)
 
 
+SHEEN = (48, 56, 66)
+
+
+def body(x):
+    """x: 0..1 mm of liquid. How solid it looks: it fades in from nothing, with no line at its edge."""
+    return 0.6 * soft(x, 0.13, 0.38) + 0.25 * soft(x, 0.3, 0.65) + 0.15 * soft(x, 0.55, 0.95)
+
+
+def layer_look(x, y):
+    """The layer on the skin. Thin: only a wet sheen, clear and a little darker than dry skin. Thicker:
+    the liquid itself. Dry (y): the sheen goes, and what is left shows as a soft amber tint."""
+    b = body(x)
+    sheen = 0.22 * soft(x, 0.045, 0.08) * (1 - 0.85 * y)
+    mark = 0.3 * y * soft(x, 0.05, 0.1) * (1 - b)
+    alpha = (max(sheen, b) + mark) * (1 - 0.15 * y)
+    t = max(soft(x, 0.13, 0.33), y)
+    liquid = tuple(a + (c - a) * y for a, c in zip(FRESH, DRY))
+    return tuple(s + (l - s) * t for s, l in zip(SHEEN, liquid)) + (255 * alpha,)
+
+
 def depth(x):
     """x: 0..1 mm of liquid. A crisp edge, pale where it is thin, solid where it is thick."""
     return 0.55 * soft(x, 0.045, 0.11) + 0.3 * soft(x, 0.1, 0.35) + 0.15 * soft(x, 0.3, 0.8)
@@ -134,5 +154,5 @@ if __name__ == '__main__':
     nif(os.path.join(m, 'TestTube.nif'))
     layer(os.path.join(t, 'TestTube.dds'), look(string), 64)
     layer(os.path.join(t, 'Streak.dds'), look(lambda x: x), 64)
-    layer(os.path.join(t, 'Layer.dds'), look(depth), 512)
+    layer(os.path.join(t, 'Layer.dds'), layer_look, 512)
     layer(os.path.join(t, 'Skin_n.dds'), lambda x, y: (255, 128, 128, 255 - 215 * soft(y, 0.1, 1)), 4)  # the drier, the less it shines

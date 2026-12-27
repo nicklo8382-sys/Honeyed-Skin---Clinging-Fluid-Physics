@@ -272,6 +272,7 @@ namespace hs
 		pairs.clear();
 		look = 0;
 		strung = 0;
+		pressed = 0;
 		++serial;
 		dried = 0;
 		shed = taken = 0;
@@ -630,6 +631,17 @@ namespace hs
 					if (deep[i] > 3 * full && deep[j] < deep[i]) {  // it does not pile up on one spot, whatever the shape there
 						some = (std::max)(some, 0.15f * (deep[i] - (std::max)(3 * full, deep[j])) * fine.area[i]);
 					}
+					// Two thick patches that touch run into one, the more the better it holds together: a
+					// thin spot with thick ones on three sides or more lies in a notch between them, and fills.
+					if (f.together > 0 && deep[i] > edge && deep[j] < 0.6f * deep[i] && has > 0) {
+						int thick_ = 0;
+						for (auto s2 = fine.sidesAt[j]; s2 < fine.sidesAt[j + 1]; ++s2) {
+							thick_ += deep[fine.sides[s2].to] > edge;
+						}
+						if (thick_ >= 3) {
+							some = (std::max)(some, 0.6f * f.together * dt * (deep[i] - deep[j]) * fine.area[i]);
+						}
+					}
 					if (draws && deep[j] > deep[i]) {
 						some = (std::max)(some, 1.5f * f.beading * dt * (deep[j] - deep[i]) * fine.area[i]);
 					}
@@ -725,7 +737,10 @@ namespace hs
 				const bool  bridge = t.held[0] && t.held[1];
 				// The longer it has grown, the less still comes: it thins out before it lets go.
 				const float room = std::clamp(1.25f - 1.5f * (bridge ? Length(t.pos.back() - t.pos[0]) : t.TotalLength()) / (std::max)(0.01f, f.reach), 0.0f, 1.0f);
-				const float got = room > 0 ? Gather(nearest, 0.012f, low, 1 - std::exp(-dt * room * (bridge ? 0.5f : 1.5f)), 1.5e-6f * dt * room) : 0.0f;
+				// Between two skins it stays a thread: an end takes no more once it is as thick as the rest.
+				const std::size_t last_ = e ? t.Segments() - 1 : 0;
+				const bool        fat = bridge && t.Radius(last_) > (std::max)(5e-4f, 1.15f * std::sqrt(t.TotalVolume() / (3.14159f * (std::max)(1e-4f, t.TotalLength()))));
+				const float got = room > 0 && !fat ? Gather(nearest, 0.012f, low, 1 - std::exp(-dt * room * (bridge ? 0.5f : 1.5f)), 1.5e-6f * dt * room) : 0.0f;
 				t.volume[e ? t.Segments() - 1 : 0] += got;
 				fed += got;
 				// It goes where most of the liquid goes, slowly.
@@ -769,6 +784,62 @@ namespace hs
 			}
 		}
 		std::erase_if(liquid, [](const Thread& t) { return t.volume.empty(); });
+	}
+
+	// Skin pressed on a thick patch squashes it: what does not fit in the gap goes on to the other skin
+	// and out to the sides. A share of the thick spots is looked at each time, in turn.
+	void Film::Press(const Bodies& bodies)
+	{
+		const auto& fine = body->fine;
+		static thread_local std::vector<std::uint32_t> thick;
+		thick.clear();
+		for (const auto i : wet) {
+			if (deep[i] > 2.5e-4f && known[i] == step) {
+				thick.push_back(i);
+			}
+		}
+		for (int n = 0; n < 96 && !thick.empty(); ++n) {
+			const auto i = thick[(pressedAt += 7919) % thick.size()];
+			Anchor     there;
+			if (deep[i] <= 2.5e-4f || !bodies.Facing(at[i], out[i], deep[i] + 0.002f, there)) {
+				continue;
+			}
+			Vec3 on, way;
+			bodies.Where(there, on, way);
+			const float gap = (std::max)(0.0f, Dot(on - at[i], out[i]));
+			const float fits = (std::max)(1.5e-4f, 0.5f * gap);  // enough stays to pull strings when the skins part
+			if (deep[i] <= fits) {
+				continue;
+			}
+			const float volume = (deep[i] - fits) * fine.area[i], old = age[i];
+			deep[i] = fits;
+			++pressed;
+			// The spot of the other skin nearest to it.
+			const auto    tri = static_cast<std::size_t>(there.tri);
+			std::uint32_t with = i;
+			float         best = 1e9f;
+			if (tri + 1 < fine.trisAt.size()) {
+				for (auto t = fine.trisAt[tri]; t < fine.trisAt[tri + 1]; ++t) {
+					for (const auto j : fine.tris[t].p) {
+						Place(j, bodies);
+						if (const float l = Length(at[j] - on); l < best && j != i) {
+							best = l;
+							with = j;
+						}
+					}
+				}
+			}
+			const float over = with != i ? 0.4f * volume : 0.0f;
+			Pour(with, over, old);
+			const auto sides = fine.sidesAt[i + 1] - fine.sidesAt[i];
+			if (sides == 0) {
+				Pour(i, volume - over, old);
+				continue;
+			}
+			for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
+				Pour(fine.sides[s].to, (volume - over) / static_cast<float>(sides), old);
+			}
+		}
 	}
 
 	void Film::Bridge(std::vector<Thread>& liquid, std::size_t most, const Fluid& f, const Bodies& bodies, float dt)
@@ -1009,6 +1080,7 @@ namespace hs
 		Flow(f, g, dt);
 		Feed(liquid, f, bodies, g, dt);
 		Bridge(liquid, most, f, bodies, dt);
+		Press(bodies);
 		Drip(liquid, most, f, bodies, g, dt);
 
 		// Nearly more than can be drawn: what has been there longest dries first.

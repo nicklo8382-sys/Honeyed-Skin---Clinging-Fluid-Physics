@@ -172,6 +172,25 @@ the ground for seconds, and a string between two skins was fed from the layer fo
 - The game no longer waits more than 1.5 ms for the liquid's own thread. A late frame shows the last
   one's liquid, at most three times in a row, and the time is made up.
 
+## Strings stay threads, and skin presses (0.6.2)
+
+- A string between two skins was fed by the layer at both ends. On a level string that liquid has
+  nowhere to go, so the ends swelled into spikes. An end now takes no more once it is as thick as the
+  rest. Such a string also gives way by itself after 2 to 8 s (stickier = later), and at once where it
+  comes to lie against skin along its length.
+- What hangs from skin lets go at 0.6 of Reach.
+- A bead at the tip that has grown too heavy first draws out to a teardrop (about three times as long
+  as a ball of it is wide), then drips.
+- **Press**: each step up to 96 thick spots, in turn, are checked for other skin facing them. Where the
+  gap is less than twice the layer, what does not fit goes 40% on to the other skin and the rest to the
+  spots beside it. 0.15 mm stays, enough to pull strings when the skins part.
+- **Joining**: a thin spot with thick ones on three sides or more lies in a notch between two patches
+  (or in a dent of an edge) and fills. Levelling between any two wet spots was tried first and held
+  back a puddle on its way down.
+- **Look**: Layer.dds is now worked out in both directions. Under 0.13 mm only a wet sheen (clear, a
+  little darker than dry skin); the liquid fades in from there to solid at about 1 mm, with no line at
+  its edge. Dry, the sheen goes and what is left is a soft amber tint.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

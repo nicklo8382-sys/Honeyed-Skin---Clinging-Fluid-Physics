@@ -72,6 +72,7 @@ namespace hs
 		void Wet(std::vector<float>& a_until, std::vector<int>& a_by, float a_when) const;
 
 		int strung = 0;  // strings begun, from its underside and between skin
+		int pressed = 0;  // times skin has squashed a thick spot
 	private:
 		const Body*                body = nullptr;
 		std::vector<float>         deep;   // m, for each spot
@@ -102,7 +103,7 @@ namespace hs
 		};
 		std::vector<Pair>          pairs;
 		float                      look = 0;  // s until the next search for those
-		std::size_t                looked = 0;
+		std::size_t                looked = 0, pressedAt = 0;
 		std::vector<std::uint32_t> some;        // for Gather
 		std::uint32_t              step = 0, turn = 0;  // turn: the last mark used
 		float                      wait = 0;  // s until the next drop may leave
@@ -127,6 +128,7 @@ namespace hs
 		// and takes in what is left of them.
 		void Feed(std::vector<Thread>& a_liquid, const Fluid& a_f, const Bodies& a_bodies, const Vec3& a_gravity, float a_dt);
 		// Skin that touches skin and parts again: strings form in between.
+		void Press(const Bodies& a_bodies);
 		void Bridge(std::vector<Thread>& a_liquid, std::size_t a_most, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
 		// Takes a part of what is around a spot and above a thickness. Nothing if there is less than a_least. Returns how much, m3.
 		float Gather(std::uint32_t a_spot, float a_reach, float a_low, float a_part, float a_most, float a_least = 0);

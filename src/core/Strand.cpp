@@ -726,13 +726,30 @@ namespace hs
 		}
 		t.blocked = blocked >= 0 ? t.blocked + h : 0.0f;
 		const float long_ = both ? Length(t.pos.back() - t.pos[0]) : t.TotalLength();
-		const bool  far_ = long_ > f.reach * (0.85f + 0.15f * t.thick);
+		// What hangs from skin lets go sooner than what spans two skins or hangs from the tip.
+		const bool  skin = !both && (t.Rooted(0) || t.Rooted(1));
+		const bool  far_ = long_ > f.reach * (skin ? 0.6f : 1.0f) * (0.85f + 0.15f * t.thick);
+		// Between two skins it sags and gives way by itself after a while, stretched or not.
+		const bool  old = both && t.age > (2 + 6 * f.sticky) * (0.7f + 0.3f * t.thick);
 		// Hanging from one place, there is only so much that can hang there before it drips.
 		const float most = (0.05f + 0.35f * f.tip) * 1e-6f, all = t.TotalVolume();
 		// One that is still sinking is on its way to becoming a string: that is left to its length.
 		const float sinks = both ? 0.0f : Length((t.held[0] ? t.vel.back() : t.vel[0]) - (t.held[0] ? t.vel[0] : t.vel.back()));
-		const bool  heavy = !both && all > most && t.age > 0.3f && long_ < 0.3f * f.reach && (sinks < 0.02f || all > 4 * most);
-		if (!far_ && !heavy && t.blocked < 0.12f) {
+		bool        heavy = !both && all > most && t.age > 0.3f && long_ < 0.3f * f.reach && (sinks < 0.02f || all > 4 * most);
+		if (heavy && all <= 4 * most) {
+			// Not as a ball popping off: it first draws out into a teardrop on a short neck.
+			const float ball = std::cbrt(all * 0.2387f);
+			if (long_ < 3.2f * ball) {
+				const float       by = (0.01f + 0.03f * (all / most - 1)) * h;
+				const std::size_t n_ = t.pos.size();
+				for (std::size_t i = 0; i < n_; ++i) {
+					const float along = static_cast<float>(t.held[0] ? i : n_ - 1 - i) / static_cast<float>(n_ - 1);
+					t.pos[i].z -= by * along;
+				}
+				heavy = false;
+			}
+		}
+		if (!far_ && !heavy && !old && t.blocked < 0.12f) {
 			return 0;
 		}
 		while (t.Segments() < (both ? 3u : 4u)) {  // too short to break anywhere and leave a piece that can still take more
