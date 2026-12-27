@@ -529,6 +529,11 @@ namespace hs
 				}
 				rate = quick < 0.03f ? std::clamp(8 / f.skin, 0.3f, 2.0f) : 0.0f;
 			}
+			// One far longer than its liquid's strings would be, most of it lying on him: on skin that is
+			// a run, and a run belongs to the layer. It goes in quickly, sliding or not.
+			if (!t.bead && n > 2 && t.age > 0.5f && t.TotalLength() > 1.5f * f.reach && static_cast<std::size_t>(t.Touching()) * 10 >= (n + 1) * 7) {
+				rate = (std::max)(rate, 3.0f);
+			}
 			if (rate <= 0) {
 				continue;
 			}
@@ -544,7 +549,7 @@ namespace hs
 				const float some = t.volume[s] * share;
 				if (t.bead) {
 					t.volume[s] -= Lay(t.touch[1].shape, t.pos[1], t.pos[1], wide, some, 3 * full, bodies);
-				} else {
+				} else if (t.touch[s].shape >= 0) {  // only where it lies on him
 					t.volume[s] -= Lay(t.touch[s].shape, t.pos[s], t.pos[s + 1], (std::max)(1.8f * t.Radius(s), 0.007f), some, 3 * full, bodies);
 				}
 				t.volume[s] = (std::max)(t.volume[s], 1e-13f);  // rounding must not take it below nothing

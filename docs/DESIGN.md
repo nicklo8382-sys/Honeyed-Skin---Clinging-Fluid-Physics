@@ -228,6 +228,25 @@ the ground for seconds, and a string between two skins was fed from the layer fo
   in the menu, are still to come.
 - The three "show" tick boxes of the test bench could not be changed: they were not reported as changed.
 
+## Runs belong to the layer (0.6.6)
+
+The 0.6.5 log named the kind: with 5 ml drops, loose strands touching skin reached 34 and 42 cm, where
+hanging ones stayed under 10 cm. A strand only sank into the layer when every point of it lay on skin
+and it had stopped sliding, so a long one on its way down the body stayed a rope lying on him. Now one
+longer than 1.5 x Reach with seven tenths of it on skin goes in at 3 a second, sliding or not, and only
+the parts that lie on him are laid. Not reproduced offline (longest there: 8 cm), so the log now splits
+loose strands into "partly on skin" and "lying on skin".
+
+## Streaks are torn where he comes apart (0.6.7)
+
+The flat grey blades and triangles (hand to thigh, forearm to side) stayed on screen with strings,
+layer and loose drops all switched off: they are streaks. A drop that slid from one part of him on to
+another where they touched left one streak across both; when the parts moved apart the ribbon between
+two of its marks was drawn all the way across. Every fourth frame each closed streak is now checked:
+where two marks that follow each other are more than 2 cm apart (and three times what they were when
+laid), it is torn into two streaks there. Its liquid is kept. The "show the layer" tick box now hides
+the streaks as well.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

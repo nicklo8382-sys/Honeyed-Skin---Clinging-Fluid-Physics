@@ -313,7 +313,7 @@ namespace hs::DrawTest
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
 				line += std::format(", {} strings from skin, {} strings let go, squashed {} times", r.strung, r.parted, r.pressed);
-				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[3] * 100);
+				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
 				if (r.swapStreaks > 1e-9f || r.swapLayer > 1e-9f) {
 					line += std::format(", on a change of clothes {:.3f} ml of streaks and {:.3f} ml of the layer went missing", r.swapStreaks * 1e6f, r.swapLayer * 1e6f);
 				}
@@ -454,7 +454,7 @@ namespace hs::DrawTest
 			}
 			SetSurface(geom, a_set);
 			std::uint32_t used = 0;
-			if (a_visible) {
+			if (a_visible && a_set.showLayer) {  // the streaks go with the layer
 				const auto& lines = g_test.trails.lines;
 				const auto& world = geom->world;
 				const auto  turn = world.rotate.Transpose();

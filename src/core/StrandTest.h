@@ -87,7 +87,7 @@ namespace hs
 		int      splashes = 0;
 		int      letGo = 0;
 		float    swapStreaks = 0, swapLayer = 0;  // m3 that went missing when the body was read again: must stay 0
-		float    longest[4] = {};  // m: the longest strand seen hanging from skin or the tip, between two skins, loose with one end on skin, and all in the air
+		float    longest[5] = {};  // m: the longest strand seen hanging from skin or the tip, between two skins, loose and partly on skin, all in the air, and loose and lying on skin
 		int      strung = 0, pressed = 0;  // strings begun from skin, and times skin squashed the layer
 		int      parted = 0;       // strings that grew too long, or had skin come between their ends
 		float    hardest = 0;      // m/s
@@ -103,6 +103,7 @@ namespace hs
 		static constexpr std::size_t kMaxPieces = 156;  // as many as can be drawn
 
 		std::vector<Thread> pieces;
+		int                 tearTurn = 0;
 		Trails              trails;  // what they left on the skin
 		Film                film;    // what lies on it in a layer
 		Figure              figure;  // the body, filled in by the caller before each update

@@ -110,6 +110,45 @@ namespace hs
 
 	void Trails::Ribs(const Line& line, const Bodies& bodies, std::vector<Rib>& out) const { Ribs(line, bodies, out, nullptr); }
 
+	void Trails::Tear(const Bodies& bodies)
+	{
+		for (std::size_t i = 0; i < lines.size(); ++i) {  // those added here are whole
+			if (lines[i].open || lines[i].marks.size() < 2) {
+				continue;
+			}
+			Vec3        before, at, unused;
+			std::size_t torn = 0;
+			bodies.Where(lines[i].marks[0].Middle(), before, unused);
+			for (std::size_t k = 1; k < lines[i].marks.size() && !torn; ++k) {
+				bodies.Where(lines[i].marks[k].Middle(), at, unused);
+				if (Length(at - before) > (std::max)(0.02f, 3 * lines[i].marks[k].length)) {
+					torn = k;
+				}
+				before = at;
+			}
+			if (!torn) {
+				continue;
+			}
+			const std::vector<Mark> rest(lines[i].marks.begin() + static_cast<std::ptrdiff_t>(torn), lines[i].marks.end());
+			lines[i].marks.resize(torn);
+			lines[i].ready.clear();
+			lines[i].goesOn = false;
+			if (lines.size() >= kMost) {
+				for (const auto& m : rest) {
+					dried += m.volume;  // no room for another streak
+				}
+				continue;
+			}
+			Start(rest[0], true);
+			auto& fresh = lines.back();
+			fresh.marks = rest;
+			fresh.marks[0].length = 0;
+			fresh.tip = rest.back();
+			fresh.open = false;
+			fresh.last = lines[i].last;
+		}
+	}
+
 	void Trails::Prepare(const Bodies& bodies)
 	{
 		Jobs::Run(static_cast<int>(lines.size()), [&](int i) {

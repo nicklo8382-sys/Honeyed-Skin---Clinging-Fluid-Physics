@@ -682,7 +682,7 @@ namespace hs
 					continue;
 				}
 				const bool both = t.held[0] && t.held[1], one = t.held[0] != t.held[1];
-				const int  kind = both ? 1 : one ? 0 : t.Touching() > 0 ? 2 : 3;
+				const int  kind = both ? 1 : one ? 0 : t.Touching() == 0 ? 3 : static_cast<std::size_t>(t.Touching()) * 10 >= t.pos.size() * 7 ? 4 : 2;
 				run.longest[kind] = (std::max)(run.longest[kind], both ? Length(t.pos.back() - t.pos[0]) : t.TotalLength());
 			}
 		}
@@ -924,6 +924,9 @@ namespace hs
 			std::erase_if(pieces, [](const Thread& t) { return t.volume.empty(); });
 			film.Wet(trails.wetUntil, trails.wetBy, trails.clock);
 			run.thickest = (std::max)(run.thickest, film.Thickest() * 1000);
+			if (++tearTurn % 4 == 0) {
+				trails.Tear(bodies);
+			}
 			trails.Prepare(bodies);
 		}
 		run.mostPieces = (std::max)(run.mostPieces, static_cast<int>(pieces.size()));
