@@ -607,7 +607,10 @@ namespace hs
 					continue;
 				}
 				const float dry = Dryness(f, age[i]), warm = 1 + 4 * f.warming * (1 - std::exp(-age[i] / 20));
-				const float own = ease * warm / (1 + 30 * dry * dry);
+				// Clots: patches a few millimetres across that hardly let go of what runs into them, so
+				// it stands up there in lumps while the rest runs on.
+				const bool  clot = f.lumpy > 0 && ((i >> 3) * 2654435761u >> 24) < 80;
+				const float own = ease * warm / (1 + 30 * dry * dry) * (clot ? 1 - 0.94f * f.lumpy : 1.0f);
 				runs[i] = (std::max)(0.0f, runs[i] - dt);
 				for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
 					const auto& side = fine.sides[s];
@@ -720,7 +723,9 @@ namespace hs
 					continue;
 				}
 				const bool  bridge = t.held[0] && t.held[1];
-				const float got = Gather(nearest, 0.012f, low, 1 - std::exp(-dt * (bridge ? 0.5f : 1.5f)), 1.5e-6f * dt);
+				// The longer it has grown, the less still comes: it thins out before it lets go.
+				const float room = std::clamp(1.25f - 1.5f * (bridge ? Length(t.pos.back() - t.pos[0]) : t.TotalLength()) / (std::max)(0.01f, f.reach), 0.0f, 1.0f);
+				const float got = room > 0 ? Gather(nearest, 0.012f, low, 1 - std::exp(-dt * room * (bridge ? 0.5f : 1.5f)), 1.5e-6f * dt * room) : 0.0f;
 				t.volume[e ? t.Segments() - 1 : 0] += got;
 				fed += got;
 				// It goes where most of the liquid goes, slowly.
@@ -1018,7 +1023,7 @@ namespace hs
 			std::nth_element(ages.begin(), at_, ages.end());
 			old = *at_;
 		}
-		const float rest_ = f.drying * 9e-5f;  // the mark it leaves
+		const float rest_ = f.drying > 0 ? 6e-5f + 6e-5f * f.drying : 0.0f;  // the mark it leaves: thin, but thick enough to see
 		for (const auto i : wet) {
 			age[i] += dt;
 			float gone = age[i] > old ? deep[i] * (std::min)(1.0f, 2 * dt) + 2e-5f * dt : 0.0f;
@@ -1239,7 +1244,7 @@ namespace hs
 				d.at = p.ToLocal(at[i] + out[i] * (0.00025f + 1.4f * gives[i]));
 				d.out = p.ToLocal(p.a + n);
 				d.deep = gives[i];
-				d.dry = old_ > 0 ? Dryness(f, old / old_) : 1.0f;
+				d.dry = old_ > 0 ? DryLook(f, old / old_) : 1.0f;
 			});
 		}
 		if (made != corners || had != drawn.size()) {

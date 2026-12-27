@@ -253,6 +253,11 @@ namespace hs
 		return f.drying * std::clamp((age / (std::max)(1.0f, f.stay) - 0.35f) / 0.65f, 0.0f, 1.0f);
 	}
 
+	float DryLook(const Fluid& f, float age)
+	{
+		return (std::min)(1.0f, 3 * f.drying) * std::clamp((age / (std::max)(1.0f, f.stay) - 0.35f) / 0.65f, 0.0f, 1.0f);
+	}
+
 	Thread MakeDrop(const Vec3& a_pos, const Vec3& a_vel, float a_volume)
 	{
 		// About as long as it is wide, along the way it flies.
@@ -676,8 +681,13 @@ namespace hs
 				at = s;
 			}
 		}
+		return Cut(t, at, out);
+	}
+
+	int Cut(Thread& t, std::size_t at, std::vector<Thread>& out)
+	{
 		const std::size_t n = t.Segments();
-		if (at == n || n < 2) {
+		if (at >= n || n < 2) {
 			return 0;
 		}
 		const float v = t.volume[at];
@@ -705,6 +715,85 @@ namespace hs
 		}
 		t.age = 0;
 		return 1;
+	}
+
+	int LetGo(Thread& t, const Fluid& f, float blocked, float h, std::vector<Thread>& out)
+	{
+		const bool both = t.held[0] && t.held[1];
+		if (t.bead || t.feeding || t.Segments() < 1 || (!t.held[0] && !t.held[1])) {
+			t.blocked = 0;
+			return 0;
+		}
+		t.blocked = blocked >= 0 ? t.blocked + h : 0.0f;
+		const float long_ = both ? Length(t.pos.back() - t.pos[0]) : t.TotalLength();
+		const bool  far_ = long_ > f.reach * (0.85f + 0.15f * t.thick);
+		// Hanging from one place, there is only so much that can hang there before it drips.
+		const float most = (0.05f + 0.35f * f.tip) * 1e-6f, all = t.TotalVolume();
+		// One that is still sinking is on its way to becoming a string: that is left to its length.
+		const float sinks = both ? 0.0f : Length((t.held[0] ? t.vel.back() : t.vel[0]) - (t.held[0] ? t.vel[0] : t.vel.back()));
+		const bool  heavy = !both && all > most && t.age > 0.3f && long_ < 0.3f * f.reach && (sinks < 0.02f || all > 4 * most);
+		if (!far_ && !heavy && t.blocked < 0.12f) {
+			return 0;
+		}
+		while (t.Segments() < (both ? 3u : 4u)) {  // too short to break anywhere and leave a piece that can still take more
+			std::size_t longest = 0;
+			for (std::size_t s = 1; s < t.Segments(); ++s) {
+				longest = t.len[s] > t.len[longest] ? s : longest;
+			}
+			if (t.len[longest] < 4e-4f) {
+				return 0;
+			}
+			t.InsertPoint(longest);
+		}
+		const std::size_t n = t.Segments();
+		// Where: at the skin in the way; else between two skins at its thinnest place, and hanging
+		// from one a little way down from where it hangs, where the weight below pulls hardest.
+		std::size_t at = n / 2;
+		if (t.blocked >= 0.12f) {
+			float run = 0;
+			for (at = 0; at + 1 < n && run + t.len[at] < blocked; ++at) {
+				run += t.len[at];
+			}
+			at = std::clamp<std::size_t>(at, 1, n - 2);
+		} else if (both) {
+			for (std::size_t s = 1; s + 1 < n; ++s) {
+				at = t.Radius(s) < t.Radius(at) ? s : at;
+			}
+		} else {
+			const float keep = (0.1f + 0.25f * f.tip) * long_;
+			float       run = 0;
+			at = 1;
+			for (std::size_t k = 0; k + 2 < n; ++k) {
+				const std::size_t s = t.held[0] ? k : n - 1 - k;
+				run += t.len[s];
+				at = s;
+				if (run >= keep) {
+					break;
+				}
+			}
+			at = t.held[0] ? std::clamp<std::size_t>(at, 2, n - 2) : std::clamp<std::size_t>(at, 1, n - 3);
+			// What stays behind takes its share along, so there is something to see there.
+			const std::size_t a = t.held[0] ? 0 : at + 1, b = t.held[0] ? at : n, c = t.held[0] ? at + 1 : 0, d = t.held[0] ? n : at;
+			float             stays = 0, falls = 0;
+			for (std::size_t s = a; s < b; ++s) {
+				stays += t.volume[s];
+			}
+			for (std::size_t s = c; s < d; ++s) {
+				falls += t.volume[s];
+			}
+			const float want = (std::min)(0.5f * f.tip * all, 0.6f * most);
+			if (falls > 0 && stays > 0) {
+				const float more = std::clamp(want - stays, -0.95f * stays, 0.8f * falls);
+				for (std::size_t s = c; s < d; ++s) {
+					t.volume[s] *= 1 + -more / falls;
+				}
+				for (std::size_t s = a; s < b; ++s) {
+					t.volume[s] *= 1 + more / stays;
+				}
+			}
+		}
+		t.blocked = 0;
+		return Cut(t, at, out);
 	}
 
 	float CutBelow(Thread& t, float height)

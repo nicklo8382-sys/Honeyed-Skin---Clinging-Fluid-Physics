@@ -70,10 +70,13 @@ namespace hs::Menu
 				{ "Coating", "Clinging coat: a thick layer stays wherever it has been", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.coating, kSkin },
 				{ "Hanging", "What runs off a puddle: 0 = drops, 1 = strings that hang on", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.hanging, kSkin },
 				{ "Sticky", "Stickiness: strings between skin that touched and parts (0 = none)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.sticky, kSkin },
+				{ "Reach", "Longest string: past this length it lets go", "%.0f cm", 2.0f, 60.0f, 0, 100.0f, &f.reach, kSkin },
+				{ "Tip", "How much stays where a string hung from when it lets go (0 = a trace, 1 = a fat bead)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.tip, kSkin },
+				{ "Lumpy", "Lumpy: clots that lag behind and stand out (0 = smooth)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.lumpy, kSkin },
 				{ "Hold", "Slow to start: lies still until pulled harder than this, or shaken", "%.0f Pa", 0.0f, 100.0f, 0, 1.0f, &f.hold, kSkin },
 				{ "Warming", "Gets runnier as it warms up on the skin", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.warming, kSkin },
 				{ "Stay", "Dries after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
-				{ "Drying", "How much drying shows, and the mark it leaves (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
+				{ "Drying", "Drying: how much it dulls, slows and leaves a mark. Any value above 0.33 turns fully amber (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
 				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
 				{ "SplashSpeed", "Speed needed to splash: higher = fewer splashes", "%.1f m/s", 0.5f, 12.0f, 0, 1.0f, &f.splashSpeed, kSkin },
 				{ "SplashFlight", "Fall needed to splash: higher = fewer splashes", "%.0f cm", 0.0f, 200.0f, 0, 100.0f, &f.splashFlight, kSkin },
@@ -212,7 +215,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.6.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.6.1 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

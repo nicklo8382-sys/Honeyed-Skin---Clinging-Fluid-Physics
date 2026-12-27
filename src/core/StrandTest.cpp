@@ -128,6 +128,9 @@ namespace hs
 				end(e ? n - 1 : 0, bodies.Placed(t.root[e].tri).ToWorld(bodies.Settled(t.root[e].tri).ToLocal(p)) - p);
 			}
 		}
+		if (t.held[0] && t.held[1]) {
+			press.clear();  // between two skins it stays a string, even where it brushes one
+		}
 		if (t.held[0] && !t.Rooted(0)) {
 			end(0, run.kind == TestKind::kShaft ? now.tip - placeBefore.tip : run.kind == TestKind::kBlob ? now.above - placeBefore.above : now.right - placeBefore.right);
 		}
@@ -165,8 +168,12 @@ namespace hs
 
 	void StrandTest::NewBody(const Body& from, const Body& to)
 	{
+		// Nothing may go missing here: what has no place on the new body counts as dried.
+		const float streaks = trails.Volume() + trails.dried, layer = film.Volume() + film.dried;
 		trails.Move(from, to);
 		film.Move(from, to);
+		run.swapStreaks = (std::max)(run.swapStreaks, std::abs(trails.Volume() + trails.dried - streaks));
+		run.swapLayer = (std::max)(run.swapLayer, std::abs(film.Volume() + film.dried - layer));
 		bodies.Clear();
 		off.clear();
 		for (auto& t : pieces) {
@@ -251,7 +258,10 @@ namespace hs
 		const float gap = five ? 4 / (std::max)(0.2f, set.dropRate) : set.kind == TestKind::kRain ? 1 / (std::max)(0.2f, set.dropRate) : 1e9f;
 		for (; nextDrop <= time + dt && nextDrop < stop; nextDrop += gap) {
 			const auto fall = [&](const Vec3& p, const Vec3& v = {}) {
-				Thread t = MakeDrop(p, v, volume);
+				// Lumpy liquid: now and then a clot, bigger and much stiffer than the rest.
+				const bool clot = set.fluid.lumpy > 0 && Random() < 0.3f;
+				Thread     t = MakeDrop(p, v, volume * (clot ? 1 + 0.8f * set.fluid.lumpy : 1.0f));
+				t.thick = clot ? 1 + 4 * set.fluid.lumpy : 1.0f;
 				poured += t.TotalVolume();
 				Add(std::move(t));
 			};
@@ -736,7 +746,7 @@ namespace hs
 			std::vector<Thread> fresh;
 			ContactStats        contact;
 			float               poured = 0, drained = 0, snapAt = -1, snapLength = 0, biggest = 0;
-			int                 snaps = 0;
+			int                 snaps = 0, parted = 0;
 		};
 		static std::vector<Result> results;
 		results.assign(pieces.size(), {});
@@ -764,6 +774,17 @@ namespace hs
 			}
 			t.warm += t.Touching() > 0 ? dt : 0;
 			const Fluid fluid = Warmed(set.fluid, t.warm, t.thick);
+			// Between two skins: is there skin in the way? Looked at once a frame.
+			float inTheWay = -1;
+			if (body && t.held[0] && t.held[1] && !t.bead) {
+				const Vec3  d = t.pos.back() - t.pos[0];
+				const float l = Length(d);
+				if (l > 0.03f) {
+					if (const float hit = bodies.March(t.pos[0] + d * (0.012f / l), d * (1 / l), l - 0.024f); hit >= 0) {
+						inTheWay = hit + 0.012f;
+					}
+				}
+			}
 			for (int i = 0; i < steps; ++i) {
 				const float f = static_cast<float>(i + 1) / static_cast<float>(steps);
 				Vec3        now[2] = { from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f };
@@ -792,7 +813,9 @@ namespace hs
 					const Vec3  dir = Unit(jet->dir + Vec3{ jet->dir.y, -jet->dir.x, 0.5f } * wobble, jet->dir);
 					// It surges: first the most, then in waves. So the string is thick in some places and thin in others.
 					const float wave = 1 + 0.75f * std::sin(6.2832f * ((1.5f + jet->surge[0]) * u + jet->surge[1]));
-					const float some = jet->flow * h * (1.5f - u) * wave;
+					// Clots come through in lumps, with thin stretches in between.
+					const float lump = set.fluid.lumpy <= 0 ? 1.0f : std::fmod(std::abs(std::sin(12.9898f * std::floor(u * 16) + 78.233f * static_cast<float>(jet->spurt)) * 43758.5453f), 1.0f) > 0.72f ? 1 + 2.5f * set.fluid.lumpy : 1 - 0.45f * set.fluid.lumpy;
+					const float some = jet->flow * h * (1.5f - u) * wave * lump;
 					t.AddFirst(now[0], carried + dir * (jet->speed * (1 - 0.9f * u * u)), some);
 					r.poured += some;
 				}
@@ -811,6 +834,9 @@ namespace hs
 						r.snapLength = Length((blob ? t.pos.back() : now[1]) - now[0]);
 					}
 				}
+				if (body) {
+					r.parted += LetGo(t, fluid, inTheWay, h, r.fresh);
+				}
 			}
 		});
 		for (std::size_t i = 0; i < results.size(); ++i) {
@@ -823,6 +849,7 @@ namespace hs
 			poured += r.poured;
 			drained += r.drained;
 			run.snaps += r.snaps;
+			run.parted += r.parted;
 			run.splashes += r.contact.splashes;
 			run.letGo += r.contact.letGo;
 			run.hardest = (std::max)(run.hardest, r.contact.hardest);

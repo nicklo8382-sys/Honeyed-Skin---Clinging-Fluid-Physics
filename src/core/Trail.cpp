@@ -412,7 +412,7 @@ namespace hs
 			l.open = l.open && l.seen;  // the drop that laid it is gone
 			l.seen = false;
 			for (auto& m : l.marks) {
-				m.dry = Dryness(f, clock - m.born);
+				m.dry = DryLook(f, clock - m.born);
 				if (const float over = clock - m.born - f.stay; over > 0) {
 					const float gone = m.volume * (std::min)(1.0f, dt / (std::max)(dt, kFade - over));
 					m.volume -= gone;

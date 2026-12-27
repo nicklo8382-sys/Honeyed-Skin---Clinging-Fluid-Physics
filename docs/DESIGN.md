@@ -152,6 +152,26 @@ when they are 10 mm apart a string is made from what lies around both. How many,
 Clothes taken off: the reader marks a mesh that has been missing for longer than the game's own swaps take
 (120 ms); what lay on it goes at once, before the new body has been read.
 
+## Strings let go (0.6.1)
+
+In 0.6.0 a string never broke unless it thinned in one place, so an even thread hung from the tip to
+the ground for seconds, and a string between two skins was fed from the layer for as long as it liked.
+
+- **Reach** (per liquid, cm): the longest a string may get. A string hanging from one place longer than
+  this breaks a little way below where it hangs; one between two skins breaks at its thinnest place.
+  The layer feeds a string less the longer it is, so it thins out first.
+- **Skin in the way**: once a frame each string between two skins is followed from end to end. If skin
+  is in the way for 0.12 s it breaks there. Such strings are never drawn pressed flat either.
+- **Tip** (per liquid, 0..1): the share that stays where the string hung from. It draws back into a
+  bead. Only so much can hang there (0.05 to 0.4 ml): a bead heavier than that, and no longer sinking,
+  drips.
+- **Lumpy** (per liquid, 0..1): some drops are clots (bigger, several times stiffer), spurts come
+  through in lumps, and patches of the layer a few millimetres across hardly let go of what runs in.
+- **Dried colour**: every liquid with Drying above a third goes all the way to amber; the mark it leaves
+  is 0.06 to 0.12 mm, thick enough to be drawn.
+- The game no longer waits more than 1.5 ms for the liquid's own thread. A late frame shows the last
+  one's liquid, at most three times in a row, and the time is made up.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

@@ -108,12 +108,12 @@ def soft(x, a, b):
     return x * x * (3 - 2 * x)
 
 
-FRESH, DRY = (214, 230, 236), (120, 180, 212)
+FRESH, DRY = (214, 230, 236), (70, 160, 205)
 
 
 def look(alpha):
     """Across: how much there is. Down: fresh to dry, when it turns duller, yellower and see-through."""
-    return lambda x, y: tuple(a + (b - a) * y for a, b in zip(FRESH, DRY)) + (255 * alpha(x) * (1 - 0.25 * y),)
+    return lambda x, y: tuple(a + (b - a) * y for a, b in zip(FRESH, DRY)) + (255 * alpha(x) * (1 - 0.15 * y),)
 
 
 def depth(x):

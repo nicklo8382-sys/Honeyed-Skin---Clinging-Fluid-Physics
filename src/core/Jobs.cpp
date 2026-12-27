@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -112,6 +113,13 @@ namespace hs::Jobs
 		auto&            o = Other();
 		std::unique_lock hold(o.lock);
 		o.done.wait(hold, [&] { return !o.busy; });
+	}
+
+	bool WaitFor(double a_milliseconds)
+	{
+		auto&            o = Other();
+		std::unique_lock hold(o.lock);
+		return o.done.wait_for(hold, std::chrono::duration<double, std::milli>(a_milliseconds), [&] { return !o.busy; });
 	}
 
 	int Helpers() { return Get().helpers; }

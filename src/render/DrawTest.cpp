@@ -83,6 +83,7 @@ namespace hs::DrawTest
 		std::shared_ptr<BodyReader::Ready> g_next;     // he changed: the liquid moves over to this one beside the game
 		Figure                             g_nextFigure;
 		double              g_runUs = 0.0, g_runWorst = 0.0, g_runBeside = 0.0, g_runBesideWorst = 0.0, g_runWait = 0.0;  // cost of the test run going on
+		int                 g_runLate = 0;    // frames that went on without waiting for the liquid
 		std::uint64_t       g_runFrames = 0, g_runOver = 0;
 		int                 g_bentMost = 0, g_held = 0;  // points of skin worked out at once; bones put back on his face
 		std::uint64_t       g_snapsLogged = 0;
@@ -310,7 +311,10 @@ namespace hs::DrawTest
 				if (r.kind == TestKind::kStress) {
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
-				line += std::format(", {} strings from skin", g_test.film.strung);
+				line += std::format(", {} strings from skin, {} strings let go", g_test.film.strung, r.parted);
+				if (r.swapStreaks > 1e-9f || r.swapLayer > 1e-9f) {
+					line += std::format(", on a change of clothes {:.3f} ml of streaks and {:.3f} ml of the layer went missing", r.swapStreaks * 1e6f, r.swapLayer * 1e6f);
+				}
 				line += std::format(", {:.0f}% left in up to {} streaks", r.streaks * 100.0f, std::exchange(g_mostStreaks, 0));
 				line += std::format(", {:.0f}% in a layer of up to {} spots, thickest {:.1f} mm", r.film * 100.0f, std::exchange(g_mostSpots, 0), r.thickest);
 				if (r.roll > 0) {
@@ -325,7 +329,7 @@ namespace hs::DrawTest
 			}
 			line += std::format(", {:.2f}% lost", r.lost * 100.0f);
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, g_runFrames));
-			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us (beside the game {:.0f} us, worst {:.0f}, waited {:.0f}), up to {} points of skin in use, {} face bones held", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_runBeside / n, g_runBesideWorst, g_runWait / n, g_bentMost, g_held);
+			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us (beside the game {:.0f} us, worst {:.0f}, waited {:.0f}, not waited for {} times), up to {} points of skin in use, {} face bones held", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_runBeside / n, g_runBesideWorst, g_runWait / n, std::exchange(g_runLate, 0), g_bentMost, g_held);
 			Menu::SetStatus("Last run - " + line + "\n" + cost);
 			g_runUs = g_runWorst = g_runBeside = g_runBesideWorst = g_runWait = 0.0;
 			g_runFrames = g_runOver = 0;
@@ -539,7 +543,19 @@ namespace hs::DrawTest
 		void Write(RE::BSGeometry* a_geom, const Menu::Settings& a_set, float a_dt)
 		{
 			const auto begun = Clock::now();
+			// The liquid is worked out beside the game. If that is late for once, the game does not
+			// wait for it: this frame shows what the last one did, and the time is made up after.
+			static float owed = 0;
+			static int   late = 0;
+			if (late < 3 && !Jobs::WaitFor(1.5)) {
+				++late;
+				++g_runLate;
+				owed += a_dt;
+				return;
+			}
 			Jobs::Wait();
+			late = 0;
+			a_dt += std::exchange(owed, 0.0f);
 			auto* tri = a_geom->GetGeometryRuntimeData().rendererData;
 			auto* context = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().context;
 			if (!tri || !tri->vertexBuffer || !context) {
@@ -598,7 +614,7 @@ namespace hs::DrawTest
 						solid.push_back(r / kSolid);
 						r = (std::max)(r * kMetre, finest) * shrink;
 					}
-					BuildTube(*job.kind, job.out, points, radii, press, solid, Dryness(a_set.test.fluid, job.piece->warm));
+					BuildTube(*job.kind, job.out, points, radii, press, solid, DryLook(a_set.test.fluid, job.piece->warm));
 				});
 			}
 			const auto sendLong = (std::max)(usedLong, g_shownLong), sendShort = (std::max)(usedShort, g_shownShort);  // also clears tubes no longer used

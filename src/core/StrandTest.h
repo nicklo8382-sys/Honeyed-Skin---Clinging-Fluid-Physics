@@ -86,6 +86,8 @@ namespace hs
 		float    thickest = 0;     // mm: of that layer
 		int      splashes = 0;
 		int      letGo = 0;
+		float    swapStreaks = 0, swapLayer = 0;  // m3 that went missing when the body was read again: must stay 0
+		int      parted = 0;       // strings that grew too long, or had skin come between their ends
 		float    hardest = 0;      // m/s
 		int      roll = 0;         // which throw of the dice this was, see TestSettings
 		float    reach = 0;        // m: furthest it got from where it was thrown, along the ground

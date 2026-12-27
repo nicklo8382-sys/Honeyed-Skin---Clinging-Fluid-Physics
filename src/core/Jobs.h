@@ -12,4 +12,6 @@ namespace hs::Jobs
 	// Run may be used either by it or by the caller, never by both: Wait before anything it touches.
 	void Start(std::function<void()> a_work);
 	void Wait();
+	// The same, but gives up after a while. False: it is still going on, so nothing of its may be touched.
+	bool WaitFor(double a_milliseconds);
 }

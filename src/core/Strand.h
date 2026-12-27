@@ -53,12 +53,17 @@ namespace hs
 		float sticky = 0.4f;           // 0..1: how many strings form between skin that touched and parts
 		float hanging = 0.5f;          // 0..1: how much of what runs off the underside of skin hangs on in strings
 		float warming = 0.0f;          // 0..1: how much runnier it gets on warm skin
+		float reach = 0.12f;           // m: a string is never longer than this. Past it, it lets go
+		float tip = 0.5f;              // 0..1: how much of a string stays where it hung from when it lets go
+		float lumpy = 0.0f;            // 0..1: clots in it, that lag behind and stand out
 	};
 
 	// The same liquid after some time on the skin. a_thick: this piece against the rest, 1 = the same.
 	Fluid Warmed(const Fluid& a_f, float a_seconds, float a_thick = 1);
 	// 0 fresh .. 1 dry, as it shows.
 	float Dryness(const Fluid& a_f, float a_age);
+	// The same for its colour: any liquid that shows drying at all goes the whole way.
+	float DryLook(const Fluid& a_f, float a_age);
 
 	// A point that sits on a body.
 	struct Touch
@@ -106,6 +111,7 @@ namespace hs
 		float              warm = 0;       // s spent on skin
 		float              thick = 1;      // thicker or thinner than the rest of its kind
 		float              zipped = 0;     // m that another strand may still take from its end, see StrandTest::Zip
+		float              blocked = 0;    // s that skin has been in the way between its two ends
 		bool               leaving = false;  // it has just run off a layer of liquid and is not taken back in
 
 		std::size_t Segments() const { return len.size(); }
@@ -158,6 +164,14 @@ namespace hs
 	// Snaps segments under the break radius. New pieces are added to a_out; a_t keeps the first.
 	// Returns the volume of the segments that were removed: it is given to their neighbours.
 	int Snap(Thread& a_t, const Fluid& a_f, std::vector<Thread>& a_out);
+
+	// Breaks it at one segment, as Snap does.
+	int Cut(Thread& a_t, std::size_t a_segment, std::vector<Thread>& a_out);
+
+	// A string that has grown longer than its liquid allows, or that has skin between its ends, lets
+	// go: most of it falls, and a share draws back to where it hung from. a_blocked: m along it where
+	// skin is in the way, below 0 for none. Returns 1 if it broke.
+	int LetGo(Thread& a_t, const Fluid& a_f, float a_blocked, float a_h, std::vector<Thread>& a_out);
 
 	// Cuts off loose ends that have sunk below a height. Returns the volume taken away.
 	float CutBelow(Thread& a_t, float a_height);
