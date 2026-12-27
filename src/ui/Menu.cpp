@@ -110,6 +110,7 @@ namespace hs::Menu
 				{ "Amount", "Liquid in the strand", "%.1f ml", 0.5f, 50.0f, 32, 1.0f, &t.amount, Bit(TestKind::kPull) | Bit(TestKind::kHold) },
 				{ "PullSeconds", "Time to pull it apart", "%.1f s", 0.5f, 20.0f, 32, 1.0f, &t.pullSeconds, Bit(TestKind::kPull) },
 				{ "Blob", "Liquid in the blob", "%.0f ml", 1.0f, 200.0f, 32, 1.0f, &t.blob, Bit(TestKind::kBlob) },
+				{ "LayerPieces", "Test only - pieces the layer may fill (each holds 32,000 spots and costs time when full)", "%.0f", 1.0f, static_cast<float>(Film::kPieces), 0, 1.0f, &t.layerPieces, kSkin },
 				{ "Height", "Height above the head", "%.0f cm", 0.0f, 100.0f, 0, 100.0f, &s.height, Bit(TestKind::kBlob) | Bit(TestKind::kFive) | Bit(TestKind::kRain) },
 				{ "Distance", "Distance in front of the body", "%.0f cm", 0.0f, 80.0f, 0, 100.0f, &s.distance, kFree },
 				{ "Speed", "Speed of the liquid (below 1 is slow motion)", "%.2f x", 0.1f, 1.0f, 0, 1.0f, &s.speed, kAll },
@@ -215,7 +216,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.6.7 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.6.9 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

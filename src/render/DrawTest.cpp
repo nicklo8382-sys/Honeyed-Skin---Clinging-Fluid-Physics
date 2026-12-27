@@ -63,7 +63,7 @@ namespace hs::DrawTest
 		std::uint32_t       g_shownStreaks = StreakKind::streaks;
 		std::vector<Vertex> g_filmVerts;
 		std::vector<std::uint16_t> g_filmCorners;
-		std::uint32_t       g_shownFilm = 0;           // corners the graphics card still shows
+		std::array<std::uint32_t, Film::kPieces> g_shownFilm{};  // corners the graphics card still shows, for each piece
 		std::uint32_t       g_filmSerial = 0xFFFFFFFF;  // of the triangles it has
 		std::size_t         g_mostSpots = 0;
 		std::size_t         g_mostStreaks = 0;
@@ -94,7 +94,8 @@ namespace hs::DrawTest
 		std::atomic<std::uint32_t>   g_frame{ 0xFFFFFFFF };
 		std::atomic<RE::BSGeometry*> g_geom{ nullptr };
 		std::atomic<RE::BSGeometry*> g_streaks{ nullptr };  // the second shape, in the same node
-		std::atomic<RE::BSGeometry*> g_film{ nullptr };     // and the third
+		std::array<std::atomic<RE::BSGeometry*>, Film::kPieces> g_film{};  // and those after: the layer's pieces
+		std::atomic<int>             g_filmPieces{ 0 };     // how many of them the mesh has
 		std::atomic<std::uint64_t>   g_writeSerial{ 0 };
 		std::atomic<std::uint64_t>   g_updates{ 0 };
 		std::atomic<std::uint32_t>   g_updateThread{ 0 };
@@ -303,6 +304,7 @@ namespace hs::DrawTest
 			const auto&                  t = a_set.test;
 			std::string                  line;
 			bool                         full = false;  // the layer was at the most that can be drawn
+			std::size_t                  room = Film::kSpots;
 			if (UsesBody(r.kind)) {
 				line = std::format("{}: {:.1f} ml, on skin {:.0f}%, on the ground {:.0f}%, up to {} pieces, {} joined, {} splashed, {} let go, hardest hit {:.1f} m/s",
 					names[static_cast<int>(r.kind)], r.poured, r.onSkin * 100.0f, r.onFloor * 100.0f, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest);
@@ -313,13 +315,18 @@ namespace hs::DrawTest
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
 				line += std::format(", {} strings from skin, {} strings let go, squashed {} times", r.strung, r.parted, r.pressed);
+				if (g_test.film.stretched > 0) {
+					line += std::format(", {} stretched triangles of the layer left out just now", g_test.film.stretched);
+				}
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
 				if (r.swapStreaks > 1e-9f || r.swapLayer > 1e-9f) {
 					line += std::format(", on a change of clothes {:.3f} ml of streaks and {:.3f} ml of the layer went missing", r.swapStreaks * 1e6f, r.swapLayer * 1e6f);
 				}
 				line += std::format(", {:.0f}% left in up to {} streaks", r.streaks * 100.0f, std::exchange(g_mostStreaks, 0));
 				const auto mostSpots = std::exchange(g_mostSpots, 0);
-				full = mostSpots >= Film::kSpots * 97 / 100;
+				const auto pieces = static_cast<std::size_t>(std::clamp(g_test.film.use, 1, (std::max)(1, g_test.film.have)));
+				full = mostSpots >= Film::kSpots * pieces * 95 / 100;
+				room = Film::kSpots * pieces;
 				line += std::format(", {:.0f}% in a layer of up to {} spots, thickest {:.1f} mm", r.film * 100.0f, mostSpots, r.thickest);
 				if (r.roll > 0) {
 					line += std::format(", shot number {}", r.roll);
@@ -334,7 +341,7 @@ namespace hs::DrawTest
 			line += std::format(", {:.2f}% lost", r.lost * 100.0f);
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, g_runFrames));
 			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us (beside the game {:.0f} us, worst {:.0f}, waited {:.0f}, not waited for {} times), up to {} points of skin in use, {} face bones held", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_runBeside / n, g_runBesideWorst, g_runWait / n, std::exchange(g_runLate, 0), g_bentMost, g_held);
-			Menu::SetStatus("Last run - " + line + "\n" + cost + (full ? "\nWARNING: the layer was at its limit of 32,000 spots, so the thinnest liquid was not drawn. Use smaller or fewer drops." : ""));
+			Menu::SetStatus("Last run - " + line + "\n" + cost + (full ? std::format("\nWARNING: the layer was at its limit of {} spots, so the thinnest liquid was not drawn. Use smaller or fewer drops{}.", room, g_test.film.use < g_test.film.have ? ", or let the layer fill more pieces (slider below)" : "") : std::string{}));
 			g_runUs = g_runWorst = g_runBeside = g_runBesideWorst = g_runWait = 0.0;
 			g_runFrames = g_runOver = 0;
 			g_bentMost = g_held = 0;
@@ -493,54 +500,69 @@ namespace hs::DrawTest
 		// Drawing thread, with g_lock held.
 		void WriteFilm(const Menu::Settings& a_set, bool a_visible, REX::W32::ID3D11DeviceContext* a_context, double& a_upload)
 		{
-			auto* geom = g_film.load();
-			auto* tri = geom ? geom->GetGeometryRuntimeData().rendererData : nullptr;
-			if (!tri || !tri->vertexBuffer || !tri->indexBuffer) {
-				return;
-			}
-			SetSurface(geom, a_set);
 			const auto& film = g_test.film;
-			const auto  spots = a_visible && a_set.showLayer ? (std::min)(film.drawn.size(), static_cast<std::size_t>(Film::kSpots)) : 0;
-			const auto  corners = spots > 0 ? static_cast<std::uint32_t>(film.corners.size()) : 0;
-			g_mostSpots = (std::max)(g_mostSpots, spots);
-			if (corners > 0) {
-				const auto&   world = geom->world;
-				const auto    turn = world.rotate.Transpose();
-				const float   shrink = 1.0f / world.scale;
-				constexpr int each = 256;
-				Jobs::Run((static_cast<int>(spots) + each - 1) / each, [&](int a_index) {
-					int  last = -1;
-					Pose pose;
-					for (auto k = static_cast<std::size_t>(a_index) * each; k < (std::min)(spots, static_cast<std::size_t>(a_index + 1) * each); ++k) {
-						const auto& d = film.drawn[k];
-						if (d.tri != last) {
-							pose = g_test.Skin().Placed(d.tri);
-							last = d.tri;
+			const bool  shown = a_visible && a_set.showLayer;
+			const bool  changed = film.serial != g_filmSerial;
+			const int   have = g_filmPieces.load();
+			g_mostSpots = (std::max)(g_mostSpots, shown ? film.drawn.size() : std::size_t{ 0 });
+			for (int p = 0; p < have; ++p) {
+				auto* geom = g_film[static_cast<std::size_t>(p)].load();
+				auto* tri = geom ? geom->GetGeometryRuntimeData().rendererData : nullptr;
+				if (!tri || !tri->vertexBuffer || !tri->indexBuffer) {
+					continue;
+				}
+				const auto* piece = shown && static_cast<std::size_t>(p) < film.pieces.size() ? &film.pieces[static_cast<std::size_t>(p)] : nullptr;
+				const auto  spots = piece ? (std::min)(piece->spots.size(), static_cast<std::size_t>(Film::kSpots)) : 0;
+				const auto  corners = spots > 0 ? static_cast<std::uint32_t>((std::min)(piece->corners.size(), static_cast<std::size_t>(Film::kTriangles) * 3)) : 0;
+				auto&       before = g_shownFilm[static_cast<std::size_t>(p)];
+				if (p > 0 && (corners > 0) != (before > 0)) {
+					geom->SetAppCulled(corners == 0);  // a piece with nothing in it is not drawn at all. The first always is.
+				}
+				if (corners == 0 && before == 0) {
+					continue;
+				}
+				SetSurface(geom, a_set);
+				if (corners > 0) {
+					const auto&   world = geom->world;
+					const auto    turn = world.rotate.Transpose();
+					const float   shrink = 1.0f / world.scale;
+					constexpr int each = 256;
+					Jobs::Run((static_cast<int>(spots) + each - 1) / each, [&](int a_index) {
+						int  last = -1;
+						Pose pose;
+						for (auto k = static_cast<std::size_t>(a_index) * each; k < (std::min)(spots, static_cast<std::size_t>(a_index + 1) * each); ++k) {
+							const auto& d = film.drawn[piece->spots[k]];
+							if (d.tri != last) {
+								pose = g_test.Skin().Placed(d.tri);
+								last = d.tri;
+							}
+							const auto l = turn * (ToWorld(pose.ToWorld(d.at)) - world.translate) * shrink;
+							const Vec3 out = pose.ToWorld(d.out) - pose.a;
+							const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
+							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, d.deep, d.dry);
 						}
-						const auto l = turn * (ToWorld(pose.ToWorld(d.at)) - world.translate) * shrink;
-						const Vec3 out = pose.ToWorld(d.out) - pose.a;
-						const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
-						BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, d.deep, d.dry);
+					});
+				}
+				const auto t0 = Clock::now();
+				const auto send = [&](auto* a_buffer, const void* a_from, std::size_t a_bytes) {
+					const REX::W32::D3D11_BOX box{ 0, 0, 0, static_cast<std::uint32_t>(a_bytes), 1, 1 };
+					a_context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(a_buffer), 0, &box, a_from, 0, 0);
+				};
+				if (corners > 0) {
+					send(tri->vertexBuffer, g_filmVerts.data(), spots * sizeof(Vertex));
+				}
+				if (corners != before || (corners > 0 && changed)) {
+					if (corners > 0) {
+						std::copy_n(piece->corners.begin(), corners, g_filmCorners.begin());
 					}
-				});
+					const auto most = (std::max)(corners, before);
+					std::fill(g_filmCorners.begin() + corners, g_filmCorners.begin() + most, std::uint16_t{ 0 });  // the rest are no triangles at all
+					send(tri->indexBuffer, g_filmCorners.data(), most * sizeof(std::uint16_t));
+					before = corners;
+				}
+				a_upload += std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
 			}
-			const auto t0 = Clock::now();
-			const auto send = [&](auto* a_buffer, const void* a_from, std::size_t a_bytes) {
-				const REX::W32::D3D11_BOX box{ 0, 0, 0, static_cast<std::uint32_t>(a_bytes), 1, 1 };
-				a_context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(a_buffer), 0, &box, a_from, 0, 0);
-			};
-			if (corners > 0) {
-				send(tri->vertexBuffer, g_filmVerts.data(), spots * sizeof(Vertex));
-			}
-			if (corners != g_shownFilm || (corners > 0 && film.serial != g_filmSerial)) {
-				std::copy_n(film.corners.begin(), corners, g_filmCorners.begin());
-				const auto most = (std::max)(corners, g_shownFilm);
-				std::fill(g_filmCorners.begin() + corners, g_filmCorners.begin() + most, std::uint16_t{ 0 });  // the rest are no triangles at all
-				send(tri->indexBuffer, g_filmCorners.data(), most * sizeof(std::uint16_t));
-				g_shownFilm = corners;
-				g_filmSerial = film.serial;
-			}
-			a_upload += std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+			g_filmSerial = film.serial;
 		}
 
 		// Drawing thread, with g_lock held.
@@ -774,15 +796,14 @@ namespace hs::DrawTest
 			return true;
 		}
 
-		// The strands' shape comes first, then the streaks', then the layer's.
-		std::array<RE::BSGeometry*, 3> FindGeometry(RE::NiNode* a_node)
+		// The strands' shape comes first, then the streaks', then the layer's pieces.
+		std::vector<RE::BSGeometry*> FindGeometry(RE::NiNode* a_node)
 		{
-			std::array<RE::BSGeometry*, 3> found{};
-			std::size_t                    n = 0;
+			std::vector<RE::BSGeometry*> found;
 			for (auto& child : a_node->GetChildren()) {
 				auto* geom = child ? child->AsGeometry() : nullptr;
-				if (geom && n < found.size()) {
-					found[n++] = geom;
+				if (geom && found.size() < 2 + static_cast<std::size_t>(Film::kPieces)) {
+					found.push_back(geom);
 				}
 			}
 			return found;
@@ -841,21 +862,31 @@ namespace hs::DrawTest
 			}
 			auto* copy = model->Clone();
 			auto* node = copy ? copy->AsNode() : nullptr;
-			const auto shapes = node ? FindGeometry(node) : std::array<RE::BSGeometry*, 3>{};
-			auto*      geom = shapes[0];
-			if (!geom || !shapes[1] || !shapes[2]) {
-				return Fail("the test mesh is from another version: it needs three shapes");
+			const auto shapes = node ? FindGeometry(node) : std::vector<RE::BSGeometry*>{};
+			if (shapes.size() < 3) {
+				return Fail("the test mesh is from another version: it needs three shapes or more");
 			}
+			auto*     geom = shapes[0];
+			const int layers = static_cast<int>(shapes.size()) - 2;
 
 			RemoveOld(parent);
 			g_geom = nullptr;
 			g_streaks = nullptr;
-			g_film = nullptr;
+			g_filmPieces = 0;
+			for (auto& piece : g_film) {
+				piece = nullptr;
+			}
 			g_oldNode = g_node;
 			g_node.reset(node);
-			if (!CheckMesh(geom, kVerts) || !CheckMesh(shapes[1], StreakKind::kVerts) || !CheckMesh(shapes[2], Film::kSpots) || !CheckCorners(shapes[2])) {
+			if (!CheckMesh(geom, kVerts) || !CheckMesh(shapes[1], StreakKind::kVerts)) {
 				return Fail("the test mesh can't be used");
 			}
+			for (int p = 0; p < layers; ++p) {
+				if (!CheckMesh(shapes[static_cast<std::size_t>(p) + 2], Film::kSpots) || !CheckCorners(shapes[static_cast<std::size_t>(p) + 2])) {
+					return Fail("the test mesh can't be used");
+				}
+			}
+			SKSE::log::info("the test mesh has {} piece{} for the layer on skin, {} spots each", layers, layers == 1 ? "" : "s", Film::kSpots);
 
 			for (auto* shape : shapes) {
 				shape->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 260.0f };
@@ -878,14 +909,18 @@ namespace hs::DrawTest
 				g_streakVerts.resize(StreakKind::kVerts);
 				g_filmVerts.resize(Film::kSpots);
 				g_filmCorners.assign(Film::kTriangles * 3, 0);
-				g_shownFilm = Film::kTriangles * 3;
+				g_shownFilm.fill(Film::kTriangles * 3);
 				g_filmSerial = 0xFFFFFFFF;
+				g_test.film.have = layers;
 				g_test.Restart();
 				g_bones.clear();
 				g_hands[0].reset(hands[0]);
 				g_hands[1].reset(hands[1]);
 			}
-			g_film = shapes[2];
+			for (int p = 0; p < layers; ++p) {
+				g_film[static_cast<std::size_t>(p)] = shapes[static_cast<std::size_t>(p) + 2];
+			}
+			g_filmPieces = layers;
 			g_streaks = shapes[1];
 			g_geom = geom;
 			SKSE::log::info("test strand attached to the player (from {}, thread {}, time {})", a_from, ThreadId(), ++g_attaches);
@@ -902,6 +937,16 @@ namespace hs::DrawTest
 			return false;
 		}
 
+		bool IsLayer(const RE::BSGeometry* a_geometry)
+		{
+			for (const auto& piece : g_film) {
+				if (a_geometry == piece.load(std::memory_order_relaxed)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		// Dirt, blood and frost put their own layer on everything he wears or carries. Not on us.
 		// Taken off just before the game lists what to draw for us: his update stops during scenes, and
 		// once a layer is listed it is too late to take it off safely.
@@ -909,7 +954,7 @@ namespace hs::DrawTest
 		{
 			static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* a_this, RE::BSGeometry* a_geometry, std::uint32_t a_arg2, RE::BSShaderAccumulator* a_accumulator)
 			{
-				if (a_geometry && (a_geometry == g_geom.load(std::memory_order_relaxed) || a_geometry == g_streaks.load(std::memory_order_relaxed) || a_geometry == g_film.load(std::memory_order_relaxed)) && a_this->effectData) {
+				if (a_geometry && (a_geometry == g_geom.load(std::memory_order_relaxed) || a_geometry == g_streaks.load(std::memory_order_relaxed) || IsLayer(a_geometry)) && a_this->effectData) {
 					a_this->SetEffectShaderData(RE::BSTSmartPointer<RE::BSEffectShaderData>{});
 					static std::atomic<std::uint32_t> count{ 0 };
 					if (++count <= 3) {

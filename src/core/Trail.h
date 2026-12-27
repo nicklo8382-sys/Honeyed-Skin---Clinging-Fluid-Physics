@@ -13,7 +13,7 @@ namespace hs
 	{
 		// A streak laid across two parts of him that have since moved apart (hand to thigh, arm to side)
 		// is torn there, so it is not drawn as a blade between them.
-		void Tear(const Bodies& a_bodies);
+		void Tear(const Bodies& a_bodies, bool a_all);
 
 		static constexpr std::size_t kMost = StreakKind::streaks;  // streaks, as many as can be drawn
 		static constexpr std::size_t kMarks = 32;  // in each; a longer one goes on in the next

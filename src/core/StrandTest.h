@@ -49,6 +49,7 @@ namespace hs
 		float    tiring = 0.3f;       // 0..1: how much weaker each release is than the one before
 		float    varied = 0.35f;      // 0..1: direction, strength, amount, timing and thickness differ each time
 		float    dribble = 0.3f;      // 0..1: how much still runs out at the end of a release
+		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
 		bool     keepGoing = false;   // do not start over at the end
 		float    roll = 0.0f;         // 0: another one each run. Otherwise this one again and again
 	};

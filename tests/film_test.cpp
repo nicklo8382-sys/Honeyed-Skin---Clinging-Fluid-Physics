@@ -126,14 +126,21 @@ int main(int argc, char** argv)
 				off += !(std::abs(d) < 0.0095f);
 				inside += d < -0.0005f;
 			}
-			for (std::size_t i = 0; i + 2 < t.film.corners.size(); i += 3) {
-				const auto a = t.film.corners[i], b = t.film.corners[i + 1], c = t.film.corners[i + 2];
+			for (const auto& piece : t.film.pieces) {
+			for (std::size_t i = 0; i + 2 < piece.corners.size(); i += 3) {
+				const std::size_t x = piece.corners[i], y = piece.corners[i + 1], z = piece.corners[i + 2];
+				if (x >= piece.spots.size() || y >= piece.spots.size() || z >= piece.spots.size() || piece.spots.size() > Film::kSpots || piece.corners.size() > Film::kTriangles * 3) {
+					++wrong;
+					continue;
+				}
+				const auto a = piece.spots[x], b = piece.spots[y], c = piece.spots[z];
 				if (a >= at.size() || b >= at.size() || c >= at.size()) {
 					++wrong;
 					continue;
 				}
 				++tris;
 				inward += Dot(Cross(at[b] - at[a], at[c] - at[a]), out[a] + out[b] + out[c]) < 0;
+			}
 			}
 		}
 		std::printf("preset %d: %.0f ml, layer %.1f ml in up to %zu spots, thickest %.1f mm, lost %.4f%%, %d drops left it | %ld spots looked at: %ld off the skin, %ld inside | %ld triangles: %ld facing inward, %ld wrong | clothes changed: %.2f ml before, %.2f after\n",

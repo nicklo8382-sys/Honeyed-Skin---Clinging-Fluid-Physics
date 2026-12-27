@@ -247,6 +247,23 @@ where two marks that follow each other are more than 2 cm apart (and three times
 laid), it is torn into two streaks there. Its liquid is kept. The "show the layer" tick box now hides
 the streaks as well.
 
+## No corner far from the other two (0.6.8)
+
+- Streaks: 0.6.7 only tore finished streaks. One that a drop is still laying is now torn too, every
+  frame: between two marks, or between its last mark and the drop when the drop has gone on to another
+  part of him. What lies before the tear becomes a finished streak; the drop keeps the rest.
+- The layer: a triangle with any side longer than 2 cm is left out of the drawing (its spots lie a few
+  millimetres apart at rest). The log says how many, if any.
+
+## A pool of layer pieces (0.6.9)
+
+One shape of a mesh holds at most 65,535 triangles, and the layer's shape was already full (32,000 spots,
+65,000 triangles). The mesh now carries eight such shapes for the layer. `Film::Split` deals the triangles
+to draw over as many of them as `use` allows; a spot on the border between two pieces is in both. Pieces
+after the first are culled while empty, so one piece in use costs what it did before. Offline, the whole
+of one body is about 100,000 spots: four pieces. Later uses of the pool: a partner's layer, a second
+liquid at once, a clear wet sheen, puddles, liquid on clothes.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

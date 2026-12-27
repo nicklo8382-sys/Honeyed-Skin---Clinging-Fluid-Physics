@@ -5,7 +5,8 @@ import math, os, struct, sys
 
 KINDS = [(24, 65, 10), (132, 17, 8)]  # tubes, rings, sides: long, then short
 STREAKS = (240, 34, 5)  # streaks, rings, points across: the second shape
-FILM = (32000, 65000)  # spots and triangles of the layer on skin: the third. See src/core/Film.h
+FILM = (32000, 65000)  # spots and triangles of one piece of the layer on skin. See src/core/Film.h
+PIECES = 8  # of the layer: the third shape and those after it. One shape can't hold more than 65,535 triangles
 
 
 def pack(v):
@@ -52,10 +53,11 @@ def film():
 
 
 def nif(path):
-    strings = ['HoneyedSkinTestTube', 'HoneyedSkinTube', 'HoneyedSkinStreaks', 'HoneyedSkinLayer']
+    strings = ['HoneyedSkinTestTube', 'HoneyedSkinTube', 'HoneyedSkinStreaks', 'HoneyedSkinLayer'] + ['HoneyedSkinLayer%d' % n for n in range(2, PIECES + 1)]
     ident = struct.pack('<12f', 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1) + struct.pack('<f', 1)
     av = lambda name: struct.pack('<iIiI', name, 0, -1, 0x8000E) + ident + struct.pack('<i', -1)
-    root = av(0) + struct.pack('<IiiiI', 3, 1, 4, 8, 0)
+    more = [13 + 4 * n for n in range(PIECES - 1)]  # the layer's other pieces: shape, shader, textures, blending each
+    root = av(0) + struct.pack('<I%diI' % (3 + len(more)), 3 + len(more), 1, 4, 8, *more, 0)
     desc = 7 | (4 << 8) | (5 << 16) | (6 << 20) | (0x1B << 44)
 
     def shape(name, made, prop, alpha):
@@ -81,6 +83,9 @@ def nif(path):
               ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Streak.dds')), ('NiAlphaProperty', blend),
               ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 11)), ('NiAlphaProperty', blend),
               ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds')), ('NiAlphaProperty', blend)]
+    for n, at in enumerate(more):
+        blocks += [('BSTriShape', shape(4 + n, film(), at + 1, at + 3)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, at + 2)),
+                   ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds')), ('NiAlphaProperty', blend)]
     h = b'Gamebryo File Format, Version 20.2.0.7\n' + struct.pack('<IBIII', 0x14020007, 1, 12, len(blocks), 100)
     for s in ('Honeyed Skin', '', ''):
         h += struct.pack('<B', len(s) + 1) + s.encode() + b'\0'

@@ -41,7 +41,8 @@ namespace hs
 
 	struct Film
 	{
-		static constexpr std::uint32_t kSpots = 32000, kTriangles = 65000;  // as many as can be drawn
+		static constexpr std::uint32_t kSpots = 32000, kTriangles = 65000;  // as many as one piece of the mesh can draw
+		static constexpr int           kPieces = 8;                         // pieces the mesh has for it
 
 		struct Drawn  // a spot ready to draw, seen from the body's triangle under it
 		{
@@ -51,8 +52,16 @@ namespace hs
 			float dry = 0;   // 0..1
 		};
 		std::vector<Drawn>         drawn;
-		std::vector<std::uint16_t> corners;  // three for each triangle to draw
-		std::uint32_t              serial = 0;  // goes up when corners change
+		struct Piece  // what one piece of the mesh draws
+		{
+			std::vector<std::uint32_t> spots;    // which of those above, in its own order
+			std::vector<std::uint16_t> corners;  // three for each triangle, counted in its own spots
+			bool                       operator==(const Piece&) const = default;
+		};
+		std::vector<Piece> pieces;
+		int                use = 1;         // pieces it may fill
+		int                have = kPieces;  // pieces the mesh in use has
+		std::uint32_t      serial = 0;      // goes up when the pieces change
 		float                      dried = 0;   // m3 that is gone
 		int                        shed = 0, taken = 0;  // drops that left it and that went into it
 
@@ -73,6 +82,7 @@ namespace hs
 
 		int strung = 0;  // strings begun, from its underside and between skin
 		int pressed = 0;  // times skin has squashed a thick spot
+		int stretched = 0;  // triangles left out of the last drawing: a corner too far from the others
 	private:
 		const Body*                body = nullptr;
 		std::vector<float>         deep;   // m, for each spot
@@ -87,7 +97,7 @@ namespace hs
 		std::vector<std::uint32_t> near_;  // wet ones and those beside them
 		std::vector<std::uint32_t> mark;
 		std::vector<std::uint32_t> listed;  // the step in which it was in list
-		std::vector<std::uint16_t> number;  // of a spot in the drawing
+		std::vector<std::uint32_t> number;  // of a spot in the drawing
 		struct Handed
 		{
 			std::uint32_t from, to;
@@ -114,7 +124,11 @@ namespace hs
 		float                      waited = 0;  // s since the last step
 		int                        rest = 0;    // frames until the next
 		std::vector<std::uint32_t> list, sorted;  // for Prepare
-		std::vector<std::uint16_t> made;
+		std::vector<std::uint32_t> made, inPiece;
+		std::vector<std::uint16_t> own;
+		std::vector<Piece>         built, spare;
+		void                       Keep(std::size_t a_pieces);  // of built; the rest is put by
+		std::size_t                Split();  // made into built; returns how many pieces it takes
 
 		void Prepare(const Fluid& a_f, const Bodies& a_bodies);  // the shape to draw
 		void Use(const Body& a_body);

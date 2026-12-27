@@ -268,7 +268,7 @@ namespace hs
 		body = nullptr;
 		wet.clear();
 		drawn.clear();
-		corners.clear();
+		pieces.clear();
 		pairs.clear();
 		look = 0;
 		strung = 0;
@@ -335,7 +335,7 @@ namespace hs
 		}
 		if (some_) {  // not drawn again until it is worked out anew
 			drawn.clear();
-			corners.clear();
+			pieces.clear();
 			++serial;
 		}
 	}
@@ -1156,11 +1156,72 @@ namespace hs
 		}
 	}
 
+	// One piece of the mesh holds kSpots spots and kTriangles triangles. More than that goes on to the
+	// next piece; a spot on the border between two is in both.
+	std::size_t Film::Split()
+	{
+		std::size_t n = 0;
+		const auto  next = [&]() -> Piece& {
+			if (n == built.size()) {
+				built.emplace_back();
+				if (!spare.empty()) {  // room that was made before
+					built.back() = std::move(spare.back());
+					spare.pop_back();
+				}
+			}
+			built[n].spots.clear();
+			built[n].corners.clear();
+			return built[n++];
+		};
+		if (sorted.size() <= kSpots && made.size() <= kTriangles * 3) {  // all in the first, as they are
+			if (!made.empty()) {
+				auto& p = next();
+				p.spots.resize(sorted.size());
+				for (std::size_t i = 0; i < p.spots.size(); ++i) {
+					p.spots[i] = static_cast<std::uint32_t>(i);
+				}
+				p.corners.resize(made.size());
+				for (std::size_t i = 0; i < made.size(); ++i) {
+					p.corners[i] = static_cast<std::uint16_t>(made[i]);
+				}
+			}
+		} else {
+			inPiece.assign(sorted.size(), 0);
+			own.resize(sorted.size());
+			Piece* p = nullptr;
+			for (std::size_t k = 0; k + 2 < made.size(); k += 3) {
+				if (!p || p->corners.size() + 3 > kTriangles * 3 || p->spots.size() + 3 > kSpots) {
+					p = &next();
+				}
+				for (std::size_t c = k; c < k + 3; ++c) {
+					const auto g = made[c];
+					if (inPiece[g] != n) {
+						inPiece[g] = static_cast<std::uint32_t>(n);
+						own[g] = static_cast<std::uint16_t>(p->spots.size());
+						p->spots.push_back(g);
+					}
+					p->corners.push_back(own[g]);
+				}
+			}
+		}
+		Keep(n);
+		return n;
+	}
+
+	void Film::Keep(std::size_t n)
+	{
+		while (built.size() > n) {
+			spare.push_back(std::move(built.back()));
+			built.pop_back();
+		}
+	}
+
 	void Film::Prepare(const Fluid& f, const Bodies& bodies)
 	{
 		const auto had = drawn.size();
 		drawn.clear();
 		made.clear();
+		Keep(0);
 		crowd = 0;
 		if (body && !wet.empty() && bodies.Skin() == body) {
 			++turn;
@@ -1252,7 +1313,8 @@ namespace hs
 			constexpr std::size_t each_ = 1024;
 			number.resize(mark.size());
 			float                 least = kSeen;
-			constexpr std::size_t fit = Film::kSpots * 85 / 100;  // the rest is for the row outside
+			const auto            room = static_cast<std::size_t>(std::clamp(use, 1, (std::max)(1, (std::min)(have, kPieces))));
+			const std::size_t     fit = Film::kSpots * room * 85 / 100;  // the rest is for the row outside
 			depths.clear();
 			for (const auto i : list) {
 				if (push[i] > kSeen) {
@@ -1292,22 +1354,24 @@ namespace hs
 						for (const auto q : fine.tris[t].p) {
 							if (mark[q] != turn) {
 								mark[q] = turn;
-								number[q] = static_cast<std::uint16_t>((std::min)(sorted.size(), static_cast<std::size_t>(0xFFFF)));
+								number[q] = static_cast<std::uint32_t>(sorted.size());
 								sorted.push_back(q);
 							}
 							made.push_back(number[q]);
 						}
 					}
 				}
-				crowd = (std::max)(crowd, (std::max)(static_cast<float>(sorted.size()) / kSpots, static_cast<float>(made.size()) / (3.0f * kTriangles)));
-				const bool fits = sorted.size() <= kSpots && made.size() <= kTriangles * 3;
-				if (fits) {
+				const auto  takes = Split();
+				const float all = static_cast<float>(room);
+				crowd = (std::max)({ crowd, static_cast<float>(sorted.size()) / (kSpots * all), static_cast<float>(made.size()) / (3.0f * kTriangles * all), takes > room ? static_cast<float>(takes) / all : 0.0f });
+				if (takes <= room) {
 					break;
 				}
 			}
-			if (sorted.size() > kSpots || made.size() > kTriangles * 3) {
+			if (built.size() > room) {
 				sorted.clear();
 				made.clear();
+				Keep(0);
 			}
 			const float less = least > kSeen ? least - kSeen : 0;  // thinned evenly, or the cut would show
 			const auto  depth = [&](std::uint32_t i) { return listed[i] == now ? (std::max)(0.0f, push[i] - less) : 0.0f; };
@@ -1358,8 +1422,28 @@ namespace hs
 				d.dry = old < 1e8f ? DryLook(f, old) : 1.0f;
 			});
 		}
-		if (made != corners || had != drawn.size()) {
-			corners = made;
+		// No triangle of it is drawn with a corner far from the other two. Its spots lie a few
+		// millimetres apart; one stretched further has its corners on parts of him that have moved apart.
+		stretched = 0;
+		for (auto& piece : built) {
+			constexpr float most_ = 0.02f;
+			auto&           c = piece.corners;
+			std::size_t     keep = 0;
+			for (std::size_t k = 0; k + 2 < c.size(); k += 3) {
+				const Vec3 &p = at[sorted[piece.spots[c[k]]]], &q = at[sorted[piece.spots[c[k + 1]]]], &r = at[sorted[piece.spots[c[k + 2]]]];
+				if (Length(p - q) > most_ || Length(q - r) > most_ || Length(r - p) > most_) {
+					continue;
+				}
+				c[keep] = c[k];
+				c[keep + 1] = c[k + 1];
+				c[keep + 2] = c[k + 2];
+				keep += 3;
+			}
+			stretched += static_cast<int>((c.size() - keep) / 3);
+			c.resize(keep);
+		}
+		if (built != pieces || had != drawn.size()) {
+			pieces.swap(built);
 			++serial;
 		}
 	}

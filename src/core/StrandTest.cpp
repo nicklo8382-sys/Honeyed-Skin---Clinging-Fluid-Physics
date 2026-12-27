@@ -656,6 +656,7 @@ namespace hs
 			return kNothing;
 		}
 		placeBefore = place;
+		film.use = std::clamp(static_cast<int>(set.layerPieces + 0.5f), 1, Film::kPieces);
 		const float real = dt;  // after a hitch the hands have moved for this long, not for the clamped time
 		dt = (std::min)(dt, 0.05f);
 		const bool body = UsesBody(set.kind);
@@ -924,9 +925,7 @@ namespace hs
 			std::erase_if(pieces, [](const Thread& t) { return t.volume.empty(); });
 			film.Wet(trails.wetUntil, trails.wetBy, trails.clock);
 			run.thickest = (std::max)(run.thickest, film.Thickest() * 1000);
-			if (++tearTurn % 4 == 0) {
-				trails.Tear(bodies);
-			}
+			trails.Tear(bodies, ++tearTurn % 4 == 0);
 			trails.Prepare(bodies);
 		}
 		run.mostPieces = (std::max)(run.mostPieces, static_cast<int>(pieces.size()));

@@ -110,42 +110,56 @@ namespace hs
 
 	void Trails::Ribs(const Line& line, const Bodies& bodies, std::vector<Rib>& out) const { Ribs(line, bodies, out, nullptr); }
 
-	void Trails::Tear(const Bodies& bodies)
+	void Trails::Tear(const Bodies& bodies, bool all)
 	{
+		const auto apart = [&](const Mark& from, const Mark& to) {
+			Vec3 a, b, unused;
+			bodies.Where(from.Middle(), a, unused);
+			bodies.Where(to.Middle(), b, unused);
+			return Length(b - a) > (std::max)(0.02f, 3 * to.length);
+		};
 		for (std::size_t i = 0; i < lines.size(); ++i) {  // those added here are whole
-			if (lines[i].open || lines[i].marks.size() < 2) {
-				continue;
+			if (lines[i].marks.empty() || (!all && !lines[i].open)) {
+				continue;  // the finished ones only now and then; one a drop is still laying, every time
 			}
-			Vec3        before, at, unused;
+			// Where it has come apart: between two marks, or between the last and the drop laying it.
 			std::size_t torn = 0;
-			bodies.Where(lines[i].marks[0].Middle(), before, unused);
 			for (std::size_t k = 1; k < lines[i].marks.size() && !torn; ++k) {
-				bodies.Where(lines[i].marks[k].Middle(), at, unused);
-				if (Length(at - before) > (std::max)(0.02f, 3 * lines[i].marks[k].length)) {
-					torn = k;
-				}
-				before = at;
+				torn = apart(lines[i].marks[k - 1], lines[i].marks[k]) ? k : 0;
 			}
-			if (!torn) {
+			const bool tip = !torn && lines[i].open && apart(lines[i].marks.back(), lines[i].tip);
+			if (!torn && !tip) {
 				continue;
 			}
-			const std::vector<Mark> rest(lines[i].marks.begin() + static_cast<std::ptrdiff_t>(torn), lines[i].marks.end());
-			lines[i].marks.resize(torn);
+			// What lies before the tear becomes a finished streak of its own. What lies after stays this
+			// one, since a drop may still be laying it.
+			const std::size_t       cut = tip ? lines[i].marks.size() : torn;
+			const std::vector<Mark> head(lines[i].marks.begin(), lines[i].marks.begin() + static_cast<std::ptrdiff_t>(cut));
+			if (tip) {
+				lines[i].marks.assign(1, lines[i].tip);
+				lines[i].marks[0].volume = 0;
+			} else {
+				lines[i].marks.erase(lines[i].marks.begin(), lines[i].marks.begin() + static_cast<std::ptrdiff_t>(cut));
+			}
+			lines[i].marks[0].length = 0;
 			lines[i].ready.clear();
-			lines[i].goesOn = false;
-			if (lines.size() >= kMost) {
-				for (const auto& m : rest) {
-					dried += m.volume;  // no room for another streak
-				}
+			lines[i].before = -1;
+			lines[i].fresh = true;
+			float kept = 0;
+			for (const auto& m : head) {
+				kept += m.volume;
+			}
+			if (lines.size() >= kMost || head.size() < 2) {
+				dried += kept;  // no room for another streak, or too little to make one
 				continue;
 			}
-			Start(rest[0], true);
+			const float last = lines[i].last;
+			Start(head[0], true);
 			auto& fresh = lines.back();
-			fresh.marks = rest;
-			fresh.marks[0].length = 0;
-			fresh.tip = rest.back();
+			fresh.marks = head;
+			fresh.tip = head.back();
 			fresh.open = false;
-			fresh.last = lines[i].last;
+			fresh.last = last;
 		}
 	}
 
