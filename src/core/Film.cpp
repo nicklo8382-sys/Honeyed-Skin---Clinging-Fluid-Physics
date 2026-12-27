@@ -299,6 +299,9 @@ namespace hs
 		push.assign(n, 0.0f);
 		runs.assign(n, 0.0f);
 		gives.assign(n, 0.0f);
+		cover.assign(n, 0.0f);
+		cover2.assign(n, 0.0f);
+		sheen.assign(n, 0.0f);
 		step = turn = 0;
 	}
 
@@ -794,7 +797,7 @@ namespace hs
 		// A loose drop caught between two skins does not stand there on edge: it goes into the layer.
 		int looked_ = 0;
 		for (auto& t : liquid) {
-			if (!t.bead || t.Segments() != 2 || t.touch[1].shape < 0 || static_cast<std::size_t>(t.touch[1].shape) >= body->tris.size() || looked_++ >= 40) {
+			if (!t.bead || t.Segments() != 2 || t.touch[1].shape < 0 || static_cast<std::size_t>(t.touch[1].shape) >= body->tris.size() || looked_++ >= 20) {
 				continue;
 			}
 			Vec3   on, out_;
@@ -823,7 +826,7 @@ namespace hs
 				thick.push_back(i);
 			}
 		}
-		for (int n = 0; n < 96 && !thick.empty(); ++n) {
+		for (int n = 0; n < 48 && !thick.empty(); ++n) {
 			const auto i = thick[(pressedAt += 7919) % thick.size()];
 			Anchor     there;
 			if (deep[i] <= 2.5e-4f || !bodies.Facing(at[i], out[i], deep[i] + 0.002f, there)) {
@@ -839,23 +842,8 @@ namespace hs
 			const float volume = (deep[i] - fits) * fine.area[i], old = age[i];
 			deep[i] = fits;
 			++pressed;
-			// The spot of the other skin nearest to it.
-			const auto    tri = static_cast<std::size_t>(there.tri);
-			std::uint32_t with = i;
-			float         best = 1e9f;
-			if (tri + 1 < fine.trisAt.size()) {
-				for (auto t = fine.trisAt[tri]; t < fine.trisAt[tri + 1]; ++t) {
-					for (const auto j : fine.tris[t].p) {
-						Place(j, bodies);
-						if (const float l = Length(at[j] - on); l < best && j != i) {
-							best = l;
-							with = j;
-						}
-					}
-				}
-			}
-			const float over = with != i ? 0.4f * volume : 0.0f;
-			Pour(with, over, old);
+			// Over a patch of the other skin, not on to one spot of it: that stood up as a spike.
+			const float over = static_cast<std::size_t>(there.tri) < body->tris.size() ? Lay(there.tri, on, on, 0.006f, 0.4f * volume, 3 * Heaviest(f), bodies) : 0.0f;
 			const auto sides = fine.sidesAt[i + 1] - fine.sidesAt[i];
 			if (sides == 0) {
 				Pour(i, volume - over, old);
@@ -1232,6 +1220,28 @@ namespace hs
 			};
 			spread(list, [&](std::size_t, std::uint32_t i) { even(deep, gives, i); });
 			spread(list, [&](std::size_t, std::uint32_t i) { even(gives, push, i); });
+			// Its outline is not taken from the thickness, which jumps from one spot of skin to the next
+			// and so draws a saw-tooth. It is taken from how covered each spot is, blurred three times:
+			// that rounds off over several spots. Thin liquid counts for a third, as a sheen around it.
+			spread(list, [&](std::size_t, std::uint32_t i) {
+				cover[i] = std::clamp((deep[i] - 1.5e-4f) / 2.5e-4f, 0.0f, 1.0f);
+				sheen[i] = std::clamp(deep[i] / 1e-4f, 0.0f, 1.0f);
+			});
+			const auto blur = [&](const std::vector<float>& a, std::vector<float>& b, std::uint32_t i) {
+				float sum = 0, all = 0;
+				for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
+					if (const auto j = fine.sides[s].to; mark[j] == turn) {
+						sum += a[j];
+					}
+					++all;
+				}
+				b[i] = all > 0 ? 0.34f * a[i] + 0.66f * sum / all : a[i];
+			};
+			spread(list, [&](std::size_t, std::uint32_t i) { blur(cover, cover2, i); });
+			spread(list, [&](std::size_t, std::uint32_t i) { blur(cover2, cover, i); });
+			spread(list, [&](std::size_t, std::uint32_t i) { blur(cover, cover2, i); });
+			spread(list, [&](std::size_t, std::uint32_t i) { blur(sheen, cover, i); });
+			spread(list, [&](std::size_t, std::uint32_t i) { cover2[i] = (std::max)(cover2[i], 0.3f * cover[i]); });
 
 			// What can be seen of it. Should there be more than can be drawn, the thinnest goes first.
 			constexpr std::size_t each_ = 1024;
@@ -1307,13 +1317,12 @@ namespace hs
 				// It leans the way its surface slopes: the plane that fits the thickness beside it best.
 				const Vec3 x_ = Cross(out[i], std::abs(out[i].z) < 0.8f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 });
 				const Vec3 e = x_ * (1 / (std::max)(1e-6f, Length(x_))), q = Cross(out[i], e);
-				float      aa = 0, ab = 0, bb = 0, ah = 0, bh = 0, old = age[i], old_ = deep[i] > 0 ? 1.0f : 0.0f;
-				old *= old_;
+				// As dry as the freshest liquid that touches it: beside wet liquid an edge stays wet.
+				float      aa = 0, ab = 0, bb = 0, ah = 0, bh = 0, old = deep[i] > 0 ? age[i] : 1e9f;
 				for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
 					const auto j = fine.sides[s].to;
-					if (deep[j] > 0) {
-						old += age[j];
-						++old_;
+					if (deep[j] > kSeen) {
+						old = (std::min)(old, age[j]);
 					}
 					if (mark[j] != turn) {
 						continue;
@@ -1340,8 +1349,8 @@ namespace hs
 				d.tri = fine.spots[i].tri;
 				d.at = p.ToLocal(at[i] + out[i] * (0.00025f + 1.4f * gives[i]));
 				d.out = p.ToLocal(p.a + n);
-				d.deep = gives[i];
-				d.dry = old_ > 0 ? DryLook(f, old / old_) : 1.0f;
+				d.deep = listed[i] == now ? 0.001f * cover2[i] : 0.0f;  // as BuildSpot takes it: 1 mm is all of the texture
+				d.dry = old < 1e8f ? DryLook(f, old) : 1.0f;
 			});
 		}
 		if (made != corners || had != drawn.size()) {

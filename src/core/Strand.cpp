@@ -717,14 +717,20 @@ namespace hs
 		return 1;
 	}
 
+	bool Thread::Spans() const
+	{
+		const std::size_t n = pos.size();
+		return !held[0] && !held[1] && !bead && !feeding && n >= 4 && touch[0].shape >= 0 && touch[n - 1].shape >= 0 && static_cast<std::size_t>(Touching()) * 2 <= n;
+	}
+
 	int LetGo(Thread& t, const Fluid& f, float blocked, float h, std::vector<Thread>& out)
 	{
-		const bool both = t.held[0] && t.held[1];
+		const bool both = (t.held[0] && t.held[1]) || t.Spans();
 		// The tail a drop leaves as it slides or falls from skin: stuck there at one end only.
 		const std::size_t points = t.pos.size();
 		const int         stuck = t.held[0] || t.held[1] || t.bead || points < 4 ? -1 : t.touch[0].shape >= 0 && t.touch[points - 1].shape < 0 ? 0 : t.touch[points - 1].shape >= 0 && t.touch[0].shape < 0 ? 1 : -1;
 		const bool        tail = stuck >= 0 && static_cast<std::size_t>(t.Touching()) * 3 <= points;
-		if (t.bead || t.feeding || t.Segments() < 1 || (!t.held[0] && !t.held[1] && !tail)) {
+		if (t.bead || t.feeding || t.Segments() < 1 || (!t.held[0] && !t.held[1] && !tail && !both)) {
 			t.blocked = 0;
 			return 0;
 		}

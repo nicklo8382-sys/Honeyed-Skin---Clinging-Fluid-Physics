@@ -122,6 +122,7 @@ namespace hs
 		float       TotalLength() const;
 		float       TotalVolume() const;
 		int         Touching() const;
+		bool        Spans() const;  // stuck to skin at both ends and in the air between, without being held
 		bool        Rooted(int a_end) const { return held[a_end] && root[a_end].tri >= 0; }
 
 		void InsertPoint(std::size_t a_seg);                     // splits a segment in the middle

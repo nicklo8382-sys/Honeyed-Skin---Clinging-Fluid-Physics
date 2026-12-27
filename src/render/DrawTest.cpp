@@ -302,6 +302,7 @@ namespace hs::DrawTest
 			const auto&                  r = g_test.last;
 			const auto&                  t = a_set.test;
 			std::string                  line;
+			bool                         full = false;  // the layer was at the most that can be drawn
 			if (UsesBody(r.kind)) {
 				line = std::format("{}: {:.1f} ml, on skin {:.0f}%, on the ground {:.0f}%, up to {} pieces, {} joined, {} splashed, {} let go, hardest hit {:.1f} m/s",
 					names[static_cast<int>(r.kind)], r.poured, r.onSkin * 100.0f, r.onFloor * 100.0f, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest);
@@ -316,7 +317,9 @@ namespace hs::DrawTest
 					line += std::format(", on a change of clothes {:.3f} ml of streaks and {:.3f} ml of the layer went missing", r.swapStreaks * 1e6f, r.swapLayer * 1e6f);
 				}
 				line += std::format(", {:.0f}% left in up to {} streaks", r.streaks * 100.0f, std::exchange(g_mostStreaks, 0));
-				line += std::format(", {:.0f}% in a layer of up to {} spots, thickest {:.1f} mm", r.film * 100.0f, std::exchange(g_mostSpots, 0), r.thickest);
+				const auto mostSpots = std::exchange(g_mostSpots, 0);
+				full = mostSpots >= Film::kSpots * 97 / 100;
+				line += std::format(", {:.0f}% in a layer of up to {} spots, thickest {:.1f} mm", r.film * 100.0f, mostSpots, r.thickest);
 				if (r.roll > 0) {
 					line += std::format(", shot number {}", r.roll);
 				}
@@ -330,7 +333,7 @@ namespace hs::DrawTest
 			line += std::format(", {:.2f}% lost", r.lost * 100.0f);
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, g_runFrames));
 			const auto   cost = std::format("cost a frame {:.0f} us, worst {:.0f} us, {:.0f}% of frames over 100 us (beside the game {:.0f} us, worst {:.0f}, waited {:.0f}, not waited for {} times), up to {} points of skin in use, {} face bones held", g_runUs / n, g_runWorst, 100.0 * g_runOver / n, g_runBeside / n, g_runBesideWorst, g_runWait / n, std::exchange(g_runLate, 0), g_bentMost, g_held);
-			Menu::SetStatus("Last run - " + line + "\n" + cost);
+			Menu::SetStatus("Last run - " + line + "\n" + cost + (full ? "\nWARNING: the layer was at its limit of 32,000 spots, so the thinnest liquid was not drawn. Use smaller or fewer drops." : ""));
 			g_runUs = g_runWorst = g_runBeside = g_runBesideWorst = g_runWait = 0.0;
 			g_runFrames = g_runOver = 0;
 			g_bentMost = g_held = 0;
@@ -496,7 +499,7 @@ namespace hs::DrawTest
 			}
 			SetSurface(geom, a_set);
 			const auto& film = g_test.film;
-			const auto  spots = a_visible ? (std::min)(film.drawn.size(), static_cast<std::size_t>(Film::kSpots)) : 0;
+			const auto  spots = a_visible && a_set.showLayer ? (std::min)(film.drawn.size(), static_cast<std::size_t>(Film::kSpots)) : 0;
 			const auto  corners = spots > 0 ? static_cast<std::uint32_t>(film.corners.size()) : 0;
 			g_mostSpots = (std::max)(g_mostSpots, spots);
 			if (corners > 0) {
@@ -587,6 +590,9 @@ namespace hs::DrawTest
 				static std::vector<Job> jobs;
 				jobs.clear();
 				for (const auto& piece : g_test.pieces) {
+					if (!(piece.Segments() == 2 ? a_set.showDrops : a_set.showStrings)) {
+						continue;
+					}
 					const bool wantsLong = piece.Segments() > 6;
 					if ((wantsLong && usedLong < kLong.tubes) || (usedShort == kShort.tubes && usedLong < kLong.tubes)) {
 						jobs.push_back({ &piece, &kLong, g_verts.data() + usedLong++ * kLong.TubeVerts() });

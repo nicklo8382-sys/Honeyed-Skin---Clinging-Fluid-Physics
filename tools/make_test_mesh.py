@@ -120,18 +120,19 @@ SHEEN = (48, 56, 66)
 
 
 def body(x):
-    """x: 0..1 mm of liquid. How solid it looks: it fades in from nothing, with no line at its edge."""
-    return 0.6 * soft(x, 0.13, 0.38) + 0.25 * soft(x, 0.3, 0.65) + 0.15 * soft(x, 0.55, 0.95)
+    """x: 0..1, how covered the skin is there (see Film::Prepare). How solid it looks."""
+    return 0.85 * soft(x, 0.32, 0.62) + 0.15 * soft(x, 0.6, 0.95)
 
 
 def layer_look(x, y):
-    """The layer on the skin. Thin: only a wet sheen, clear and a little darker than dry skin. Thicker:
-    the liquid itself. Dry (y): the sheen goes, and what is left shows as a soft amber tint."""
+    """The layer on the skin. Barely covered: only a wet sheen, clear and a little darker than dry skin.
+    More: the liquid itself, fading in with no line at its edge. Dry (y): the sheen goes, and what is
+    left shows as a soft amber tint."""
     b = body(x)
-    sheen = 0.22 * soft(x, 0.045, 0.14) * (1 - 0.85 * y)
-    mark = 0.3 * y * soft(x, 0.045, 0.3) * (1 - b)
+    sheen = 0.22 * soft(x, 0.03, 0.2) * (1 - 0.85 * y)
+    mark = 0.3 * y * soft(x, 0.05, 0.3) * (1 - b)
     alpha = (max(sheen, b) + mark) * (1 - 0.15 * y)
-    t = max(soft(x, 0.13, 0.33), y * soft(x, 0.045, 0.2))
+    t = max(soft(x, 0.3, 0.55), y * soft(x, 0.05, 0.3))
     liquid = tuple(a + (c - a) * y for a, c in zip(FRESH, DRY))
     return tuple(s + (l - s) * t for s, l in zip(SHEEN, liquid)) + (255 * alpha,)
 

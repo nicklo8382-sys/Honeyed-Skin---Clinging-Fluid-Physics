@@ -204,6 +204,18 @@ the ground for seconds, and a string between two skins was fed from the layer fo
 - Layer.dds: the sheen and the dried tint fade in over a wider band.
 - The log's "strings from skin" and "squashed" are now taken before the run starts over.
 
+## The outline (0.6.4)
+
+- The thickness of the layer jumps from one spot of skin to the next, so an outline taken from it is
+  a saw-tooth however wide the fade. The texture is now read with "how covered": per spot 0..1 from
+  its thickness (0.15 to 0.4 mm), blurred three times over its neighbours. Thin liquid (up to 0.1 mm,
+  blurred once) counts for 0.3 of that: the sheen. Height and slope still come from the thickness.
+- A spot is as dry as the freshest liquid touching it, so an edge beside wet liquid does not tint first.
+- A strand stuck to skin at both ends and in the air between (`Thread::Spans`) lets go like one held
+  between two skins: by length, by age, and where skin is in the way.
+- Press lays what it moves across over a 6 mm patch of the other skin, and looks at 48 spots and 20
+  drops a step (was 96 and 40).
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

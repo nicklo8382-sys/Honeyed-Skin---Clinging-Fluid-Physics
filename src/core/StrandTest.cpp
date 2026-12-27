@@ -778,7 +778,7 @@ namespace hs
 			const Fluid fluid = Warmed(set.fluid, t.warm, t.thick);
 			// Between two skins: is there skin in the way? Looked at once a frame.
 			float inTheWay = -1;
-			if (body && t.held[0] && t.held[1] && !t.bead) {
+			if (body && ((t.held[0] && t.held[1]) || t.Spans()) && !t.bead) {
 				const Vec3  d = t.pos.back() - t.pos[0];
 				const float l = Length(d);
 				if (l > 0.03f) {

@@ -83,6 +83,7 @@ namespace hs
 		std::vector<float>         runs;   // s that a spot goes on running after something set it off
 		std::vector<float>         push;   // pressure
 		std::vector<float>         gives;  // m3 in this step
+		std::vector<float>         cover, cover2, sheen;  // how covered each spot looks, for the outline
 		std::vector<std::uint32_t> near_;  // wet ones and those beside them
 		std::vector<std::uint32_t> mark;
 		std::vector<std::uint32_t> listed;  // the step in which it was in list

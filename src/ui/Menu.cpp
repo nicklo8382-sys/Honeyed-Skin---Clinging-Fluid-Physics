@@ -215,7 +215,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.6.3 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.6.4 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -349,6 +349,10 @@ namespace hs::Menu
 			Text(("Liquid: " + s.liquid + " (see the Liquids page)").c_str(), nullptr);
 			if (UsesBody(s.test.kind)) {
 				changed = Checkbox("Keep going: does not start over at the end, to watch it dry", &s.test.keepGoing) || changed;
+				// To find out which part draws something odd. They go back on when the game restarts.
+				Checkbox("Show strings", &s.showStrings);
+				Checkbox("Show the layer on the skin", &s.showLayer);
+				Checkbox("Show loose drops", &s.showDrops);
 			}
 			changed = Show(BenchSliders(s), Bit(s.test.kind)) || changed;
 			if (Button("Start again", { 0, 0 })) {

@@ -17,6 +17,7 @@ namespace hs::Menu
 		float        shine = 7.0f;       // strength of highlights
 		float        sharpness = 70.0f;  // size of highlights: higher is smaller and wetter
 		float        reflection = 1.0f;
+		bool         showStrings = true, showLayer = true, showDrops = true;  // to tell which of them draws something. Not kept
 	};
 
 	void          Install();         // reads the ini and adds the page
