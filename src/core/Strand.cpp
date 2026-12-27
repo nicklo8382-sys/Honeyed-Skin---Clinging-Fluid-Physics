@@ -319,14 +319,19 @@ namespace hs
 		off.resize(n + 1);
 
 		// Viscous thread: the shape it has now is its rest shape, so it only resists CHANGE.
+		// What hangs from something is drawn out by its own weight, and long molecules line up as it is: that
+		// makes it stiffer, so it sags into a string instead of dropping off. In flight it is not.
+		const bool  hung = (t.held[0] || t.held[1]) && !t.feeding;
+		const float thins = hung ? f.thinning * (1 - 0.8f * f.together) : f.thinning;
 		for (std::size_t s = 0; s < n; ++s) {
 			t.len[s] = (std::max)(kTiny, Length(t.pos[s + 1] - t.pos[s]));
 			start[s] = t.len[s];
-			mu[s] = f.viscosity;
+			// The more it is drawn out the firmer: fat it gives way, thin it holds.
+			mu[s] = f.viscosity * (hung ? 1 + 12 * f.together * std::clamp((0.0028f - t.Radius(s)) / 0.002f, 0.0f, 1.0f) : 1.0f);
 			if (f.thinning > 0) {
 				// Flows more easily the faster it is stretched, as far as a hundredth of its thickness.
 				const float x = 0.5f * t.rate[s];
-				mu[s] *= (std::max)(0.01f, std::pow(1 + x * x, -0.4f * f.thinning));
+				mu[s] *= (std::max)(0.01f, std::pow(1 + x * x, -0.4f * thins));
 			}
 			if (t.pull[s] < 0 && t.rate[s] > 4) {
 				// Pushed together fast, a thread folds up instead of passing the push on like a rod.
@@ -338,7 +343,7 @@ namespace hs
 			if (f.spring > 0) {
 				// A spring beside it, which pulls back to an older length.
 				const float wv = kss[s] / (t.len[s] * t.len[s]);
-				const float ws = f.spring * t.volume[s] / (t.rest[s] * t.rest[s]);
+				const float ws = f.spring * (1 - 0.6f * f.together) * t.volume[s] / (t.rest[s] * t.rest[s]);
 				const float both = (wv * t.len[s] + ws * t.rest[s]) / (wv + ws);
 				kss[s] = (wv + ws) * both * both;
 				t.len[s] = both;
@@ -348,6 +353,10 @@ namespace hs
 		}
 		for (std::size_t s = 0; s + 1 < n; ++s) {
 			rest[s] = Inverse(t.rot[s]) * t.rot[s + 1];
+			if (t.touch[s + 1].shape < 0) {  // surface tension smooths kinks out, or a slack string looks like wire
+				rest[s].v = rest[s].v * std::exp(-h * (2 + 10 * f.together));
+				rest[s] = Normal(rest[s]);
+			}
 			const float l = 0.5f * (t.len[s] + t.len[s + 1]);
 			const float area = 0.5f * (t.volume[s] + t.volume[s + 1]) / l;
 			// Bending 3 mu A r^2 / (4 h); the solver wants 4 B / length. Twist uses the same value.
@@ -523,36 +532,65 @@ namespace hs
 		if (n < 2) {
 			return;
 		}
+		// Down a hanging string the liquid runs in its outer layer, over a core that stays: faster where
+		// there is more of it, so thick places catch up with thin ones and slide down as lumps.
+		const float core = (t.held[0] || t.held[1] ? 0.0014f : 0.0011f) - 0.0006f * f.together;
+		const float slides = 0.03f * std::pow(9 / f.runny, 0.6f) * (0.3f + 1.4f * f.together);  // m/s, for 2 mm
 		for (std::size_t s = 0; s + 1 < n; ++s) {
 			// Laminar flow down a round thread: pi r^4 density g / (8 viscosity).
 			const Vec3  d = t.pos[s + 2] - t.pos[s];
 			const float along = Dot(g, d) / (std::max)(1e-6f, Length(d));
 			const auto  from = along > 0 ? s : s + 1;
 			const auto  to = along > 0 ? s + 1 : s;
-			if ((from == 0 && t.held[0]) || (from + 1 == n && t.held[1])) {
-				continue;  // liquid touching a surface stays on it, so a foot is left behind
-			}
 			const float r = t.Radius(from);
-			const float flow = kPi * r * r * r * r * f.density * std::abs(along) / (8 * f.runny);
-			const float move = (std::min)(flow * h, 0.1f * t.volume[from]);
+			const bool  root = (from == 0 && t.held[0]) || (from + 1 == n && t.held[1]);
+			float       flow = root ? 0.0f : kPi * r * r * r * r * f.density * std::abs(along) / (8 * f.runny);
+			const bool  air = t.touch[s].shape < 0 || t.touch[s + 1].shape < 0 || t.touch[s + 2].shape < 0;
+			const float foot = root ? (std::max)(core, 0.0012f) : core;  // where it holds on, a little always stays
+			if (air && r > foot) {
+				const float fat = (std::min)(9.0f, r * r / 4e-6f);
+				flow += kPi * (r * r - foot * foot) * slides * fat * std::abs(along) / 9.81f;
+			}
+			const float move = (std::min)(flow * h, 0.2f * t.volume[from]);
 			t.volume[from] -= move;
 			t.volume[to] += move;
 		}
-		// A place much fatter than its neighbours spreads out: surface tension does not allow a disc.
+		// A place much fatter than its neighbours spreads out: surface tension does not allow a disc. The
+		// drop at a loose end may be as round as a ball.
 		for (std::size_t s = 0; s < n; ++s) {
 			const float r = t.Radius(s);
+			const bool  tip = (s == 0 && !t.held[0] && t.touch[0].shape < 0) || (s + 1 == n && !t.held[1] && t.touch[n].shape < 0);
 			for (int side = -1; side <= 1; side += 2) {
 				if ((side < 0 && s == 0) || (side > 0 && s + 1 == n)) {
 					continue;
 				}
 				const std::size_t o = side < 0 ? s - 1 : s + 1;
 				const float       step = 0.5f * (t.len[s] + t.len[o]);
-				if (r - t.Radius(o) > 0.7f * step) {
+				if (r - t.Radius(o) > (tip ? 1.6f : 0.7f) * step) {
 					const float move = 0.08f * t.volume[s];
 					t.volume[s] -= move;
 					t.volume[o] += move;
 				}
 			}
+		}
+	}
+
+	void DrawIn(Thread& t, const Fluid& f, float h)
+	{
+		if (t.bead || t.feeding || t.Segments() < 3) {
+			return;
+		}
+		const std::size_t n = t.Segments();
+		for (const bool last : { false, true }) {
+			const std::size_t end = last ? n : 0, next = last ? n - 1 : 1, seg = last ? n - 1 : 0;
+			if (t.held[last ? 1 : 0] || t.touch[end].shape >= 0) {
+				continue;
+			}
+			// Its length shrinks by a share a second; the liquid in it stays, so it gets fatter.
+			const float by = 1 - std::exp(-h * (1 + 7 * f.together) * std::clamp(std::pow(9 / f.runny, 0.4f), 0.4f, 2.0f));
+			t.pos[end] += (t.pos[next] - t.pos[end]) * by;
+			t.len[seg] = (std::max)(kTiny, t.len[seg] * (1 - by));
+			t.rest[seg] = (std::min)(t.rest[seg], t.len[seg]);
 		}
 	}
 
@@ -572,7 +610,11 @@ namespace hs
 		for (std::size_t s = 0; s + 1 < t.Segments() && t.Segments() > 2;) {
 			// On skin a strand needs no more points than it is wide, so crumpled ones become a streak.
 			const bool  lies = t.touch[s].shape >= 0 && t.touch[s + 1].shape >= 0 && t.touch[s + 2].shape >= 0;
-			const float least = lies ? (std::max)(shortest, 1.4f * t.PointRadius(s + 1)) : shortest;
+			// The drop at a loose end is one piece, about as long as it is wide.
+			// But not the neck it hangs from: taken into the drop it could never draw out.
+			const float ra = t.Radius(s), rb = t.Radius(s + 1);
+			const bool  tip = (std::min)(ra, rb) > 0.6f * (std::max)(ra, rb) && ((s == 0 && !t.held[0] && t.touch[0].shape < 0) || (s + 2 == t.Segments() && !t.held[1] && t.touch[s + 2].shape < 0));
+			const float least = lies ? (std::max)(shortest, 1.4f * t.PointRadius(s + 1)) : tip ? (std::max)(shortest, 2 * t.PointRadius(s + 1)) : shortest;
 			if (t.len[s] + t.len[s + 1] >= least) {
 				++s;
 				continue;
@@ -626,9 +668,10 @@ namespace hs
 		// Never more than half of what this piece usually measures, or a thick setting shreds it at once.
 		const float usual = std::sqrt(t.TotalVolume() / (kPi * (std::max)(kTiny, t.TotalLength())));
 		// But nothing gets thinner than a tenth of a millimetre, even a thread that thins evenly.
-		float       thinnest = (std::max)(1e-4f, (std::min)(f.breakRadius, 0.5f * usual));
+		float       thinnest = (std::max)(1e-4f, (std::min)(f.breakRadius * (1.35f - 0.7f * f.together), 0.5f * usual));
 		for (std::size_t s = 0; s < t.Segments(); ++s) {
-			if (t.Radius(s) < thinnest) {
+			// Pulled quickly it draws out into a fine thread before it breaks.
+			if (t.Radius(s) < thinnest && t.Radius(s) < (std::max)(1e-4f, (std::min)(f.breakRadius * (1.35f - 0.7f * f.together), 0.5f * usual) * std::clamp(1.1f - 0.12f * t.rate[s], 0.35f, 1.0f))) {
 				thinnest = t.Radius(s);
 				at = s;
 			}

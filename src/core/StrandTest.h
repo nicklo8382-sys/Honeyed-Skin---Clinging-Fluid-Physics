@@ -49,6 +49,7 @@ namespace hs
 		float    tiring = 0.3f;       // 0..1: how much weaker each release is than the one before
 		float    varied = 0.35f;      // 0..1: direction, strength, amount, timing and thickness differ each time
 		float    dribble = 0.3f;      // 0..1: how much still runs out at the end of a release
+		bool     keepGoing = false;   // do not start over at the end
 		float    roll = 0.0f;         // 0: another one each run. Otherwise this one again and again
 	};
 
@@ -139,8 +140,10 @@ namespace hs
 			float lasts = 0.18f;
 			float aside[2]{};     // how far it goes off straight on
 			float rest = 0;       // m3: a second part of the same spurt
-			bool  drips = false;  // it only runs out
-			bool  dripped = false;
+			bool  oozes = false;  // too weak to fly: it swells at the tip
+			int   drips = 0;      // how many of those at the end of the release are done
+			float surge[2]{};     // when in the spurt it comes thickest
+			float out = 0;        // m from the place given to the skin there
 			Vec3  offset, aim;      // stress test: relative to the middle of the body
 		};
 		std::vector<Jet> jets;
@@ -152,6 +155,8 @@ namespace hs
 		float            poured = 0;   // m3 so far
 		float            drained = 0;  // reached the ground
 		float            removed = 0;
+		std::vector<char> off;          // the clothes Undress has dealt with
+		bool             told = false;  // how this run went
 		float            nextDrop = 0;
 		int              dropped = 0;
 		std::uint32_t    seed = 1;
@@ -171,8 +176,11 @@ namespace hs
 		float Random();  // 0..1
 		void  Begin(const TestSettings& a_set, const TestPlace& a_place, const Vec3& a_a, const Vec3& a_b, const Vec3& a_va, const Vec3& a_vb);
 		void  Pour(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
+		void  Ooze(float a_dt);
+		void  Undress();  // lets go of what is on clothes he has just taken off
 		void  AimJets(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
 		void  Combine();
+		void  Zip(const Fluid& a_f, float a_dt);
 		void  Add(Thread a_t);
 	};
 }

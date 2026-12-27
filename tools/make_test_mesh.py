@@ -21,7 +21,7 @@ def mesh():
         for n in range(tubes):
             for i in range(rings):
                 for k in range(rv):
-                    verts += struct.pack('<4f2e4B4B', 0, 0, 0, 0, k / sides, i / (rings - 1), 128, 128, 255, 128, 255, 128, 128, 128)
+                    verts += struct.pack('<4f2e4B4B', 0, 0, 0, 0, 0, 0, 128, 128, 255, 128, 255, 128, 128, 128)
             for i in range(rings - 1):
                 for k in range(sides):
                     a = first + i * rv + k
@@ -75,12 +75,12 @@ def nif(path):
         return struct.pack('<I', 9) + b''.join(struct.pack('<I', len(x)) + x.encode() for x in tex)
 
     blend = struct.pack('<iIiHB', -1, 0, -1, 0x10ED, 0)  # ordinary see-through
-    blocks = [('BSFadeNode', root), ('BSTriShape', shape(1, mesh(), 2, -1)), ('BSLightingShaderProperty', light(0x82400381, 0x00008001, 3)),
-              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\TestTube.dds', r'textures\HoneyedSkin\TestTube_n.dds')),
+    blocks = [('BSFadeNode', root), ('BSTriShape', shape(1, mesh(), 2, 12)), ('BSLightingShaderProperty', light(0x82400381, 0x00008001, 3)),
+              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\TestTube.dds')),
               ('BSTriShape', shape(2, streaks(), 5, 7)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 6)),
               ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Streak.dds')), ('NiAlphaProperty', blend),
               ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 11)), ('NiAlphaProperty', blend),
-              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds'))]
+              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds')), ('NiAlphaProperty', blend)]
     h = b'Gamebryo File Format, Version 20.2.0.7\n' + struct.pack('<IBIII', 0x14020007, 1, 12, len(blocks), 100)
     for s in ('Honeyed Skin', '', ''):
         h += struct.pack('<B', len(s) + 1) + s.encode() + b'\0'
@@ -91,15 +91,6 @@ def nif(path):
     h += struct.pack('<I', 0)
     with open(path, 'wb') as f:
         f.write(h + b''.join(d for _, d in blocks) + struct.pack('<Ii', 1, 0))
-
-
-def dds(path, bgra, size=16):
-    levels = int(math.log2(size)) + 1
-    head = struct.pack('<4s7I44x', b'DDS ', 124, 0x2100F, size, size, size * 4, 0, levels)
-    head += struct.pack('<8I', 32, 0x41, 0, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000) + struct.pack('<5I', 0x401008, 0, 0, 0, 0)
-    assert len(head) == 128
-    with open(path, 'wb') as f:
-        f.write(head + b''.join(bytes(bgra) * ((size >> m) ** 2) for m in range(levels)))
 
 
 def layer(path, bgra_of, wide, high=16):
@@ -117,17 +108,22 @@ def soft(x, a, b):
     return x * x * (3 - 2 * x)
 
 
-FRESH, DRY = (214, 230, 236), (176, 208, 222)
+FRESH, DRY = (214, 230, 236), (120, 180, 212)
 
 
 def look(alpha):
     """Across: how much there is. Down: fresh to dry, when it turns duller, yellower and see-through."""
-    return lambda x, y: tuple(a + (b - a) * y for a, b in zip(FRESH, DRY)) + (255 * alpha(x) * (1 - 0.45 * y),)
+    return lambda x, y: tuple(a + (b - a) * y for a, b in zip(FRESH, DRY)) + (255 * alpha(x) * (1 - 0.25 * y),)
 
 
 def depth(x):
     """x: 0..1 mm of liquid. A crisp edge, pale where it is thin, solid where it is thick."""
     return 0.55 * soft(x, 0.045, 0.11) + 0.3 * soft(x, 0.1, 0.35) + 0.15 * soft(x, 0.3, 0.8)
+
+
+def string(x):
+    """x: 0..1.5 mm from its middle. Fine strings are like glass, fat ones and drops solid."""
+    return 0.3 + 0.7 * soft(x, 0.1, 0.8)
 
 
 if __name__ == '__main__':
@@ -136,8 +132,7 @@ if __name__ == '__main__':
     os.makedirs(m, exist_ok=True)
     os.makedirs(t, exist_ok=True)
     nif(os.path.join(m, 'TestTube.nif'))
-    dds(os.path.join(t, 'TestTube.dds'), (214, 230, 236, 255))    # pale honey
-    dds(os.path.join(t, 'TestTube_n.dds'), (255, 128, 128, 255))  # flat, fully glossy
+    layer(os.path.join(t, 'TestTube.dds'), look(string), 64)
     layer(os.path.join(t, 'Streak.dds'), look(lambda x: x), 64)
     layer(os.path.join(t, 'Layer.dds'), look(depth), 512)
     layer(os.path.join(t, 'Skin_n.dds'), lambda x, y: (255, 128, 128, 255 - 215 * soft(y, 0.1, 1)), 4)  # the drier, the less it shines

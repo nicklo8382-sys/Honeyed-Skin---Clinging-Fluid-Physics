@@ -48,8 +48,11 @@ namespace hs
 	static_assert(sizeof(Vertex) == 28);
 
 	// Fills one tube from a strand's points and the radius at each. Both ends are rounded.
+	// a_solid: for each point how solid it looks (0..1), a_dry how dry. The texture runs from clear to
+	// solid across and from fresh to dry down, as for the streaks.
 	// a_press: for each point, the direction away from the skin times how far it has flattened (0..1).
-	void BuildTube(const TubeKind& a_kind, Vertex* a_out, std::span<const Vec3> a_points, std::span<const float> a_radii, std::span<const Vec3> a_press = {});
+	void BuildTube(const TubeKind& a_kind, Vertex* a_out, std::span<const Vec3> a_points, std::span<const float> a_radii, std::span<const Vec3> a_press = {}, std::span<const float> a_solid = {}, float a_dry = 0);
+	inline constexpr float kSolid = 0.0015f;  // m: a strand this thick from its middle can not be seen through
 
 	// A tube nobody can see.
 	void HideTube(const TubeKind& a_kind, Vertex* a_out);

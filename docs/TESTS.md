@@ -40,3 +40,5 @@ that moves fast and roughly. At most 1% of what lies on skin may be drawn off it
 `tests/film_test.cpp` checks the layer on the skin: the finer skin covers the same area, nothing is lost, every
 spot lies on the skin while he moves, it survives a change of clothes, and a puddle creeps the other way when he
 is turned over.
+It also checks that strings form between skin that touches and parts only when the liquid is sticky, and that
+nothing stays behind where clothes were taken off.

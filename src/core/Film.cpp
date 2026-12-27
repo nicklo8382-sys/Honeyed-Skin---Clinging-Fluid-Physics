@@ -13,6 +13,7 @@ namespace hs
 	namespace
 	{
 		constexpr float kFinest = 0.0045f;  // m: sides of the skin longer than this are cut in two
+		constexpr float kNarrow = 0.0028f;  // m: and on fingers and the shaft, where an edge has less room
 		constexpr float kNothing = 2e-6f;   // m: thinner than this is dry
 		constexpr float kDry = 6.0f;        // s that drying takes at the end
 		constexpr float kFull = 0.93f;      // no new skin is covered when more than this of what can be drawn is in use
@@ -43,6 +44,14 @@ namespace hs
 				s.w[k] = 1;
 			}
 		}
+		std::vector<char> narrow(body.points.size(), 0);
+		for (const auto& t : body.tris) {
+			if (t.region == Region::kShaft || t.region == Region::kFinger) {
+				for (const auto p : t.p) {
+					narrow[p] = 1;
+				}
+			}
+		}
 		struct Bit
 		{
 			std::uint32_t p[3];
@@ -65,7 +74,7 @@ namespace hs
 				for (int k = 0; k < 3; ++k) {
 					const auto a = b.p[k], c = b.p[(k + 1) % 3];
 					mid[k] = 0xFFFFFFFF;
-					if (Length(at[a] - at[c]) <= kFinest) {
+					if (Length(at[a] - at[c]) <= (narrow[a] && narrow[c] ? kNarrow : kFinest)) {
 						continue;
 					}
 					++cut;
@@ -74,6 +83,7 @@ namespace hs
 					}
 					const auto [it, fresh] = cuts.try_emplace((static_cast<std::uint64_t>((std::min)(a, c)) << 32) | (std::max)(a, c), static_cast<std::uint32_t>(at.size()));
 					if (fresh) {
+						narrow.push_back(narrow[a] && narrow[c]);
 						at.push_back((at[a] + at[c]) * 0.5f);
 						stands.push_back((stands[a] + stands[c]) * 0.5f);
 						Anchor s;
@@ -259,6 +269,9 @@ namespace hs
 		wet.clear();
 		drawn.clear();
 		corners.clear();
+		pairs.clear();
+		look = 0;
+		strung = 0;
 		++serial;
 		dried = 0;
 		shed = taken = 0;
@@ -304,6 +317,23 @@ namespace hs
 			most = (std::max)(most, deep[i]);
 		}
 		return most;
+	}
+
+	void Film::Undress(const Bodies& bodies)
+	{
+		bool some_ = false;
+		for (const auto i : wet) {
+			if (deep[i] > 0 && bodies.Gone(body->fine.spots[i].tri)) {
+				dried += deep[i] * body->fine.area[i];
+				deep[i] = 0;
+				some_ = true;
+			}
+		}
+		if (some_) {  // not drawn again until it is worked out anew
+			drawn.clear();
+			corners.clear();
+			++serial;
+		}
 	}
 
 	void Film::Move(const Body& from, const Body& to)
@@ -623,6 +653,235 @@ namespace hs
 		}
 	}
 
+	float Film::Gather(std::uint32_t where, float reach, float low, float part, float most, float least)
+	{
+		const auto& fine = body->fine;
+		++turn;
+		some.assign(1, where);
+		mark[where] = turn;
+		float volume = (std::max)(0.0f, deep[where] - low) * fine.area[where];
+		for (std::size_t k = 0; k < some.size(); ++k) {
+			for (auto s = fine.sidesAt[some[k]]; s < fine.sidesAt[some[k] + 1]; ++s) {
+				const auto j = fine.sides[s].to;
+				if (mark[j] != turn && known[j] == step && Length(at[j] - at[where]) < reach) {
+					mark[j] = turn;
+					some.push_back(j);
+					volume += (std::max)(0.0f, deep[j] - low) * fine.area[j];
+				}
+			}
+		}
+		if (volume <= least) {
+			return 0;
+		}
+		part = (std::min)(part, most / volume);
+		float got = 0;
+		for (const auto j : some) {
+			if (deep[j] > low) {
+				const float less = part * (deep[j] - low);
+				deep[j] -= less;
+				got += less * fine.area[j];
+			}
+		}
+		return got;
+	}
+
+	void Film::Feed(std::vector<Thread>& liquid, const Fluid& f, const Bodies& bodies, const Vec3& g, float dt)
+	{
+		const auto& fine = body->fine;
+		const float full = Heaviest(f), low = (std::max)(0.3f * full, 1.1f * Stays(f)), pull = (std::max)(1e-3f, Length(g));
+		for (auto& t : liquid) {
+			if (!t.Rooted(0) && !t.Rooted(1)) {
+				continue;
+			}
+			float fed = 0;
+			for (const int e : { 0, 1 }) {
+				if (!t.Rooted(e) || static_cast<std::size_t>(t.root[e].tri) >= body->tris.size()) {
+					continue;
+				}
+				// The spot nearest to where it hangs, and the thickest one around that.
+				Vec3 here, way;
+				bodies.Where(t.root[e], here, way);
+				std::uint32_t nearest = 0xFFFFFFFF;
+				float         off = 1e9f;
+				const auto    tri = static_cast<std::size_t>(t.root[e].tri);
+				for (auto k = fine.trisAt[tri]; k < fine.trisAt[tri + 1]; ++k) {
+					for (const auto p : fine.tris[k].p) {
+						if (known[p] != step) {
+							known[p] = step;
+							bodies.Where(fine.spots[p], at[p], out[p]);
+						}
+						if (const float d = Length(at[p] - here); d < off) {
+							off = d;
+							nearest = p;
+						}
+					}
+				}
+				if (nearest == 0xFFFFFFFF) {
+					continue;
+				}
+				const bool  bridge = t.held[0] && t.held[1];
+				const float got = Gather(nearest, 0.012f, low, 1 - std::exp(-dt * (bridge ? 0.5f : 1.5f)), 1.5e-6f * dt);
+				t.volume[e ? t.Segments() - 1 : 0] += got;
+				fed += got;
+				// It goes where most of the liquid goes, slowly.
+				Vec3  middle;
+				float all = 0;
+				for (const auto j : some) {
+					const float w = (std::max)(0.0f, deep[j] - low) * fine.area[j] * (1 + (std::max)(0.0f, Dot(out[j], g) / pull));
+					middle += at[j] * w;
+					all += w;
+				}
+				if (all > 0 && got > 0) {
+					const Vec3 to = here + (middle * (1 / all) - here) * (1 - std::exp(-dt * 2));
+					auto       best = nearest;
+					for (const auto j : some) {
+						best = Length(at[j] - to) < Length(at[best] - to) ? j : best;
+					}
+					bodies.On(fine.spots[best].tri, to, t.root[e]);
+				}
+				// Nothing more comes, and it is only a stump: it goes back into the layer.
+				if (!bridge && fed < 2e-9f * dt && t.age > 0.2f) {
+					const std::size_t n = t.Segments();
+					const bool        lies = static_cast<std::size_t>(t.Touching()) + 1 >= n;
+					if (t.TotalLength() < 0.007f || n < 2) {
+						float      share = 1 - std::exp(-dt * 3);
+						const float has = t.TotalVolume();
+						share = has * (1 - share) < 1e-8f ? 1.0f : share;
+						const float in = Lay(t.root[e].tri, here, here, 0.006f, has * share, 3 * full, bodies);
+						for (float& v : t.volume) {
+							v = (std::max)(v * (1 - in / has), 1e-13f);
+						}
+						if (t.TotalVolume() < 0.02f * has || t.TotalVolume() < 1e-10f) {
+							dried += t.TotalVolume();  // what rounding leaves over
+							t.volume.clear();
+							break;
+						}
+					} else if (lies && t.age > 1) {
+						t.held[e] = false;  // it has come to lie on him: like any other from now on
+						t.root[e].tri = -1;
+					}
+				}
+			}
+		}
+		std::erase_if(liquid, [](const Thread& t) { return t.volume.empty(); });
+	}
+
+	void Film::Bridge(std::vector<Thread>& liquid, std::size_t most, const Fluid& f, const Bodies& bodies, float dt)
+	{
+		if (f.sticky <= 0) {
+			pairs.clear();
+			return;
+		}
+		constexpr float touching = 0.006f, parted = 0.010f, seen_ = 8e-5f;
+		const float     apart = 0.007f + 0.02f * (1 - f.sticky);  // between one string and the next
+		std::erase_if(pairs, [&](Pair& p) {
+			for (const auto i : { p.a, p.b }) {
+				if (known[i] != step) {
+					known[i] = step;
+					bodies.Where(body->fine.spots[i], at[i], out[i]);
+				}
+			}
+			const float gap = Length(at[p.a] - at[p.b]);
+			p.age = gap < touching ? 0 : p.age + dt;
+			if (gap < parted) {
+				return p.age > 1 || (deep[p.a] < seen_ && deep[p.b] < seen_);
+			}
+			if (gap > 0.12f || p.age > 0.6f || liquid.size() >= most) {
+				return true;
+			}
+			const float each = (0.1f + 0.3f * f.sticky) * 1e-6f;
+			const float low = 0.3f * seen_;
+			const float volume = Gather(p.a, 0.007f, low, 0.5f, each, 1.2e-8f) + Gather(p.b, 0.007f, low, 0.5f, each, 1.2e-8f);
+			if (volume <= 0) {
+				return true;
+			}
+			Thread t = MakeThread(at[p.a], at[p.b], volume, 4);
+			t.held[0] = t.held[1] = true;
+			t.root[0] = body->fine.spots[p.a];
+			t.root[1] = body->fine.spots[p.b];
+			t.spray = true;
+			t.thick = 0.7f + 0.6f * static_cast<float>(strung % 7) / 6;  // no two break together
+			liquid.push_back(std::move(t));
+			++strung;
+			return true;
+		});
+		look -= dt;
+		if (look > 0) {
+			return;
+		}
+		look = 0.08f;
+		// Wet spots sorted into small boxes, so each only looks at those close by.
+		static thread_local std::vector<std::pair<std::uint64_t, std::uint32_t>> boxed;
+		const auto box = [&](const Vec3& p, int x, int y, int z) {
+			const auto c = [&](float v, int d) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(v / touching)) + d + (1 << 20)) & 0x1FFFFF; };
+			return c(p.x, x) << 42 | c(p.y, y) << 21 | c(p.z, z);
+		};
+		boxed.clear();
+		for (const auto i : wet) {
+			if (deep[i] > seen_ && known[i] == step) {
+				boxed.emplace_back(box(at[i], 0, 0, 0), i);
+			}
+		}
+		std::sort(boxed.begin(), boxed.end());
+		const std::size_t skip = 1 + boxed.size() / 3000;
+		for (std::size_t k = static_cast<std::size_t>(turn) % skip; k < boxed.size() && pairs.size() < 160; k += skip) {
+			const auto i = boxed[k].second;
+			bool       room = true;
+			for (const auto& p : pairs) {
+				room = room && Length(at[p.a] - at[i]) > apart && Length(at[p.b] - at[i]) > apart;
+			}
+			if (!room) {
+				continue;
+			}
+			float         best = touching;
+			std::uint32_t with = i;
+			for (int c = 0; c < 27; ++c) {
+				const auto key = box(at[i], c % 3 - 1, c / 3 % 3 - 1, c / 9 - 1);
+				for (auto it = std::lower_bound(boxed.begin(), boxed.end(), std::pair{ key, 0u }); it != boxed.end() && it->first == key; ++it) {
+					const auto  j = it->second;
+					const Vec3  d = at[j] - at[i];
+					const float l = Length(d);
+					// Two skins that face each other, not the two sides of an ear.
+					if (l < best && Dot(out[i], out[j]) < -0.3f && Dot(d, out[i]) > -0.001f && Dot(d, out[j]) < 0.001f) {
+						best = l;
+						with = j;
+					}
+				}
+			}
+			if (with != i) {
+				pairs.push_back({ i, with });
+			}
+		}
+		// Dry skin that touches wet skin counts as well. Only a few are looked at each time.
+		for (int n = 0; n < 48 && !boxed.empty() && pairs.size() < 160; ++n) {
+			const auto i = boxed[(looked += 7919) % boxed.size()].second;
+			bool       room = true;
+			for (const auto& p : pairs) {
+				room = room && Length(at[p.a] - at[i]) > apart && Length(at[p.b] - at[i]) > apart;
+			}
+			Anchor there;
+			if (!room || !bodies.Facing(at[i], out[i], touching, there)) {
+				continue;
+			}
+			const auto&   fine = body->fine;
+			const auto    tri = static_cast<std::size_t>(there.tri);
+			std::uint32_t with = i;
+			float         best = 2 * touching;
+			for (auto t = fine.trisAt[tri]; t < fine.trisAt[tri + 1]; ++t) {
+				for (const auto j : fine.tris[t].p) {
+					Place(j, bodies);
+					if (const float l = Length(at[j] - at[i]); l < best) {
+						best = l;
+						with = j;
+					}
+				}
+			}
+			if (with != i) {
+				pairs.push_back({ i, with });
+			}
+		}
+	}
+
 	void Film::Drip(std::vector<Thread>& liquid, std::size_t most, const Fluid& f, const Bodies& bodies, const Vec3& g, float dt)
 	{
 		wait -= dt;
@@ -632,11 +891,27 @@ namespace hs
 		// Where it is thickest compared with what the skin holds there: least on the underside, most on top.
 		const auto& fine = body->fine;
 		const float full = Heaviest(f), pull = (std::max)(1e-3f, Length(g));
+		static thread_local std::vector<Vec3> roots;
+		roots.clear();
+		for (const auto& t : liquid) {
+			for (const int e : { 0, 1 }) {
+				if (t.Rooted(e)) {
+					roots.push_back(e ? t.pos.back() : t.pos[0]);
+				}
+			}
+		}
 		float         worst = 1;
 		std::uint32_t where = 0xFFFFFFFF;
 		for (const auto i : wet) {
 			const float hangs = Dot(out[i], g) / pull;  // 1: under him, -1: on top
 			if (known[i] != step) {
+				continue;
+			}
+			bool fed = false;
+			for (const auto& r : roots) {
+				fed = fed || Length(r - at[i]) < 0.016f;  // that already runs down a string
+			}
+			if (fed) {
 				continue;
 			}
 			const float over = deep[i] / (full * (hangs > 0 ? 1 - 0.35f * hangs : 1 - 1.5f * hangs) * (1 + f.hold / (f.density * pull * full) * (runs[i] > 0 ? 0.3f : 1.0f)) * (1 + 0.8f * f.coating));
@@ -648,34 +923,29 @@ namespace hs
 		if (where == 0xFFFFFFFF) {
 			return;
 		}
-		// The liquid around it gathers into one drop. A thin layer stays.
-		static thread_local std::vector<std::uint32_t> some;
-		const float   reach = 0.011f, low = (std::max)(0.45f * full, 1.1f * Stays(f));
-		++turn;
-		some.assign(1, where);
-		mark[where] = turn;
-		float volume = 0;
-		for (std::size_t k = 0; k < some.size(); ++k) {
-			for (auto s = fine.sidesAt[some[k]]; s < fine.sidesAt[some[k] + 1]; ++s) {
-				const auto j = fine.sides[s].to;
-				if (mark[j] != turn && deep[j] > low && Length(at[j] - at[where]) < reach) {
-					mark[j] = turn;
-					some.push_back(j);
-				}
-			}
-		}
-		for (const auto i : some) {
-			volume += (deep[i] - low) * fine.area[i];
-		}
-		if (volume < 6e-8f) {
+		// The liquid around it gathers into one drop, or into the start of a string. A thin layer stays.
+		const bool  string = Dot(out[where], g) > 0.35f * pull && roots.size() < 40 && std::fmod(0.618034f * static_cast<float>(shed % 1000) + 0.5f, 1.0f) < f.hanging;
+		const float volume = Gather(where, 0.011f, (std::max)(0.45f * full, 1.1f * Stays(f)), 1.0f, string ? 0.6e-6f : 1.2e-6f, 6e-8f);
+		if (volume <= 0) {
 			return;
 		}
-		const float part = (std::min)(1.0f, 1.2e-6f / volume);
-		for (const auto i : some) {
-			deep[i] -= part * (deep[i] - low);
+		const Vec3 goes = bodies.Moved(fine.spots[where].tri) * (1 / (std::max)(1e-4f, frame));
+		wait = 0.05f;
+		++shed;
+		if (string) {
+			const Vec3 from = at[where] + out[where] * 0.0003f;
+			Thread     t = MakeThread(from, from + g * (0.005f / pull) + out[where] * 0.002f, volume, 2, goes, goes);
+			t.held[1] = false;
+			t.root[0] = fine.spots[where];
+			t.spray = true;
+			for (auto& c : t.touch) {
+				c.wait = 60;  // or it lies down on the skin beside it
+			}
+			liquid.push_back(std::move(t));
+			++strung;
+			return;
 		}
-		volume *= part;
-		Thread      drop = MakeDrop(at[where], bodies.Moved(fine.spots[where].tri) * (1 / (std::max)(1e-4f, frame)), volume);
+		Thread      drop = MakeDrop(at[where], goes, volume);
 		const float r = drop.BallRadius();
 		for (auto& p : drop.pos) {
 			p += out[where] * (0.6f * r);
@@ -683,8 +953,6 @@ namespace hs
 		drop.spray = true;  // it does not splash
 		drop.leaving = true;
 		liquid.push_back(std::move(drop));
-		++shed;
-		wait = 0.05f;
 	}
 
 	void Film::Update(std::vector<Thread>& liquid, std::size_t most, bool crowded, const Fluid& f, const Bodies& bodies, const Vec3& g, float dt)
@@ -709,7 +977,11 @@ namespace hs
 			TakeIn(liquid, crowded, f, bodies, dt);
 		}
 		if (wet.empty()) {
-			return Prepare(f, bodies);
+			++step;
+			Feed(liquid, f, bodies, g, dt);
+			if (wet.empty()) {
+				return Prepare(f, bodies);
+			}
 		}
 		++step;
 		near_.clear();
@@ -730,6 +1002,8 @@ namespace hs
 			}
 		});
 		Flow(f, g, dt);
+		Feed(liquid, f, bodies, g, dt);
+		Bridge(liquid, most, f, bodies, dt);
 		Drip(liquid, most, f, bodies, g, dt);
 
 		// Nearly more than can be drawn: what has been there longest dries first.

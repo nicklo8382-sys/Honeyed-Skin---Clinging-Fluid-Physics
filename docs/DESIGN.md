@@ -115,14 +115,42 @@ drying work the same way for all of them. What they can set besides thickness an
 | Warming | runnier with time on the skin | divides the thickness by up to 5, over about 20 s |
 | Drying | duller, yellower, then a mark | shows from a third of its drying time on; a mark stays as long again |
 
-Agreed, not built yet: how it leaves a puddle (drops as now, strings that stay attached, or both by thickness);
-stickiness (0 to 1: strings between skin that touched and parted: fingers, thighs, lips, two bodies); lumps in a
-thinner liquid; mixing where two meet; smearing by a hand or a body.
+Since 0.6.0 also: **Holds together** (strings pull into one rope with a heavy end, or stay apart and break
+up), **Hanging** (what runs off a puddle: loose drops, or strings that stay attached and are fed by it) and
+**Sticky** (strings between skin that touched and parts: fingers, thighs, lips).
+
+Agreed, not built yet: lumps in a thinner liquid; mixing where two meet; smearing by a hand or a body; strings
+between two bodies.
 
 Menu: Liquids, Who has what (which race or creature has which liquid, with NPC support), Test bench.
-Order: 1 this. 2 attached strings and stickiness, then the mouth and bottom tests, reading the values Anatomica
+Order: 1 done. 2 attached strings and stickiness done; next the mouth and bottom tests, reading the values Anatomica
 already keeps. 3 lumps and mixing. 4 partners, smearing and strings between two bodies. Children are always left
 out, and that check goes in before any support for others.
+
+## Strings (0.6.0)
+What made strings look like wire in 0.5.0, and what is done about each:
+
+- **They never joined.** Strands that run side by side are zipped together from their ends, a little each
+  step, quicker the more the liquid holds together. Volume and momentum go over to the other strand.
+- **They were the same all along.** A jet surges, so more comes first and then in waves. Down a hanging string
+  the liquid runs in its outer layer, thick places catch up with thin ones and slide down as lumps into the
+  drop at its end. A string that hangs is firmer the thinner it is drawn, so it sags into a thread instead
+  of dropping off at once.
+- **Loose ends stayed where they were.** They draw back and swell (surface tension), and kinks smooth out.
+- **A weak spurt was a thin fast string.** With little behind it, it oozes: a drop swells at the tip, sags on
+  a string, falls, and the next one forms more slowly.
+- **They were solid white.** How solid a strand looks comes from its thickness at each point, through the same
+  kind of picture as the layer: fine strings are like glass, fat ones and drops solid, and all of it turns
+  duller and yellower as it dries.
+
+A string can hang from a spot of skin (`Thread::root`). The layer feeds it from the liquid around that spot and
+moves the spot to where most of it is. A stump that gets nothing more goes back into the layer.
+
+Skin that touches wet skin and parts again: pairs of spots that face each other within 6 mm are remembered;
+when they are 10 mm apart a string is made from what lies around both. How many, by the liquid's stickiness.
+
+Clothes taken off: the reader marks a mesh that has been missing for longer than the game's own swaps take
+(120 ms); what lay on it goes at once, before the new body has been read.
 
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.

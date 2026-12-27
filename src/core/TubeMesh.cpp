@@ -31,18 +31,13 @@ namespace hs
 
 		struct Table
 		{
-			std::vector<std::uint16_t> u, v;
 			std::vector<float>         c, s;
 			explicit Table(const TubeKind& k)
 			{
 				for (std::uint32_t i = 0; i < k.RingVerts(); ++i) {
-					u.push_back(Half(static_cast<float>(i) / static_cast<float>(k.sides)));
 					const float a = 2.0f * kPi * static_cast<float>(i % k.sides) / static_cast<float>(k.sides);
 					c.push_back(std::cos(a));
 					s.push_back(std::sin(a));
-				}
-				for (std::uint32_t i = 0; i < k.rings; ++i) {
-					v.push_back(Half(static_cast<float>(i) / static_cast<float>(k.rings - 1)));
 				}
 			}
 		};
@@ -96,10 +91,9 @@ namespace hs
 
 	void HideTube(const TubeKind& kind, Vertex* v)
 	{
-		const Table& table = For(kind);
 		for (std::uint32_t i = 0; i < kind.rings; ++i) {
 			for (std::uint32_t k = 0; k < kind.RingVerts(); ++k, ++v) {
-				*v = { { 0, 0, 0 }, 0.0f, { table.u[k], table.v[i] }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128 };
+				*v = { { 0, 0, 0 }, 0.0f, { 0, 0 }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128 };
 			}
 		}
 	}
@@ -163,7 +157,7 @@ namespace hs
 		v.bitangentZ = Pack(along.z);
 	}
 
-	void BuildTube(const TubeKind& kind, Vertex* v, std::span<const Vec3> pts, std::span<const float> radii, std::span<const Vec3> press)
+	void BuildTube(const TubeKind& kind, Vertex* v, std::span<const Vec3> pts, std::span<const float> radii, std::span<const Vec3> press, std::span<const float> solid, float dry)
 	{
 		const Table& table = For(kind);
 		const std::uint32_t rings = kind.rings, cap = kind.cap;
@@ -186,7 +180,8 @@ namespace hs
 		}
 		const Vec3 through = egg > 0 ? Unit(pts[2] - pts[0], first) : first;
 
-		Vec3 dir = first;
+		const auto down = Half(0.05f + 0.9f * std::clamp(dry, 0.0f, 1.0f));
+		Vec3       dir = first;
 		Vec3 side = AnySide(dir);
 		for (std::uint32_t i = 0; i < rings; ++i) {
 			Vec3  p, d;
@@ -237,6 +232,13 @@ namespace hs
 					up += (press[1] - up) * egg;
 				}
 			}
+			float clear = 1;
+			if (!solid.empty()) {
+				const float x = std::clamp((static_cast<float>(i) - static_cast<float>(cap)) / static_cast<float>(rings - 2 * cap - 1), 0.0f, 1.0f) * static_cast<float>(last);
+				const int   j = (std::min)(static_cast<int>(x), last - 1);
+				clear = solid[static_cast<std::size_t>(j)] + (solid[static_cast<std::size_t>(j) + 1] - solid[static_cast<std::size_t>(j)]) * (x - static_cast<float>(j));
+			}
+			const auto across = Half(0.01f + 0.98f * std::clamp(clear, 0.0f, 1.0f));
 			// Carry the previous ring's side along, so the tube never twists.
 			side = side - d * Dot(side, d);
 			side = Length(side) > 0.05f ? Unit(side, side) : AnySide(d);
@@ -261,8 +263,8 @@ namespace hs
 				v->pos[0] = p.x + o.x * r;
 				v->pos[1] = p.y + o.y * r;
 				v->pos[2] = p.z + o.z * r;
-				v->uv[0] = table.u[k];
-				v->uv[1] = table.v[i];
+				v->uv[0] = across;
+				v->uv[1] = down;
 				v->normal[0] = Pack(n.x);
 				v->normal[1] = Pack(n.y);
 				v->normal[2] = Pack(n.z);

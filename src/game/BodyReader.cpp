@@ -30,6 +30,7 @@ namespace hs::BodyReader
 		std::uint64_t     g_signature = 0;
 		std::uint64_t     g_seen = 0;  // the last one, whether read or not
 		Clock::time_point g_searched{};
+		bool              g_missing = false;  // something he wore is gone: read him again soon
 
 		std::string Lower(const char* a_text)
 		{
@@ -336,11 +337,22 @@ namespace hs::BodyReader
 			return std::all_of(m.bones.begin(), m.bones.end(), [&](const auto& b) { return b[1] < count && skin->bones[b[1]] == a_ready.nodes[b[0]].get(); });
 		};
 		std::vector<Ready::Mesh*> lost;
-		for (auto& m : a_ready.meshes) {
-			if (!current(m)) {
-				lost.push_back(&m);
+		const auto                nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+		a_ready.gone.assign(a_ready.meshes.size(), 0);
+		for (std::size_t i = 0; i < a_ready.meshes.size(); ++i) {
+			auto& m = a_ready.meshes[i];
+			if (current(m)) {
+				m.lostMs = 0;
+				continue;
 			}
+			lost.push_back(&m);
+			if (!m.lostMs) {
+				m.lostMs = nowMs;
+			}
+			// The game swaps meshes for new copies within a frame or two. This one he has taken off.
+			a_ready.gone[i] = nowMs - m.lostMs > 120;
 		}
+		g_missing = std::any_of(a_ready.gone.begin(), a_ready.gone.end(), [](char c) { return c != 0; });
 		if (lost.empty() || Clock::now() - g_searched < std::chrono::milliseconds(50)) {
 			return;
 		}
@@ -423,7 +435,7 @@ namespace hs::BodyReader
 				g_making = nullptr;
 			}
 		}
-		if (g_busy || !a_root || (!forget && now - g_last < kEvery)) {
+		if (g_busy || !a_root || (!forget && now - g_last < (g_missing ? kEvery / 5 : kEvery))) {
 			return;
 		}
 		g_last = now;

@@ -52,6 +52,7 @@ namespace hs
 
 		void  Clear();
 		// He put something on or took it off: what lies on skin that is still there stays.
+		void Drop(std::size_t a_line);  // it is no longer there
 		void  Move(const Body& a_from, const Body& a_to);
 		// After the strands have moved, one drop at a time: takes from it what it leaves behind.
 		void  Follow(Thread& a_t, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
@@ -72,6 +73,5 @@ namespace hs
 		void  Ribs(const Line& a_line, const Bodies& a_bodies, std::vector<Rib>& a_out, std::vector<int>* a_tris) const;
 		Line* Find(int a_id);
 		int   Start(const Mark& a_at, bool a_fresh);
-		void  Drop(std::size_t a_line);
 	};
 }

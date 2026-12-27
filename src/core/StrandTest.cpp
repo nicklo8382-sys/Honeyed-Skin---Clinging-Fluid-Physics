@@ -122,10 +122,16 @@ namespace hs
 			fixed[i] = 1;
 			any = true;
 		};
-		if (t.held[0]) {
+		for (const int e : { 0, 1 }) {
+			if (t.Rooted(e)) {
+				const Vec3 p = e ? t.pos.back() : t.pos[0];
+				end(e ? n - 1 : 0, bodies.Placed(t.root[e].tri).ToWorld(bodies.Settled(t.root[e].tri).ToLocal(p)) - p);
+			}
+		}
+		if (t.held[0] && !t.Rooted(0)) {
 			end(0, run.kind == TestKind::kShaft ? now.tip - placeBefore.tip : run.kind == TestKind::kBlob ? now.above - placeBefore.above : now.right - placeBefore.right);
 		}
-		if (t.held[1]) {
+		if (t.held[1] && !t.Rooted(1)) {
 			end(n - 1, run.kind == TestKind::kHold ? now.left - placeBefore.left : now.right - placeBefore.right);
 		}
 		if (!any) {
@@ -162,7 +168,15 @@ namespace hs
 		trails.Move(from, to);
 		film.Move(from, to);
 		bodies.Clear();
+		off.clear();
 		for (auto& t : pieces) {
+			for (const int e : { 0, 1 }) {
+				if (t.Rooted(e)) {
+					auto& tri = t.root[e].tri;
+					tri = static_cast<std::size_t>(tri) < from.keys.size() ? to.Find(from.keys[static_cast<std::size_t>(tri)]) : -1;
+					t.held[e] = tri >= 0;
+				}
+			}
 			for (auto& c : t.touch) {
 				const int tri = c.shape >= 0 && static_cast<std::size_t>(c.shape) < from.keys.size() ? to.Find(from.keys[static_cast<std::size_t>(c.shape)]) : -1;
 				c.clear = 0;
@@ -177,6 +191,7 @@ namespace hs
 
 	void StrandTest::Begin(const TestSettings& set, const TestPlace& place, const Vec3& a, const Vec3& b, const Vec3& va, const Vec3& vb)
 	{
+		told = false;
 		pieces.clear();
 		trails.Clear();
 		film.Clear();
@@ -274,8 +289,13 @@ namespace hs
 				const float t = set.jetDistance / (std::max)(0.5f, 0.7f * set.strength);
 				j.dir = Unit(place.face + Vec3{ 0, 0, 0.5f * 9.81f * t * t } - j.pos, way * -1.0f);
 			} else if (set.kind == TestKind::kShaft) {
-				j.pos = place.tip;
+				// From the skin, wherever the bones put that. It breathes and swells, so ease towards it.
 				j.dir = place.tipDirection;
+				if (const float d = bodies.March(place.tip + j.dir * 0.03f, j.dir * -1.0f, 0.08f); d >= 0) {
+					const float to = std::clamp(0.03f - d + 0.001f, -0.05f, 0.03f);
+					j.out = time == 0 || j.out == 0 ? to : j.out + (to - j.out) * (1 - std::exp(-dt * 12));
+				}
+				j.pos = place.tip + j.dir * j.out;
 			} else {
 				j.pos = place.middle + j.offset;
 				j.dir = Unit(place.middle + j.aim - j.pos, { 0, 0, -1 });
@@ -305,34 +325,32 @@ namespace hs
 				}
 			}
 			const bool last = (j.spurt + 1) % spurts == 0 && j.spurt >= 0;  // of its release
-			const bool drip = last && !j.dripped && set.dribble > 0 && set.kind == TestKind::kShaft && j.rest <= 0;
+			const int  drips = set.dribble > 0 && set.kind == TestKind::kShaft ? 2 + static_cast<int>(6 * set.dribble + 0.5f) : 0;
+			const bool drip = last && j.drips < drips && j.rest <= 0;
 			if (j.on || time + dt <= j.next || (j.spurt + 1 >= spurts * releases && !drip && j.rest <= 0) || (set.kind == TestKind::kShaft && !place.hasTip)) {
 				continue;
-			}
-			for (auto& t : pieces) {
-				if (t.source == static_cast<int>(i)) {
-					t.held[0] = false;  // pushed off by the next one
-					t.source = -1;
-				}
 			}
 			const auto strength = [&](int a_spurt) {
 				return std::exp(-1.0f * set.fade * static_cast<float>(a_spurt % spurts)) * std::pow(1 - 0.8f * set.tiring, static_cast<float>(a_spurt / spurts));
 			};
 			float amount;
-			j.drips = false;
 			if (j.rest > 0) {  // it broke off: the other part follows at once
 				amount = std::exchange(j.rest, 0.0f);
 				j.lasts = 0.4f * kSpurt;
 				j.next = j.started + kBetween * by(0.5f);
 			} else if (drip) {
-				j.drips = j.dripped = true;
-				amount = 0.35f * set.dribble * set.jetAmount * 1e-6f * strength(j.spurt - (spurts - 1)) * by(0.6f);
-				j.speed = 0.12f;
-				j.lasts = 1.2f;
-				j.next = time + set.releaseGap * by(0.4f);
+				// The last of it swells into a drop and falls, again and again: each one smaller and later.
+				const float later = std::pow(1.3f, static_cast<float>(j.drips));
+				amount = (std::min)(0.9e-6f, (0.05f + 0.12f * set.dribble) * set.jetAmount * 1e-6f) * strength(j.spurt - (spurts - 1)) * std::pow(0.8f, static_cast<float>(j.drips)) * by(0.4f);
+				j.speed = 0;
+				j.lasts = 0.5f * later;
+				j.next = time + j.lasts + 0.5f * later * by(0.4f);
+				if (++j.drips >= drips) {
+					j.next = (std::max)(j.next, time + set.releaseGap * by(0.4f));
+				}
 			} else {
 				++j.spurt;
-				j.dripped = false;
+				j.drips = 0;
 				const float weaker = one ? 1.0f : strength(j.spurt);
 				j.speed = set.strength * std::sqrt(weaker) * by(0.35f);
 				j.lasts = kSpurt * by(0.4f);
@@ -346,12 +364,31 @@ namespace hs
 					j.lasts *= 0.6f;
 					j.next = time + j.lasts + 0.06f;
 				} else {
-					j.next = time + ((j.spurt + 1) % spurts ? kBetween * by(0.5f) : set.dribble > 0 && set.kind == TestKind::kShaft ? 0.5f : set.releaseGap * by(0.4f));
+					j.next = time + ((j.spurt + 1) % spurts ? kBetween * by(0.5f) : drips ? 0.6f : set.releaseGap * by(0.4f));
 				}
+			}
+			for (float& a : j.surge) {
+				a = one ? 0.5f : Random();
+			}
+			// Too weak to fly, it swells at the tip and hangs from there. A thin string crumpled up on the
+			// spot is what liquid with nothing behind it never does.
+			j.oozes = set.kind == TestKind::kShaft && j.speed < 0.7f + 0.6f * set.fluid.together;
+			if (j.oozes) {
+				j.lasts = (std::max)(j.lasts, 0.45f);
+				j.next = (std::max)(j.next, time + j.lasts + 0.1f);
 			}
 			j.on = true;
 			j.started = time;
 			j.flow = amount / j.lasts;
+			if (j.oozes) {
+				continue;  // see Update
+			}
+			for (auto& t : pieces) {
+				if (t.source == static_cast<int>(i)) {
+					t.held[0] = false;  // pushed off by the next one
+					t.source = -1;
+				}
+			}
 			const float first = j.flow * 0.004f;
 			Thread      t = MakeThread(j.pos, j.pos + j.dir * 0.004f, first, 1, j.dir * j.speed, j.dir * j.speed);
 			t.held[0] = t.held[1] = false;
@@ -361,6 +398,168 @@ namespace hs
 			poured += first;
 			Add(std::move(t));
 		}
+	}
+
+	void StrandTest::Undress()
+	{
+		if (off == figure.gone) {
+			return;
+		}
+		off = figure.gone;
+		for (auto& t : pieces) {
+			for (const int e : { 0, 1 }) {
+				if (t.Rooted(e) && bodies.Gone(t.root[e].tri)) {
+					t.held[e] = false;
+					t.root[e].tri = -1;
+				}
+			}
+			for (auto& c : t.touch) {
+				if (bodies.Gone(c.shape)) {
+					c = {};
+				}
+			}
+		}
+		for (std::size_t i = trails.lines.size(); i-- > 0;) {
+			const auto& l = trails.lines[i];
+			if (std::any_of(l.marks.begin(), l.marks.end(), [&](const auto& m) { return bodies.Gone(m.at[0].tri); })) {
+				trails.Drop(i);
+			}
+		}
+		film.Undress(bodies);
+	}
+
+	void StrandTest::Ooze(float dt)
+	{
+		for (std::size_t i = 0; i < jets.size(); ++i) {
+			const auto& j = jets[i];
+			if (!j.on || !j.oozes) {
+				continue;
+			}
+			const float some = j.flow * dt;
+			Thread*     to = nullptr;
+			for (auto& t : pieces) {
+				if (t.source == static_cast<int>(i) && t.held[0] && t.Segments() >= 2) {
+					to = &t;
+				}
+			}
+			if (to) {
+				// In at the top, over the first bit of it: from there it slides down by itself.
+				const std::size_t n = (std::min)(to->Segments(), std::size_t{ 2 });
+				for (std::size_t s = 0; s < n; ++s) {
+					to->volume[s] += some / static_cast<float>(n);
+				}
+			} else {
+				const Vec3 carried = (j.pos - j.posBefore) * (1 / dt);
+				Thread     t = MakeThread(j.pos, j.pos + Unit(j.dir * 0.4f + Vec3{ 0, 0, -1 }, { 0, 0, -1 }) * 0.004f, some, 2, carried, carried);
+				t.held[1] = false;
+				t.source = static_cast<int>(i);
+				Add(std::move(t));
+			}
+			poured += some;
+		}
+	}
+
+	// Strings that touch become one. The bigger takes the smaller in from its ends, as a zip closes, and
+	// what lies close beside it is drawn to it.
+	void StrandTest::Zip(const Fluid& f, float dt)
+	{
+		if (f.together <= 0) {
+			return;
+		}
+		struct Box
+		{
+			Vec3 lo, hi;
+		};
+		static std::vector<Box> boxes;
+		boxes.resize(pieces.size());
+		const float reach = 0.002f + 0.009f * f.together;
+		for (std::size_t i = 0; i < pieces.size(); ++i) {
+			auto& b = boxes[i];
+			b.lo = b.hi = pieces[i].pos[0];
+			for (const auto& p : pieces[i].pos) {
+				b.lo = { (std::min)(b.lo.x, p.x), (std::min)(b.lo.y, p.y), (std::min)(b.lo.z, p.z) };
+				b.hi = { (std::max)(b.hi.x, p.x), (std::max)(b.hi.y, p.y), (std::max)(b.hi.z, p.z) };
+			}
+		}
+		for (std::size_t i = 0; i < pieces.size(); ++i) {
+			auto& a = pieces[i];
+			if (a.volume.empty() || a.bead || a.feeding || a.Segments() < 2 || a.age < 0.05f) {
+				continue;
+			}
+			const float va = a.TotalVolume();
+			bool        near_ = false;
+			for (std::size_t k = 0; k < pieces.size() && !a.volume.empty(); ++k) {
+				auto& b = pieces[k];
+				if (k == i || b.volume.empty() || b.bead || b.Segments() < 3 || boxes[i].lo.x > boxes[k].hi.x + reach || boxes[k].lo.x > boxes[i].hi.x + reach ||
+					boxes[i].lo.y > boxes[k].hi.y + reach || boxes[k].lo.y > boxes[i].hi.y + reach || boxes[i].lo.z > boxes[k].hi.z + reach || boxes[k].lo.z > boxes[i].hi.z + reach) {
+					continue;
+				}
+				const float vb = b.TotalVolume();
+				if (vb < va || (vb == va && k > i)) {
+					continue;
+				}
+				const auto closest = [&](const Vec3& p, std::size_t& seg, float& x) {
+					float best = 1e9f;
+					for (std::size_t s = 0; s < b.Segments(); ++s) {
+						const Vec3  e = b.pos[s + 1] - b.pos[s];
+						const float y = std::clamp(Dot(p - b.pos[s], e) / (std::max)(1e-9f, Dot(e, e)), 0.0f, 1.0f);
+						const float d = Length(p - b.pos[s] - e * y);
+						if (d < best) {
+							best = d;
+							seg = s;
+							x = y;
+						}
+					}
+					return best;
+				};
+				std::size_t seg = 0;
+				float       x = 0;
+				for (std::size_t p = 0; p < a.pos.size(); ++p) {
+					if (a.touch[p].shape >= 0 || (p == 0 && a.held[0]) || (p + 1 == a.pos.size() && a.held[1])) {
+						continue;
+					}
+					const float d = closest(a.pos[p], seg, x);
+					if (d > reach || d < 1e-5f) {
+						continue;
+					}
+					const Vec3 to = b.pos[seg] + (b.pos[seg + 1] - b.pos[seg]) * x - a.pos[p];
+					const Vec3 v = b.vel[seg] + (b.vel[seg + 1] - b.vel[seg]) * x;
+					a.vel[p] += to * (25 * f.together * dt / d);
+					a.vel[p] += (v - a.vel[p]) * (1 - std::exp(-dt * 8 * f.together));  // and goes along with it
+				}
+				for (const bool last : { false, true }) {
+					while (!a.volume.empty() && !a.held[last ? 1 : 0]) {
+						const std::size_t end = last ? a.pos.size() - 1 : 0, s = last ? a.Segments() - 1 : 0;
+						if (closest(a.pos[end], seg, x) > 1.1f * (a.Radius(s) + b.Radius(seg)) + 0.0008f) {
+							break;
+						}
+						near_ = true;
+						if (a.zipped < a.len[s]) {
+							break;
+						}
+						a.zipped -= a.len[s];
+						const float share = a.volume[s] / (a.volume[s] + b.volume[seg]);
+						for (const std::size_t p : { seg, seg + 1 }) {
+							if (b.touch[p].shape < 0 && !(p == 0 && b.held[0]) && !(p + 1 == b.pos.size() && b.held[1])) {
+								b.vel[p] += (a.vel[end] - b.vel[p]) * (0.5f * share);
+							}
+						}
+						b.volume[seg] += a.volume[s];
+						b.warm = b.warm + (a.warm - b.warm) * share;
+						if (a.Segments() == 1) {
+							a.volume.clear();
+							++run.merged;
+						} else if (last) {
+							a.DropLast();
+						} else {
+							a.DropFirst();
+						}
+					}
+				}
+			}
+			a.zipped = near_ ? (std::min)(a.zipped + dt * (0.08f + 0.5f * f.together), 0.02f) : 0.0f;
+		}
+		std::erase_if(pieces, [](const Thread& t) { return t.volume.empty(); });
 	}
 
 	void StrandTest::Combine()
@@ -469,7 +668,8 @@ namespace hs
 		Event      event = kNothing;
 		const bool finished = known && !again && time > 0 && !jumped && set.kind == run.kind &&
 		                      (time > RunLength(set) || (!body && poured > 0 && (pieces.empty() || (run.snapTime >= 0 && time - run.snapTime > kRestartAfter))));
-		if (finished) {
+		if (finished && !(set.keepGoing && told)) {
+			told = true;
 			run.seconds = time;
 			run.poured = poured * 1e6f;
 			if (poured > 0) {
@@ -486,7 +686,7 @@ namespace hs
 			last = run;
 			event = kRunEnded;
 		}
-		if (!known || again || jumped || finished || set.kind != run.kind) {
+		if (!known || again || jumped || (finished && !set.keepGoing) || set.kind != run.kind) {
 			Begin(set, place, a, b, va, vb);
 		}
 		known = true;
@@ -497,12 +697,16 @@ namespace hs
 		const int   steps = (std::max)(1, static_cast<int>(std::ceil(dt / kStep - 0.01f)));
 		const float h = dt / static_cast<float>(steps);
 		if (body) {
-			bodies.Begin(figure, pieces, set.kind == TestKind::kDrop ? &handStart : nullptr, dt);
+			bodies.Begin(figure, pieces, set.kind == TestKind::kDrop ? &handStart : set.kind == TestKind::kShaft && place.hasTip ? &place.tip : nullptr, dt);
 		} else {
 			bodies.Clear();
 		}
+		if (body) {
+			Undress();
+		}
 		AimJets(set, place, dt);
 		Pour(set, place, dt);
+		Ooze(dt);
 		if (body && !pieces.empty()) {
 			// How much of his movement this step can really show: all of it, unless the frame took too
 			// long, time runs slowly for the liquid, or he moves faster than anything should be thrown.
@@ -543,6 +747,21 @@ namespace hs
 			static thread_local std::vector<Vec3> before;
 			const Jet*                            jet = t.source >= 0 && t.source < static_cast<int>(jets.size()) ? &jets[static_cast<std::size_t>(t.source)] : nullptr;
 			bodies.Look(t, dt);
+			Vec3 grew[2][2];  // where it hangs from: at the start and at the end
+			for (const int e : { 0, 1 }) {
+				if (t.Rooted(e)) {
+					Vec3 out;
+					grew[e][0] = e ? t.pos.back() : t.pos[0];
+					bodies.Where(t.root[e], grew[e][1], out);
+					grew[e][1] += out * 0.0003f;
+					if (const Vec3 d = grew[e][1] - grew[e][0]; Length(d) > kQuickest * dt) {
+						for (auto& p : t.pos) {
+							p += d;  // a hitch, or he was moved
+						}
+						grew[e][0] = grew[e][1];
+					}
+				}
+			}
 			t.warm += t.Touching() > 0 ? dt : 0;
 			const Fluid fluid = Warmed(set.fluid, t.warm, t.thick);
 			for (int i = 0; i < steps; ++i) {
@@ -550,6 +769,11 @@ namespace hs
 				Vec3        now[2] = { from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f };
 				if (jet) {
 					now[0] = jet->posBefore + (jet->pos - jet->posBefore) * f;
+				}
+				for (const int e : { 0, 1 }) {
+					if (t.Rooted(e)) {
+						now[e] = grew[e][0] + (grew[e][1] - grew[e][0]) * f;
+					}
 				}
 				if (!t.feeding) {
 					Remesh(t, kShortest);  // first, so a new point is checked against the body in the same step
@@ -566,10 +790,14 @@ namespace hs
 					const Vec3  carried = (jet->pos - jet->posBefore) * (1 / dt);
 					const float wobble = 0.04f * std::sin(40 * u + static_cast<float>(jet->spurt));
 					const Vec3  dir = Unit(jet->dir + Vec3{ jet->dir.y, -jet->dir.x, 0.5f } * wobble, jet->dir);
-					t.AddFirst(now[0], carried + dir * (jet->speed * (jet->drips ? 1.0f : 1 - 0.9f * u * u)), jet->flow * h);
-					r.poured += jet->flow * h;
+					// It surges: first the most, then in waves. So the string is thick in some places and thin in others.
+					const float wave = 1 + 0.75f * std::sin(6.2832f * ((1.5f + jet->surge[0]) * u + jet->surge[1]));
+					const float some = jet->flow * h * (1.5f - u) * wave;
+					t.AddFirst(now[0], carried + dir * (jet->speed * (1 - 0.9f * u * u)), some);
+					r.poured += some;
 				}
 				Drain(t, fluid, kGravity, h);
+				DrawIn(t, fluid, h);
 				r.drained += CutBelow(t, place.floor);
 				if (!t.feeding && Snap(t, fluid, r.fresh)) {
 					++r.snaps;
@@ -621,12 +849,29 @@ namespace hs
 			}
 		}
 		if (body) {
+			Zip(set.fluid, dt);
 			Combine();
 			for (auto& t : pieces) {
 				trails.Follow(t, Warmed(set.fluid, t.warm, t.thick), bodies, dt);
 			}
 			trails.Age(set.fluid, dt);
 			film.Update(pieces, kMaxPieces - 16, pieces.size() > kMaxPieces * 8 / 10, set.fluid, bodies, kGravity, dt);
+			for (auto& t : pieces) {  // a drop left lying about dries as well
+				if (t.bead && t.warm > set.fluid.stay) {
+					float all = 0;
+					for (float& v : t.volume) {
+						const float less = v * (1 - std::exp(-dt / 5));
+						v -= less;
+						all += less;
+					}
+					trails.dried += all;
+					if (t.TotalVolume() < 1e-9f) {
+						trails.dried += t.TotalVolume();
+						t.volume.clear();
+					}
+				}
+			}
+			std::erase_if(pieces, [](const Thread& t) { return t.volume.empty(); });
 			film.Wet(trails.wetUntil, trails.wetBy, trails.clock);
 			run.thickest = (std::max)(run.thickest, film.Thickest() * 1000);
 			trails.Prepare(bodies);

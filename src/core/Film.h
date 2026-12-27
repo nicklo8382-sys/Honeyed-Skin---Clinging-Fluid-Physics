@@ -57,6 +57,7 @@ namespace hs
 		int                        shed = 0, taken = 0;  // drops that left it and that went into it
 
 		void  Clear();
+		void Undress(const Bodies& a_bodies);  // what lies on clothes he has just taken off goes with them
 		void  Move(const Body& a_from, const Body& a_to);  // see Trails::Move
 		bool  Empty() const { return wet.empty(); }
 		float Volume() const;
@@ -70,6 +71,7 @@ namespace hs
 		// Marks the skin under it as wet.
 		void Wet(std::vector<float>& a_until, std::vector<int>& a_by, float a_when) const;
 
+		int strung = 0;  // strings begun, from its underside and between skin
 	private:
 		const Body*                body = nullptr;
 		std::vector<float>         deep;   // m, for each spot
@@ -93,6 +95,15 @@ namespace hs
 		std::vector<float>         depths;       // for Prepare
 		std::vector<std::uint64_t> bits;         // for Prepare: which spots are in list
 		std::vector<std::vector<std::uint32_t>> seen;  // and the triangles that can be seen, in parts
+		struct Pair  // two wet spots that touch
+		{
+			std::uint32_t a, b;
+			float         age = 0;  // s since they last did
+		};
+		std::vector<Pair>          pairs;
+		float                      look = 0;  // s until the next search for those
+		std::size_t                looked = 0;
+		std::vector<std::uint32_t> some;        // for Gather
 		std::uint32_t              step = 0, turn = 0;  // turn: the last mark used
 		float                      wait = 0;  // s until the next drop may leave
 		float                      crowd = 0;   // how much of what can be drawn is in use, 1 = all
@@ -112,6 +123,13 @@ namespace hs
 		float Under(int a_tri) const;  // how deep it is on a triangle of the body
 		void TakeIn(std::vector<Thread>& a_liquid, bool a_crowded, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
 		void Flow(const Fluid& a_f, const Vec3& a_gravity, float a_dt);
+		// Strings that hang from skin: takes them along with the thick part they hang from, feeds them,
+		// and takes in what is left of them.
+		void Feed(std::vector<Thread>& a_liquid, const Fluid& a_f, const Bodies& a_bodies, const Vec3& a_gravity, float a_dt);
+		// Skin that touches skin and parts again: strings form in between.
+		void Bridge(std::vector<Thread>& a_liquid, std::size_t a_most, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
+		// Takes a part of what is around a spot and above a thickness. Nothing if there is less than a_least. Returns how much, m3.
+		float Gather(std::uint32_t a_spot, float a_reach, float a_low, float a_part, float a_most, float a_least = 0);
 		void Drip(std::vector<Thread>& a_liquid, std::size_t a_most, const Fluid& a_f, const Bodies& a_bodies, const Vec3& a_gravity, float a_dt);
 	};
 }

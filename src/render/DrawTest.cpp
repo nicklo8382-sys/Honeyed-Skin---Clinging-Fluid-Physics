@@ -144,6 +144,7 @@ namespace hs::DrawTest
 					}
 				}
 			}
+			a_figure.gone = a_body.gone;
 			const int held = HoldFace(a_body.body, a_figure.now);
 			g_held = (std::max)(g_held, held);
 			if (a_still) {
@@ -309,6 +310,7 @@ namespace hs::DrawTest
 				if (r.kind == TestKind::kStress) {
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
+				line += std::format(", {} strings from skin", g_test.film.strung);
 				line += std::format(", {:.0f}% left in up to {} streaks", r.streaks * 100.0f, std::exchange(g_mostStreaks, 0));
 				line += std::format(", {:.0f}% in a layer of up to {} spots, thickest {:.1f} mm", r.film * 100.0f, std::exchange(g_mostSpots, 0), r.thickest);
 				if (r.roll > 0) {
@@ -331,8 +333,8 @@ namespace hs::DrawTest
 			if (++g_snapsLogged <= 300) {
 				const auto& f = t.fluid;
 				SKSE::log::info("{} | {}", line, cost);
-				SKSE::log::info("    {}: beading {:.2f}, coating {:.2f}, hold {:.0f}, warming {:.2f}, drying {:.2f} | {:.0f} release(s), {:.1f} s apart, fade {:.2f}, tiring {:.2f}, dribble {:.2f}, varied {:.2f}",
-					a_set.liquid, f.beading, f.coating, f.hold, f.warming, f.drying, t.releases, t.releaseGap, t.fade, t.tiring, t.dribble, t.varied);
+				SKSE::log::info("    {}: beading {:.2f}, coating {:.2f}, hold {:.0f}, warming {:.2f}, drying {:.2f}, holds together {:.2f}, sticky {:.2f}, strings {:.2f} | {:.0f} release(s), {:.1f} s apart, fade {:.2f}, tiring {:.2f}, dribble {:.2f}, varied {:.2f}",
+					a_set.liquid, f.beading, f.coating, f.hold, f.warming, f.drying, f.together, f.sticky, f.hanging, t.releases, t.releaseGap, t.fade, t.tiring, t.dribble, t.varied);
 				SKSE::log::info("    viscosity {:.0f}, runny {:.1f}, thinning {:.2f}, spring {:.0f}, breaks {:.2f} mm, tension {:.3f}, skin {:.1f}, grip {:.0f}, splatter {:.2f} | strand {:.1f} ml, blob {:.0f} ml, drops {:.2f} ml at {:.1f} a second, shots {:.1f} ml at {:.1f} m/s, {:.0f} spurts, speed {:.2f} | splash above {:.1f} m/s and {:.0f} cm, leaves {:.2f} mm, dry in {:.0f} s, puddles {:.2f}",
 					f.viscosity, f.runny, f.thinning, f.spring, f.breakRadius * 1000.0f, f.surfaceTension, f.skin, f.grip, f.splatter, t.amount, t.blob, t.dropSize, t.dropRate, t.jetAmount, t.strength, t.spurts, a_set.speed,
 					f.splashSpeed, f.splashFlight * 100.0f, f.coat * 1000.0f, f.stay, f.puddle);
@@ -578,7 +580,7 @@ namespace hs::DrawTest
 				}
 				Jobs::Run(static_cast<int>(jobs.size()), [&](int a_index) {
 					static thread_local std::vector<Vec3>  points, press, at;
-					static thread_local std::vector<float> radii;
+					static thread_local std::vector<float> radii, solid;
 					const auto&                            job = jobs[static_cast<std::size_t>(a_index)];
 					points.clear();
 					g_test.Shown(*job.piece, now.place, at, press);
@@ -591,10 +593,12 @@ namespace hs::DrawTest
 						p = { n.x, n.y, n.z };
 					}
 					PointRadii(*job.piece, radii);
+					solid.clear();
 					for (float& r : radii) {
+						solid.push_back(r / kSolid);
 						r = (std::max)(r * kMetre, finest) * shrink;
 					}
-					BuildTube(*job.kind, job.out, points, radii, press);
+					BuildTube(*job.kind, job.out, points, radii, press, solid, Dryness(a_set.test.fluid, job.piece->warm));
 				});
 			}
 			const auto sendLong = (std::max)(usedLong, g_shownLong), sendShort = (std::max)(usedShort, g_shownShort);  // also clears tubes no longer used

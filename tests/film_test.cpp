@@ -51,8 +51,11 @@ namespace
 	}
 }
 
+constexpr float kClosed = 0.6f;  // how far his arms go down until they touch his sides
+
 int main(int argc, char** argv)
 {
+	const bool       real = argc > 1;  // the arms of the doll are too short to touch it
 	const BodySource src = argc > 1 ? LoadBody(argv[1]) : Mannequin();
 	const Body       body = MakeBody(src), other = MakeBody(src);
 	CheckSkin(body);
@@ -140,6 +143,64 @@ int main(int argc, char** argv)
 		Check(before > 0 && std::abs(after - before) < 0.02f * before, "it is still there after he changed");
 	}
 
+	// He is wet, his arms touch his sides and part again: strings form in between if it is sticky.
+	for (const float sticky : { 0.0f, 1.0f }) {
+		StrandTest   t;
+		TestSettings set;
+		set.kind = TestKind::kRain;
+		set.dropSize = 3;
+		set.dropRate = 20;
+		set.rainWidth = 0.7f;
+		set.keepGoing = true;
+		set.fluid.splashSpeed = 12;
+		set.fluid.hanging = 0;
+		set.fluid.sticky = sticky;
+		t.figure.body = &body;
+		t.figure.rest = body.rest;
+		int   bridges = 0;
+		float longest = 0, lost = 0;
+		for (int frame = 0; frame < 700; ++frame) {
+			const float time = static_cast<float>(frame) / 60, in = std::clamp(time - 5, 0.0f, 1.0f), away = std::clamp((time - 8) * 0.5f, 0.0f, 1.0f);
+			Stance      s;
+			s.arms = kClosed * in - 0.35f * away;
+			t.figure.before = t.figure.now;
+			Stand(body.bones, s, t.figure.now);
+			if (frame == 0) {
+				t.figure.before = t.figure.now;
+			}
+			TestPlace p;
+			p.middle = { 0, 0.02f, 1 };
+			p.above = { 0, 0.02f, 2.2f };
+			p.floor = 0;
+			t.Update(set, p, 1 / 60.0f);
+			lost = (std::max)(lost, t.run.lost);
+			int now = 0;
+			for (const auto& q : t.pieces) {
+				if (q.Rooted(0) && q.Rooted(1)) {
+					++now;
+					longest = (std::max)(longest, Length(q.pos.back() - q.pos[0]));
+				}
+			}
+			bridges = (std::max)(bridges, now);
+		}
+		std::printf("sticky %.0f: %d strings formed, up to %d at once, up to %.0f mm apart, lost %.4f%%", sticky, t.film.strung, bridges, longest * 1000, lost * 100);
+		// And then he takes everything off.
+		const float wet = t.film.Volume();
+		t.figure.gone.assign(4096, 1);
+		TestPlace p;
+		p.middle = { 0, 0.02f, 1 };
+		p.above = { 0, 0.02f, 2.2f };
+		p.floor = 0;
+		t.Update(set, p, 1 / 60.0f);
+		int on = 0;
+		for (const auto& q : t.pieces) {
+			on += q.Touching();
+		}
+		std::printf(" | taken off: %.2f ml in the layer, then %.2f, %zu streaks, %d still on it\n", wet * 1e6f, t.film.Volume() * 1e6f, t.trails.lines.size(), on);
+		Check(lost < 2e-4f && (sticky > 0 ? t.film.strung > 0 || !real : t.film.strung == 0), "strings form between skin that parts, only if it is sticky");
+		Check(wet > 0 && t.film.Volume() == 0 && t.trails.lines.empty() && on == 0, "nothing stays where his clothes were");
+	}
+
 	// One puddle on his chest. It creeps down; turned upside down it creeps back up.
 	StrandTest   t;
 	TestSettings set;
@@ -148,6 +209,7 @@ int main(int argc, char** argv)
 	set.handGap = 0.01f;
 	set.fluid.splatter = 0;
 	set.fluid.skin = 6;
+	set.fluid.hanging = set.fluid.sticky = 0;  // only the layer itself
 	t.figure.body = &body;
 	t.figure.rest = body.rest;
 	const auto height = [&](bool a_over) {

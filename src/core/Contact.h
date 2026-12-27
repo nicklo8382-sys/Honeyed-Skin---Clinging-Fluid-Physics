@@ -44,16 +44,10 @@ namespace hs
 		const Body*           body = nullptr;
 		std::vector<BonePose> before, now;  // one for each bone of the body
 		std::vector<Vec3>     rest;         // where each point is in its mesh: faces move theirs
+		std::vector<char>     gone;         // for each mesh: he does not wear it any more
 
 		Figure();
 		~Figure();
-	};
-
-	// A spot on the skin that stays with it.
-	struct Anchor
-	{
-		int   tri = 0;
-		float w[3] = { 1, 0, 0 };  // how much of each corner
 	};
 
 	struct ContactStats
@@ -95,11 +89,14 @@ namespace hs
 
 		int BentPoints() const { return bentPoints; }
 
+		bool        Gone(int a_tri) const;  // on something he has just taken off
 		const Body* Skin() const { return figure_ ? body : nullptr; }  // the one in use
 		Vec3        Moved(int a_tri) const;  // how far a triangle went in this frame
 		std::size_t Triangles() const;
 		// The spot of the skin under a point, as it is at the end of the frame. After Look. False if there is none.
 		bool Stick(const Vec3& a_p, Anchor& a_out) const;
+		// Other skin that faces a spot of skin and all but touches it, wet or dry. a_out: the way out of that spot.
+		bool Facing(const Vec3& a_p, const Vec3& a_out, float a_within, Anchor& a_found) const;
 		// The same on a triangle that is known already.
 		void On(int a_tri, const Vec3& a_p, Anchor& a_out) const;
 		// Where a spot is at the end of the frame, and which way is out of the skin there.

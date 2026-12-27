@@ -59,6 +59,7 @@ namespace hs::Menu
 				{ "Thinning", "Flows easier when stretched fast", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.thinning, kAll },
 				{ "Spring", "Springs back after a small stretch", "%.0f Pa", 0.0f, 2000.0f, 0, 1.0f, &f.spring, kAll },
 				{ "Runny", "Resists running down a strand (low = beads and drops)", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.runny, kAll },
+				{ "Together", "Holds together: low = thin strings that break up, high = one heavy rope with a fat drop", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.together, kAll },
 				{ "BreakRadius", "Snaps when thinner than", "%.2f mm", 0.1f, 2.0f, 32, 1000.0f, &f.breakRadius, kAll },
 				{ "SurfaceTension", "Surface tension (pulls it round and straight)", "%.3f N/m", 0.0f, 0.5f, 0, 1.0f, &f.surfaceTension, kAll },
 				{ "Skin", "Resists sliding over skin", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.skin, kSkin },
@@ -67,6 +68,8 @@ namespace hs::Menu
 				{ "Puddle", "How thick puddles get before they run (0 = no puddles)", "%.2f x", 0.0f, 2.5f, 0, 1.0f, &f.puddle, kSkin },
 				{ "Beading", "Beading: draws together into domes instead of spreading", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.beading, kSkin },
 				{ "Coating", "Clinging coat: a thick layer stays wherever it has been", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.coating, kSkin },
+				{ "Hanging", "What runs off a puddle: 0 = drops, 1 = strings that hang on", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.hanging, kSkin },
+				{ "Sticky", "Stickiness: strings between skin that touched and parts (0 = none)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.sticky, kSkin },
 				{ "Hold", "Slow to start: lies still until pulled harder than this, or shaken", "%.0f Pa", 0.0f, 100.0f, 0, 1.0f, &f.hold, kSkin },
 				{ "Warming", "Gets runnier as it warms up on the skin", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.warming, kSkin },
 				{ "Stay", "Dries after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
@@ -209,10 +212,11 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.5.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.6.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
+				<< "\n; 1 = does not start over at the end, to watch it dry\nKeepGoing = " << s.test.keepGoing
 				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress\nTest = " << static_cast<int>(s.test.kind) << "\n; One of the files in HoneyedSkin\\Liquids. What is set below goes before what is in that file.\nLiquid = " << s.liquid << "\n";
 			for (const auto& all : { LiquidSliders(s), BenchSliders(s) }) {
 				for (const auto& w : all) {
@@ -340,6 +344,9 @@ namespace hs::Menu
 			Text(status.c_str(), nullptr);
 			Separator();
 			Text(("Liquid: " + s.liquid + " (see the Liquids page)").c_str(), nullptr);
+			if (UsesBody(s.test.kind)) {
+				changed = Checkbox("Keep going: does not start over at the end, to watch it dry", &s.test.keepGoing) || changed;
+			}
 			changed = Show(BenchSliders(s), Bit(s.test.kind)) || changed;
 			if (Button("Start again", { 0, 0 })) {
 				g_restart = true;
@@ -415,6 +422,8 @@ namespace hs::Menu
 				s.enable = val != 0;
 			} else if (k == "Show") {
 				s.show = val != 0;
+			} else if (k == "KeepGoing") {
+				s.test.keepGoing = val != 0;
 			} else if (k == "Test") {
 				s.test.kind = static_cast<TestKind>(std::clamp(static_cast<int>(val), 0, static_cast<int>(TestKind::kTotal) - 1));
 			}

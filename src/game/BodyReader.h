@@ -20,6 +20,7 @@ namespace hs::BodyReader
 			RE::NiPointer<RE::BSGeometry>             geom;
 			std::string                               name;
 			std::uint32_t                             count = 0;
+			std::int64_t                              lostMs = 0;  // when it was last seen to be missing, 0 = it is there
 			std::vector<std::array<std::uint32_t, 2>> bones;  // the ones it was first to use: in the body, and in the mesh
 		};
 		Body                                       body;
@@ -27,6 +28,7 @@ namespace hs::BodyReader
 		std::vector<Mesh>                          meshes;
 		std::vector<Face>                          faces;
 		std::uint32_t                              serial = 0;
+		std::vector<char>                          gone;    // for each mesh: missing for longer than a swap takes
 	};
 
 	// Puts the faces' points where they are now. a_rest: one for each point of the body.

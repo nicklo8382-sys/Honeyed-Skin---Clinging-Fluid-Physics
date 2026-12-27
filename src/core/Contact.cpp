@@ -320,6 +320,55 @@ namespace hs
 		return true;
 	}
 
+	bool Bodies::Facing(const Vec3& p, const Vec3& way, float within, Anchor& found) const
+	{
+		if (!body || !figure_) {
+			return false;
+		}
+		const auto spot = [&](std::uint32_t i) {
+			const auto m = Mix(body->points[i], nowLinks);
+			return Get(_mm_add_ps(Turn(m, figure_->rest[i]), m.at));
+		};
+		const float   wide = within + 0.006f;  // its triangles reach further than its points
+		float         best = wide;
+		std::uint32_t at = 0xFFFFFFFF;
+		for (std::size_t g = 0; g < around.size(); ++g) {
+			if (Length(around[g].c - p) > around[g].r + within) {
+				continue;
+			}
+			const auto& group = body->groups[g];
+			const bool  now = bent[g] == frame;
+			for (auto i = group.first; i < group.last; ++i) {
+				const float d = Length((now ? Vec3{ is.x[i], is.y[i], is.z[i] } : spot(i)) - p);
+				if (d < best) {
+					const Vec3 n = now ? Out(i) : Get(Turn(Mix(body->points[i], nowLinks), body->points[i].normal));
+					if (Dot(n, way) < -0.3f * Length(n)) {
+						best = d;
+						at = i;
+					}
+				}
+			}
+		}
+		if (at == 0xFFFFFFFF) {
+			return false;
+		}
+		best = within;
+		found.tri = -1;
+		for (auto k = body->aroundAt[at]; k < body->aroundAt[at + 1]; ++k) {
+			const auto  t = body->around[k];
+			const auto& c = body->tris[t].p;
+			float       w[3];
+			const Vec3  d = ClosestOn(p, spot(c[0]), spot(c[1]), spot(c[2]), w) - p;
+			// In front of it, not behind: the two sides of an ear do not count.
+			if (const float l = Length(d); l < best && Dot(d, way) > -0.002f && !Gone(static_cast<int>(t))) {
+				best = l;
+				found.tri = static_cast<int>(t);
+				std::copy(w, w + 3, found.w);
+			}
+		}
+		return found.tri >= 0;
+	}
+
 	void Bodies::On(int tri, const Vec3& p, Anchor& a) const
 	{
 		a.tri = tri;
@@ -449,8 +498,22 @@ namespace hs
 		t.Straighten();
 	}
 
+	bool Bodies::Gone(int tri) const
+	{
+		if (!figure_ || !body || tri < 0 || static_cast<std::size_t>(tri) >= body->tris.size()) {
+			return false;
+		}
+		const auto mesh = body->points[body->tris[static_cast<std::size_t>(tri)].p[0]].mesh;
+		return mesh < figure_->gone.size() && figure_->gone[mesh];
+	}
+
 	void Bodies::Add(Beside& out, std::uint32_t k) const
 	{
+		if (figure_ && !figure_->gone.empty()) {
+			if (const auto mesh = body->points[body->patches[k].first].mesh; mesh < figure_->gone.size() && figure_->gone[mesh]) {
+				return;
+			}
+		}
 		out.patch.push_back(static_cast<int>(k));
 		out.x.push_back(patches[k].c.x);
 		out.y.push_back(patches[k].c.y);
@@ -1171,7 +1234,8 @@ namespace hs
 
 			// Too heavy for its hold: it lets go. The last point always stays, so a string forms from
 			// it and a little is left behind. Only a hard flick takes that off, and only from some parts.
-			const float hold = f.grip * area;
+			// What hangs from a tip is not to stay stuck to the side of it.
+			const float hold = f.grip * area * ((t.held[0] || t.held[1]) && region == Region::kShaft ? 0.35f : 1.0f);
 			const bool  last = on == 1 && !t.held[0] && !t.held[1];
 			// Nor does one spot hold up a whole lump.
 			const float lump = f.density * Length(g) * kLump;

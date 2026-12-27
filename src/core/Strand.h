@@ -49,6 +49,9 @@ namespace hs
 		float coating = 0.0f;          // 0..1: how much of a layer stays wherever it has been
 		float hold = 0.0f;             // Pa: it lies still until it is pulled harder than this, or shaken
 		float drying = 0.6f;           // 0..1: how much it shows that it dries, and the mark that stays
+		float together = 0.5f;         // 0..1: strings pull into one rope with a heavy end, or stay apart and break up
+		float sticky = 0.4f;           // 0..1: how many strings form between skin that touched and parts
+		float hanging = 0.5f;          // 0..1: how much of what runs off the underside of skin hangs on in strings
 		float warming = 0.0f;          // 0..1: how much runnier it gets on warm skin
 	};
 
@@ -72,6 +75,13 @@ namespace hs
 		float flown = 0;   // m through the air since it last touched skin
 	};
 
+	// A spot on the skin that stays with it.
+	struct Anchor
+	{
+		int   tri = 0;
+		float w[3] = { 1, 0, 0 };  // how much of each corner
+	};
+
 	// One unbranched thread: n + 1 points, n segments.
 	struct Thread
 	{
@@ -85,6 +95,7 @@ namespace hs
 		std::vector<float> pull;    // N: tension in the last step
 		std::vector<float> rate;    // 1/s: how fast it was stretching
 		bool               held[2] = { false, false };  // is the first / last point fixed to something
+		Anchor             root[2] = { { -1 }, { -1 } };  // a held end: the spot of skin it hangs from, -1 = something else
 		int                source = -1;                 // the jet it comes from
 		bool               feeding = false;             // is that jet still adding to it
 		float              age = 0;
@@ -94,6 +105,7 @@ namespace hs
 		int                trail = -1;     // the streak it is laying
 		float              warm = 0;       // s spent on skin
 		float              thick = 1;      // thicker or thinner than the rest of its kind
+		float              zipped = 0;     // m that another strand may still take from its end, see StrandTest::Zip
 		bool               leaving = false;  // it has just run off a layer of liquid and is not taken back in
 
 		std::size_t Segments() const { return len.size(); }
@@ -103,6 +115,7 @@ namespace hs
 		float       TotalLength() const;
 		float       TotalVolume() const;
 		int         Touching() const;
+		bool        Rooted(int a_end) const { return held[a_end] && root[a_end].tri >= 0; }
 
 		void InsertPoint(std::size_t a_seg);                     // splits a segment in the middle
 		void DropFirst();                                        // removes the first point and segment
@@ -135,6 +148,9 @@ namespace hs
 	// Liquid running down along the thread. Thick places run fastest, so small lumps catch up with
 	// each other, become beads and gather at the lowest point. Keeps the total exactly.
 	void Drain(Thread& a_t, const Fluid& a_f, const Vec3& a_gravity, float a_h);
+
+	// Loose ends in the air draw back towards the rest and swell, as surface tension makes them.
+	void DrawIn(Thread& a_t, const Fluid& a_f, float a_h);
 
 	// Splits long segments and merges short ones, keeping volume and momentum.
 	void Remesh(Thread& a_t, float a_shortest);
