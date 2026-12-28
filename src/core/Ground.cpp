@@ -7,7 +7,7 @@ namespace hs
 {
 	namespace
 	{
-		constexpr int   kStep = 16;        // cells the square moves at a time
+		constexpr int   kStep = 64;        // cells the square moves at a time
 		constexpr float kRim = 0.0001f;    // m: thinner than this a cell is dry
 		constexpr float kLift = 0.003f;    // m above what it lies on, so that it does not flicker in it
 		constexpr float kFar = 0.10f;      // m: cells further apart in height than this are not one surface. Less is a
@@ -270,7 +270,7 @@ namespace hs
 		for (const auto i : wet) {
 			const int   cx = static_cast<int>(i % wide) + firstX, cy = static_cast<int>(i / wide) + firstY;
 			const auto  patch = static_cast<std::uint32_t>(Number(static_cast<float>(cx) * kCell * 0.08f) * 73856093) ^ static_cast<std::uint32_t>(Number(static_cast<float>(cy) * kCell * 0.08f) * 19349663);
-			const float stays = (std::max)(1.0f, f.stay) * (0.75f + 0.5f * static_cast<float>((patch * 2654435761u) >> 24) / 255.0f);
+			const float stays = (std::max)(1.0f, dryAfter > 0 ? dryAfter : f.stay) * (0.75f + 0.5f * static_cast<float>((patch * 2654435761u) >> 24) / 255.0f);
 			const float past = age[i] - stays;
 			if (past <= 0) {
 				continue;
@@ -396,7 +396,9 @@ namespace hs
 				// The layer's picture shows liquid from a third of the way across: twice the smoothed
 				// cover puts the rim where the cover is a quarter.
 				s.deep = 0.001f * std::clamp(2.0f * shows(fx, fy), 0.0f, 1.0f);
-				s.dry = DryLook(f, wetOf ? old / static_cast<float>(wetOf) : age[beside]);
+				// As dry as it looks goes by its own time, when it has one.
+				const float lain = wetOf ? old / static_cast<float>(wetOf) : age[beside];
+				s.dry = DryLook(f, dryAfter > 0 ? lain * (std::max)(1.0f, f.stay) / dryAfter : lain);
 				lowest = (std::min)(lowest, s.at.z);
 				highest = (std::max)(highest, s.at.z);
 				spots.push_back(s);

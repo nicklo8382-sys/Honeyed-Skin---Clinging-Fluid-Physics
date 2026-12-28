@@ -59,7 +59,7 @@ namespace hs
 		float colour[3] = { 236.0f, 230.0f, 214.0f };  // red, green, blue, 0..255: fresh
 		float dried[3] = { 234.0f, 232.0f, 226.0f };   // and when it has dried
 		float changes = 1.0f;          // 0..1: how far it goes from the one to the other as it dries
-		float settle = 2.0f;           // s: how long a string lies on the ground before it runs into a puddle
+		float settle = 6.0f;           // s: how long a string lies on the ground before it runs into a puddle
 		float gathers = 0.3f;          // ml: less than this, alone on dry ground, lies there four times as long
 	};
 

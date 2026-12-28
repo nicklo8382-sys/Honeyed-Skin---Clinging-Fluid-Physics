@@ -278,7 +278,7 @@ namespace hs::DrawTest
 					return true;
 				}
 				++g_rayBodies;
-				from = hit - 0.02f;
+				from = hit - 0.002f;  // 2 mm, not 2 cm: a foot on the floor is nearer to it than that, and the next ray began under the floor
 			}
 			return false;  // someone or something in the way all the way down: asked again later
 		}
@@ -554,13 +554,15 @@ namespace hs::DrawTest
 						headSize = node->world.scale;
 					}
 					auto* middle = find("Bottom Lip Center");
+					auto* upper = find("Upper Lip Center");
 					auto* left = find("Corner Lip Left");
 					auto* right = find("Corner Lip Right");
 					// Without them: where they are on a human head, measured from the bone of the head. Between
 					// the lips in the middle, and the two corners.
 					const auto guess = head + (looks * 9.9f - up * 1.5f) * headSize;
 					const auto corner = head + (looks * 8.65f - up * 1.34f) * headSize;
-					p.seepAt[0] = FromWorld(middle ? middle->world.translate : guess);
+					// The middle starts on top of his bottom lip: a third of the way from its bone to the upper lip's.
+					p.seepAt[0] = FromWorld(middle && upper ? middle->world.translate + (upper->world.translate - middle->world.translate) * 0.35f : middle ? middle->world.translate : guess);
 					p.seepAt[1] = FromWorld(left ? left->world.translate : corner - side * (1.77f * headSize));
 					p.seepAt[2] = FromWorld(right ? right->world.translate : corner + side * (1.77f * headSize));
 					p.seeps = 3;
@@ -596,7 +598,7 @@ namespace hs::DrawTest
 		// One line for each finished run, in the menu and the log.
 		void Report(const Menu::Settings& a_set)
 		{
-			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth" };
+			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth", "stream" };
 			static_assert(std::size(names) == static_cast<std::size_t>(TestKind::kTotal));  // 0.8.3 crashed here: two tests more than names
 			const auto&                  r = g_test.last;
 			const auto&                  t = a_set.test;
@@ -606,7 +608,7 @@ namespace hs::DrawTest
 			if (UsesBody(r.kind)) {
 				line = std::format("{}: {:.1f} ml, on skin {:.0f}%, on the ground {:.0f}%, up to {} pieces, {} joined, {} splashed, {} let go, hardest hit {:.1f} m/s, skin jumped {} times",
 					names[static_cast<int>(r.kind)], r.poured, r.onSkin * 100.0f, r.onFloor * 100.0f, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest, r.jumps);
-				if (r.kind == TestKind::kShaft) {
+				if (FromShaft(r.kind)) {
 					line += std::format(", reached {:.2f} m", r.reach);
 				}
 				if (r.kind == TestKind::kStress) {
@@ -726,13 +728,13 @@ namespace hs::DrawTest
 				fresh = true;
 			}
 			bool other = false;
-			g_inner = a_set.test.kind == TestKind::kInMouth;  // only his mouth: what starts inside his bottom is carried as an amount
+			g_inner = false;  // nothing starts as pieces inside him any more: it is carried as an amount to the opening
 			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other, a_set.partner)) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return now;
 			}
 			now.place = Places(root, a_set);
-			if (a_set.test.kind == TestKind::kShaft && !now.place.hasTip) {
+			if (FromShaft(a_set.test.kind) && !now.place.hasTip) {
 				Menu::SetStatus("He has no shaft bones, so this test can't run.");
 				return now;
 			}
@@ -1158,7 +1160,11 @@ namespace hs::DrawTest
 			// the air and puddles stay. What lies on him or hangs from him must then not be drawn either:
 			// it showed as a ghost of him. (On a partner too, for now: they are one body to the liquid.)
 			auto*      camera_ = RE::PlayerCamera::GetSingleton();
-			const bool ownEyes = a_set.firstPerson && camera_ && camera_->IsInFirstPerson();
+			auto*      player_ = RE::PlayerCharacter::GetSingleton();
+			auto*      body_ = player_ ? player_->Get3D(false) : nullptr;
+			// Also while his body is hidden for any other reason: the free camera, started from first
+			// person, leaves it hidden.
+			const bool ownEyes = a_set.firstPerson && ((camera_ && camera_->IsInFirstPerson()) || (body_ && body_ == g_hungRoot && body_->GetAppCulled()));
 			g_ownEyes = ownEyes;
 			std::uint32_t usedLong = 0, usedShort = 0;
 			if (visible) {

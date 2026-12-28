@@ -28,6 +28,7 @@ namespace hs
 		float flat = 0;  // the height where no other is known
 		int   known = 0;  // cells with a height of their own
 		float dried = 0;  // m3 that has dried away
+		float dryAfter = 0;  // s a puddle stays wet. 0: as long as the liquid does on skin
 		float landed = 0, missed = 0;  // m3 that came down on it, and that came down outside it or left with a cell
 
 		// Moves the square to be around this place, and the puddles with it. What leaves it is gone.

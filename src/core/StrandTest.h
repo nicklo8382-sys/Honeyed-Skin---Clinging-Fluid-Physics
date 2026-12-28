@@ -28,6 +28,7 @@ namespace hs
 		kMouth,   // runs out of his mouth the same way
 		kInBottom,  // the same, but it starts inside him: in the passage behind the rim
 		kInMouth,   // and behind his lips
+		kStream,    // a steady stream from the shaft: so much a second, at such a speed, for as long as the run
 		kTotal
 	};
 
@@ -56,6 +57,9 @@ namespace hs
 		float    dribble = 0.3f;      // 0..1: how much still runs out at the end of a release
 		float    seep = 15.0f;        // ml inside, for the two tests where it runs out of him
 		float    seepOpen = 0.4f;     // 0..1: how open he is. Sets how fast it runs
+		float    streamRate = 3.0f;   // ml a second, for the steady stream
+		float    streamSpeed = 1.0f;  // m/s as it leaves him
+		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
 		bool     keepGoing = false;   // do not start over at the end
@@ -113,6 +117,7 @@ namespace hs
 
 	bool  UsesBody(TestKind a_kind);
 	inline bool Seeps(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kMouth || a_kind == TestKind::kInBottom || a_kind == TestKind::kInMouth; }
+	inline bool FromShaft(TestKind a_kind) { return a_kind == TestKind::kShaft || a_kind == TestKind::kStream; }
 	inline bool AtBottom(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kInBottom; }
 	float RunLength(const TestSettings& a_set);
 

@@ -62,6 +62,8 @@ namespace hs
 		case TestKind::kInBottom:
 		case TestKind::kInMouth:
 			return 45;
+		case TestKind::kStream:
+			return 60;
 		default:
 			return kGiveUp;
 		}
@@ -137,7 +139,7 @@ namespace hs
 			press.clear();  // between two skins it stays a string, even where it brushes one
 		}
 		if (t.held[0] && !t.Rooted(0)) {
-			end(0, run.kind == TestKind::kShaft ? now.tip - placeBefore.tip : run.kind == TestKind::kBlob ? now.above - placeBefore.above : now.right - placeBefore.right);
+			end(0, FromShaft(run.kind) ? now.tip - placeBefore.tip : run.kind == TestKind::kBlob ? now.above - placeBefore.above : now.right - placeBefore.right);
 		}
 		if (t.held[1] && !t.Rooted(1)) {
 			end(n - 1, run.kind == TestKind::kHold ? now.left - placeBefore.left : now.right - placeBefore.right);
@@ -228,7 +230,7 @@ namespace hs
 			ends[1] = SecondEnd(set, a, b, place.forward, 0);
 			const auto n = static_cast<std::size_t>(std::clamp(Length(ends[1] - a) / kShortest, 8.0f, 24.0f));
 			pieces.push_back(MakeThread(a, ends[1], set.amount * 1e-6f, n, va, set.kind == TestKind::kPull ? va : vb));
-		} else if (set.kind == TestKind::kFace || set.kind == TestKind::kShaft) {
+		} else if (set.kind == TestKind::kFace || FromShaft(set.kind)) {
 			jets.resize(1);
 			jets[0].delay = jets[0].next = 0.5f;
 			if (set.varied > 0) {
@@ -351,10 +353,15 @@ namespace hs
 				}
 			}
 		}
-		const bool  inside = set.kind == TestKind::kInMouth;
+		const bool  inside = false;  // nothing starts as pieces inside him any more, see below
 		const float all = set.seep * 1e-6f, open = std::clamp(set.seepOpen, 0.0f, 1.0f);
 		float       rate = all * (0.015f + 0.10f * open * open);  // m3 a second
 		bool        ring = false;
+		// Behind his lips it is an amount on its way out as well: his lips are shut, and liquid started
+		// behind them went out through his chin. It reaches the lips after the time 1.5 cm takes.
+		if (set.kind == TestKind::kInMouth && time < 0.015f / (0.004f + 0.05f * open * 20.0f / (20.0f + set.fluid.viscosity))) {
+			rate = 0;
+		}
 		if (AtBottom(set.kind)) {
 			// What starts inside him is an amount on its way down the passage, not pieces of liquid in it:
 			// the passage lies shut, and liquid pushed about between its walls wriggled and caught. It
@@ -394,7 +401,7 @@ namespace hs
 		// At his mouth all of it goes on to the skin: his chin stands out further than his lip, and a
 		// string hung from the lip went straight down through it. It runs over the lip and chin and
 		// drips from there.
-		const float onSkin = ring || set.kind == TestKind::kMouth ? 1.0f : 0.5f;
+		const float onSkin = ring || !AtBottom(set.kind) ? 1.0f : 0.5f;
 		seepSkin += onSkin * some;
 		some *= 1 - onSkin;
 		for (std::size_t i = 0; i < places; ++i) {
@@ -507,7 +514,7 @@ namespace hs
 				// Aimed a little high, for the drop on the way.
 				const float t = set.jetDistance / (std::max)(0.5f, 0.7f * set.strength);
 				j.dir = Unit(place.face + Vec3{ 0, 0, 0.5f * 9.81f * t * t } - j.pos, way * -1.0f);
-			} else if (set.kind == TestKind::kShaft) {
+			} else if (FromShaft(set.kind)) {
 				// From the skin, wherever the bones put that. It breathes and swells, so ease towards it.
 				j.dir = place.tipDirection;
 				if (const float d = bodies.March(place.tip + j.dir * 0.03f, j.dir * -1.0f, 0.08f); d >= 0) {
@@ -529,7 +536,8 @@ namespace hs
 				j.dir = Unit(j.dir + a * j.aside[0] + Cross(j.dir, a) * j.aside[1], j.dir);
 			}
 
-			const bool one = set.kind == TestKind::kStress;
+			const bool stream = set.kind == TestKind::kStream;
+			const bool one = set.kind == TestKind::kStress || stream;
 			const int  spurts = one ? 1 : (std::max)(1, static_cast<int>(set.spurts + 0.5f));
 			const int  releases = one ? 1 : (std::max)(1, static_cast<int>(set.releases + 0.5f));
 			const auto by = [&](float a_most) { return one ? 1.0f : 1 + set.varied * a_most * (2 * Random() - 1); };
@@ -541,12 +549,19 @@ namespace hs
 						// The end of a spurt stays on the tip and dribbles. A jet from thin air just ends.
 						t.held[0] = set.kind == TestKind::kShaft;
 					}
+					// A slow stream swells at the tip. Fed for ever it would only grow: once it is as heavy as
+					// a drop of this liquid gets, it falls and the next one starts.
+					if (stream && t.source == static_cast<int>(i) && t.held[0] && t.TotalVolume() > (0.08f + 0.5f * set.fluid.together) * 1e-6f) {
+						t.held[0] = false;
+						t.feeding = false;
+						t.source = -1;
+					}
 				}
 			}
 			const bool last = (j.spurt + 1) % spurts == 0 && j.spurt >= 0;  // of its release
 			const int  drips = set.dribble > 0 && set.kind == TestKind::kShaft ? 2 + static_cast<int>(6 * set.dribble + 0.5f) : 0;
 			const bool drip = last && j.drips < drips && j.rest <= 0;
-			if (j.on || time + dt <= j.next || (j.spurt + 1 >= spurts * releases && !drip && j.rest <= 0) || (set.kind == TestKind::kShaft && !place.hasTip)) {
+			if (j.on || time + dt <= j.next || (!stream && j.spurt + 1 >= spurts * releases && !drip && j.rest <= 0) || (FromShaft(set.kind) && !place.hasTip)) {
 				continue;
 			}
 			const auto strength = [&](int a_spurt) {
@@ -586,15 +601,28 @@ namespace hs
 					j.next = time + ((j.spurt + 1) % spurts ? kBetween * by(0.5f) : drips ? 0.6f : set.releaseGap * by(0.4f));
 				}
 			}
+			if (stream) {
+				// A steady stream is one short spurt after another with nothing between and nothing that
+				// swells or fades: so much a second at one speed.
+				j.speed = set.streamSpeed;
+				j.lasts = 0.25f;
+				amount = set.streamRate * 1e-6f * j.lasts;
+				j.next = time + j.lasts;
+				j.rest = 0;
+			}
 			for (float& a : j.surge) {
 				a = one ? 0.5f : Random();
 			}
 			// Too weak to fly, it swells at the tip and hangs from there. A thin string crumpled up on the
 			// spot is what liquid with nothing behind it never does.
-			j.oozes = set.kind == TestKind::kShaft && j.speed < 0.7f + 0.6f * set.fluid.together;
+			j.oozes = FromShaft(set.kind) && j.speed < 0.7f + 0.6f * set.fluid.together;
 			if (j.oozes) {
 				j.lasts = (std::max)(j.lasts, 0.45f);
 				j.next = (std::max)(j.next, time + j.lasts + 0.1f);
+				if (stream) {  // no pause, and as much as that longer time asks for
+					j.next = time + j.lasts;
+					amount = set.streamRate * 1e-6f * j.lasts;
+				}
 			}
 			j.on = true;
 			j.started = time;
@@ -931,7 +959,7 @@ namespace hs
 		const int   steps = (std::max)(1, static_cast<int>(std::ceil(dt / kStep - 0.01f)));
 		const float h = dt / static_cast<float>(steps);
 		if (body) {
-			const Vec3* spot = set.kind == TestKind::kDrop ? &handStart : set.kind == TestKind::kShaft && place.hasTip ? &place.tip : Seeps(set.kind) && place.seeps > 0 ? &place.seepAt[0] : nullptr;
+			const Vec3* spot = set.kind == TestKind::kDrop ? &handStart : FromShaft(set.kind) && place.hasTip ? &place.tip : Seeps(set.kind) && place.seeps > 0 ? &place.seepAt[0] : nullptr;
 			bodies.Begin(figure, pieces, spot, dt);
 		} else {
 			bodies.Clear();
@@ -1066,8 +1094,9 @@ namespace hs
 					const float wave = 1 + 0.75f * std::sin(6.2832f * ((1.5f + jet->surge[0]) * u + jet->surge[1]));
 					// Clots come through in lumps, with thin stretches in between.
 					const float lump = set.fluid.lumpy <= 0 ? 1.0f : std::fmod(std::abs(std::sin(12.9898f * std::floor(u * 16) + 78.233f * static_cast<float>(jet->spurt)) * 43758.5453f), 1.0f) > 0.72f ? 1 + 2.5f * set.fluid.lumpy : 1 - 0.45f * set.fluid.lumpy;
-					const float some = jet->flow * h * (1.5f - u) * wave * lump;
-					t.AddFirst(now[0], carried + dir * (jet->speed * (1 - 0.9f * u * u)), some);
+					const bool  steady = set.kind == TestKind::kStream;
+					const float some = jet->flow * h * (steady ? 1.0f : (1.5f - u) * wave * lump);
+					t.AddFirst(now[0], carried + dir * (jet->speed * (steady ? 1.0f : 1 - 0.9f * u * u)), some);
 					r.poured += some;
 				}
 				Drain(t, fluid, kGravity, h);
@@ -1144,7 +1173,7 @@ namespace hs
 		ends[1] = to[1];
 		time += dt;
 
-		if (set.kind == TestKind::kShaft && !jets.empty()) {
+		if (FromShaft(set.kind) && !jets.empty()) {
 			for (const auto& t : pieces) {
 				for (const auto& p : t.pos) {
 					const Vec3 d = p - jets[0].pos;
@@ -1218,6 +1247,7 @@ namespace hs
 			drained += gone ? t.TotalVolume() : 0;
 			return gone;
 		});
+		ground.dryAfter = set.puddleStay;
 		ground.Update(set.fluid, dt);
 		ground.Prepare(set.fluid);
 		return event;

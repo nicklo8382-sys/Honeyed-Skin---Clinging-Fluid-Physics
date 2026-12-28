@@ -418,6 +418,26 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
   three times as fast, fading in a third of a second). The last 3% only wets the skin at the rim, for
   about a minute. Strings between skin that parts and the dried trail were already there.
 
+## A steady stream, and what 0.8.5 showed (0.8.6)
+
+- **Stream from the shaft** (`kStream`): `StreamRate` ml a second at `StreamSpeed` m/s for a 60 s
+  run. One short spurt after another (0.25 s) with no pause, no surge and no fade. Too slow to fly
+  it swells at the tip as the shaft test's dribble does, and falls once it is as heavy as a drop of
+  that liquid gets (0.08 to 0.58 ml by how well it holds together).
+- **Square hole in a puddle.** A ray that went through something that is not the world began again
+  2 cm lower; a foot on the floor is nearer to it than that, the next ray began under the floor and
+  the cell was taken for a drop. Now 2 mm.
+- **Puddles have their own drying time** (`PuddleStay`, 0 = the liquid's own).
+- **Ground** 30 m by default; the square moves 2.5 m at a time, not 64 cm (each move copies it).
+- **First person.** What is on him is hidden whenever his body is: the free camera started from
+  first person leaves it hidden and is not first person itself.
+- **Mouth.** The middle starts a third of the way from the bottom lip's bone to the upper lip's. What
+  starts behind his lips is an amount that reaches them after the time 1.5 cm takes, as at his
+  bottom; nothing inside him is read any more (`g_inner` is always false).
+- Strings lie 6 s before they pool, not 2 (`settle`).
+- Not found: why a bead of thick liquid sometimes runs a moment before its streak starts. Streaks
+  are not at their limit when it happens (the oldest makes room).
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.
