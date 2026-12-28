@@ -384,7 +384,9 @@ namespace hs
 	{
 		float most = 0;
 		for (const auto i : wet) {
-			most = (std::max)(most, deep[i]);
+			if (body->fine.area[i] >= 1e-6f) {  // not the slivers: a hair of liquid stands tall on one
+				most = (std::max)(most, deep[i]);
+			}
 		}
 		return most;
 	}

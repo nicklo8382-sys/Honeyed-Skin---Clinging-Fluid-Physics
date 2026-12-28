@@ -49,6 +49,9 @@ int main(int argc, char** argv)
 		runs += test.Update(set, p, 1 / 60.0f) == StrandTest::kRunEnded;
 		std::uint32_t n = 0;
 		for (const auto& t : test.pieces) {
+			if (t.lain > 0) {
+				continue;  // lying folded on the ground: its tube folds with it, which is no fault of the tube
+			}
 			pts.clear();
 			press.clear();
 			for (const auto& q : t.pos) {

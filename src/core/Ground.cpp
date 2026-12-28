@@ -10,7 +10,7 @@ namespace hs
 		constexpr int   kStep = 16;        // cells the square moves at a time
 		constexpr float kRim = 0.0001f;    // m: thinner than this a cell is dry
 		constexpr float kLift = 0.004f;    // m above what it lies on, so that it does not flicker in it
-		constexpr float kFar = 0.05f;      // m: cells further apart in height than this are not one surface
+		constexpr float kFar = 0.03f;      // m: cells further apart in height than this are not one surface
 		constexpr std::size_t kMost = 30000;  // corners one piece of the mesh can draw
 
 		std::size_t Cell(int x, int y) { return static_cast<std::size_t>(y) * Ground::kWide + static_cast<std::size_t>(x); }
@@ -102,6 +102,12 @@ namespace hs
 		return Height(Cell(cx, cy));
 	}
 
+	float Ground::Deep(float x, float y) const
+	{
+		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
+		return deep.empty() || cx < 0 || cy < 0 || cx >= kWide || cy >= kWide ? 0.0f : deep[Cell(cx, cy)];
+	}
+
 	bool Ground::Knows(float x, float y) const
 	{
 		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
@@ -132,20 +138,41 @@ namespace hs
 	void Ground::Land(float x, float y, float volume)
 	{
 		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
-		if (deep.empty() || volume <= 0 || cx < 1 || cy < 1 || cx >= kWide - 1 || cy >= kWide - 1) {
+		if (deep.empty() || volume <= 0 || cx < 3 || cy < 3 || cx >= kWide - 3 || cy >= kWide - 3) {
 			missed += (std::max)(0.0f, volume);
 			return;  // outside the square: it is gone, as all of it was before there was a ground
 		}
 		landed += volume;
-		const auto i = Cell(cx, cy);
-		const float more = volume / (kCell * kCell);
-		if (deep[i] <= 0) {
-			wet.push_back(static_cast<std::uint32_t>(i));
-			age[i] = 0;
-		} else {
-			age[i] *= deep[i] / (deep[i] + more);  // fresh liquid makes it younger
+		// It lands as a round splash, wide enough to lie about as deep as it holds itself up, and only
+		// on cells that are one surface with where it came down.
+		const float wide = std::clamp(std::sqrt(volume / (3.14f * (std::max)(0.0005f, holds))), 0.5f * kCell, 2.4f * kCell);
+		const float here = Height(Cell(cx, cy));
+		float       weights[25];
+		float       sum = 0;
+		for (int k = 0; k < 25; ++k) {
+			const int   qx = cx + k % 5 - 2, qy = cy + k / 5 - 2;
+			const float dx = (static_cast<float>(qx + firstX) + 0.5f) * kCell - x, dy = (static_cast<float>(qy + firstY) + 0.5f) * kCell - y;
+			const float far_ = std::sqrt(dx * dx + dy * dy);
+			weights[k] = std::abs(Height(Cell(qx, qy)) - here) > 0.02f ? 0.0f : (std::max)(0.0f, 1 - far_ / (wide + 0.5f * kCell));
+			sum += weights[k];
 		}
-		deep[i] += more;
+		if (sum <= 0) {
+			weights[12] = sum = 1;
+		}
+		for (int k = 0; k < 25; ++k) {
+			if (weights[k] <= 0) {
+				continue;
+			}
+			const auto  i = Cell(cx + k % 5 - 2, cy + k / 5 - 2);
+			const float more = volume * weights[k] / sum / (kCell * kCell);
+			if (deep[i] <= 0) {
+				wet.push_back(static_cast<std::uint32_t>(i));
+				age[i] = 0;
+			} else {
+				age[i] *= deep[i] / (deep[i] + more);  // fresh liquid makes it younger
+			}
+			deep[i] += more;
+		}
 	}
 
 	void Ground::Update(const Fluid& f, float dt)
@@ -155,7 +182,7 @@ namespace hs
 		}
 		// A puddle stands as deep as the liquid holds itself up, and what is over runs to where the top of
 		// it is lower: beside it, down a slope, off an edge. Thick liquid does so slowly.
-		const float holds = std::clamp(0.35f * f.grip / (f.density * 9.81f), 0.0008f, 0.0035f);
+		holds = std::clamp(0.35f * f.grip / (f.density * 9.81f), 0.0008f, 0.0035f);
 		const float quick = std::clamp(dt * 12.0f * 20.0f / (20.0f + f.viscosity), 0.0f, 0.2f);
 		moved.assign(deep.size(), 0.0f);
 		const std::size_t n = wet.size();
@@ -228,62 +255,98 @@ namespace hs
 		if (wet.empty()) {
 			return;
 		}
+		// How much shows at each cell: full where it lies a quarter of a millimetre deep, and smoothed over
+		// the cells around, so that a puddle has a round rim and not the corners of its cells.
+		cover.assign(deep.size(), 0.0f);
+		smooth.assign(deep.size(), 0.0f);
+		for (const auto i : wet) {
+			cover[i] = std::clamp(deep[i] / 0.00025f, 0.0f, 1.0f);
+		}
+		near_.clear();
 		number.assign(deep.size(), 0xFFFFFFFF);
-		const auto corner = [&](std::size_t i) -> std::uint32_t {
-			if (number[i] == 0xFFFFFFFF) {
+		for (const auto w : wet) {
+			const int cx = static_cast<int>(w % kWide), cy = static_cast<int>(w / kWide);
+			for (int k = 0; k < 25; ++k) {  // two cells out: the outer ones are where it has faded to nothing
+				const int qx = cx + k % 5 - 2, qy = cy + k / 5 - 2;
+				if (qx < 1 || qy < 1 || qx >= kWide - 1 || qy >= kWide - 1 || number[Cell(qx, qy)] != 0xFFFFFFFF) {
+					continue;
+				}
+				number[Cell(qx, qy)] = 0xFFFFFFFE;  // listed
+				near_.push_back(static_cast<std::uint32_t>(Cell(qx, qy)));
+			}
+		}
+		for (const auto i : near_) {
+			const float sides = cover[i - 1] + cover[i + 1] + cover[i - kWide] + cover[i + kWide];
+			const float diagonals = cover[i - 1 - kWide] + cover[i + 1 - kWide] + cover[i - 1 + kWide] + cover[i + 1 + kWide];
+			smooth[i] = 0.25f * cover[i] + 0.125f * sides + 0.0625f * diagonals;
+		}
+		// The height of a cell nobody has looked at is that of the wet cell beside it, not of his feet.
+		const auto height = [&](std::size_t i, std::size_t beside) { return high[i] > 0.5f * kUnknown ? high[i] : Height(beside); };
+		const auto corner = [&](std::size_t i, std::size_t beside) -> std::uint32_t {
+			if (number[i] >= 0xFFFFFFFE) {
 				if (spots.size() >= kMost) {
 					return 0xFFFFFFFF;
 				}
 				number[i] = static_cast<std::uint32_t>(spots.size());
 				const int cx = static_cast<int>(i % kWide), cy = static_cast<int>(i / kWide);
 				Spot      s;
-				s.at = { (static_cast<float>(cx + firstX) + 0.5f) * kCell, (static_cast<float>(cy + firstY) + 0.5f) * kCell, Height(i) + kLift + (std::min)(deep[i], 0.004f) };
-				s.deep = (std::min)(deep[i], 0.001f);
-				s.dry = DryLook(f, age[i]);
+				s.at = { (static_cast<float>(cx + firstX) + 0.5f) * kCell, (static_cast<float>(cy + firstY) + 0.5f) * kCell, height(i, beside) + kLift + (std::min)(deep[i], 0.004f) };
+				// The layer's picture shows liquid from a third of the way across: twice the smoothed
+				// cover puts the rim where the cover is a quarter.
+				s.deep = 0.001f * std::clamp(2.0f * smooth[i], 0.0f, 1.0f);
+				s.dry = DryLook(f, deep[i] > 0 ? age[i] : age[beside]);
 				spots.push_back(s);
 			}
 			return number[i];
 		};
 		// A square between four cells is drawn when one of them is wet and they are one surface.
-		for (const auto w : wet) {
-			const int cx = static_cast<int>(w % kWide), cy = static_cast<int>(w / kWide);
-			for (int qy = cy - 1; qy <= cy; ++qy) {
-				for (int qx = cx - 1; qx <= cx; ++qx) {
-					if (qx < 0 || qy < 0 || qx >= kWide - 1 || qy >= kWide - 1) {
-						continue;
-					}
-					const std::size_t q[4] = { Cell(qx, qy), Cell(qx + 1, qy), Cell(qx + 1, qy + 1), Cell(qx, qy + 1) };
-					// Each square once: by the first of its cells that is wet.
-					std::size_t first = 4;
-					float       low = 1e9f, tall = -1e9f;
-					for (std::size_t k = 0; k < 4; ++k) {
-						first = first == 4 && deep[q[k]] > 0 ? k : first;
-						low = (std::min)(low, Height(q[k]));
-						tall = (std::max)(tall, Height(q[k]));
-					}
-					if (q[first] != w || tall - low > kFar || corners.size() + 6 > 65000 * 3) {
-						continue;
-					}
-					std::uint32_t c[4];
-					bool          fits = true;
-					for (std::size_t k = 0; k < 4; ++k) {
-						c[k] = corner(q[k]);
-						fits = fits && c[k] != 0xFFFFFFFF;
-					}
-					if (!fits) {
-						continue;
-					}
-					for (const int k : { 0, 1, 2, 0, 2, 3 }) {
-						corners.push_back(static_cast<std::uint16_t>(c[k]));
-						mark = (mark ^ c[k]) * 1099511628211ull;
+		for (const auto w : near_) {
+			const int qx = static_cast<int>(w % kWide), qy = static_cast<int>(w / kWide);
+			if (qx >= kWide - 2 || qy >= kWide - 2) {
+				continue;
+			}
+			const std::size_t q[4] = { Cell(qx, qy), Cell(qx + 1, qy), Cell(qx + 1, qy + 1), Cell(qx, qy + 1) };
+			std::size_t       beside = deep.size();
+			float             shows = 0;
+			for (const auto i : q) {
+				beside = beside == deep.size() && deep[i] > 0 ? i : beside;
+				shows = (std::max)(shows, number[i] == 0xFFFFFFFF ? 0.0f : smooth[i]);
+			}
+			if (shows <= 0.01f || corners.size() + 6 > 65000 * 3) {
+				continue;
+			}
+			if (beside == deep.size()) {  // none of the four is wet itself: the nearest that is
+				for (const auto i : q) {
+					for (const auto j : { i - 1, i + 1, i - kWide, i + kWide, i - 1 - kWide, i + 1 - kWide, i - 1 + kWide, i + 1 + kWide }) {
+						beside = beside == deep.size() && deep[j] > 0 ? j : beside;
 					}
 				}
+				if (beside == deep.size()) {
+					continue;
+				}
 			}
-		}
-		// The age of a cell beside a puddle is the puddle's, or its rim would look dry.
-		for (auto& s : spots) {
-			if (s.deep <= 0) {
-				s.dry = 0;
+			float low = 1e9f, tall = -1e9f;
+			bool  listed = true;
+			for (const auto i : q) {
+				low = (std::min)(low, height(i, beside));
+				tall = (std::max)(tall, height(i, beside));
+				listed = listed && number[i] != 0xFFFFFFFF;
+			}
+			if (!listed || tall - low > kFar) {
+				continue;
+			}
+			std::uint32_t c[4];
+			bool          fits = true;
+			for (std::size_t k = 0; k < 4; ++k) {
+				c[k] = corner(q[k], beside);
+				fits = fits && c[k] != 0xFFFFFFFF;
+			}
+			if (!fits) {
+				continue;
+			}
+			for (const int k : { 0, 1, 2, 0, 2, 3 }) {
+				corners.push_back(static_cast<std::uint16_t>(c[k]));
+				mark = (mark ^ c[k]) * 1099511628211ull;
 			}
 		}
 		mark ^= corners.size();

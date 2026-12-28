@@ -448,34 +448,69 @@ namespace hs::DrawTest
 				}
 			}
 
-			// The openings. His bottom: the middle of the four bones around it where he has them, else a
-			// little behind and below the pelvis; the way out is away from the pelvis. His mouth: in front
-			// of and a little below the head bone, out along the way he looks and somewhat down.
+			// Where liquid runs out of him. The bones come from the body as it was read, since those of
+			// his face are not in his skeleton. His bottom: the middle of the four bones around it. His
+			// mouth: the middle of his lower lip and its two corners. Without them, a guess from the pelvis
+			// or the head. The core then finds the skin from there.
 			{
-				const auto   pelvis = at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 });
-				RE::NiPoint3 ring{};
-				int          found = 0;
-				for (const char* name : { "NPC LB Anus2", "NPC RB Anus2", "NPC LT Anus2", "NPC RT Anus2" }) {
-					if (auto* node = bone(name)) {
-						ring += node->world.translate;
-						++found;
+				const auto find = [&](const char* a_name) -> RE::NiAVObject* {
+					if (g_body) {
+						for (std::size_t i = 0; i < g_body->body.bones.size() && i < g_body->nodes.size(); ++i) {
+							if (g_body->body.bones[i].name == a_name) {
+								return g_body->nodes[i].get();
+							}
+						}
 					}
-				}
+					return bone(a_name);
+				};
 				const float size = a_root->world.scale;
-				const auto  opening = found ? ring / static_cast<float>(found) : pelvis - front * (7.0f * size) - RE::NiPoint3{ 0, 0, 9.0f * size };
-				auto        out = opening - pelvis;
-				out = out.Length() > 0.5f ? out / out.Length() : RE::NiPoint3{ 0, 0, -1 };
-				p.bottom = FromWorld(opening);
-				p.bottomOut = { out.x, out.y, out.z };
-				p.mouth = p.face;
-				p.mouthOut = p.forward;
-				if (auto* node = bone("NPC Head [Head]")) {
-					const auto&        r = node->world.rotate.entry;
-					const RE::NiPoint3 looks{ r[0][1], r[1][1], r[2][1] }, up{ r[0][2], r[1][2], r[2][2] };
-					p.mouth = FromWorld(head + (looks * 8.6f - up * 3.2f) * node->world.scale);
-					auto way = looks - RE::NiPoint3{ 0, 0, 0.6f };
-					way /= way.Length();
-					p.mouthOut = { way.x, way.y, way.z };
+				if (a_set.test.kind == TestKind::kBottom) {
+					const auto   pelvis = at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 });
+					RE::NiPoint3 ring{};
+					int          found = 0;
+					for (const char* name : { "NPC LB Anus2", "NPC RB Anus2", "NPC LT Anus2", "NPC RT Anus2" }) {
+						if (auto* node = find(name)) {
+							ring += node->world.translate;
+							++found;
+						}
+					}
+					const auto opening = found ? ring / static_cast<float>(found) : pelvis - front * (7.0f * size) - RE::NiPoint3{ 0, 0, 9.0f * size };
+					auto       out = opening - pelvis;
+					out = out.Length() > 0.5f ? out / out.Length() : RE::NiPoint3{ 0, 0, -1 };
+					p.seepAt[0] = FromWorld(opening);
+					p.seepOut = { out.x, out.y, out.z };
+					p.seeps = 1;
+					static int said = -1;
+					if (said != found) {
+						said = found;
+						SKSE::log::info("runs out of his bottom: {} of the 4 bones around it found{}", found, found ? "" : ", so the place is a guess from his pelvis");
+					}
+				} else if (a_set.test.kind == TestKind::kMouth) {
+					RE::NiPoint3 looks = front, up{ 0, 0, 1 };
+					float        headSize = size;
+					if (auto* node = bone("NPC Head [Head]")) {
+						const auto& r = node->world.rotate.entry;
+						looks = { r[0][1], r[1][1], r[2][1] };
+						up = { r[0][2], r[1][2], r[2][2] };
+						headSize = node->world.scale;
+					}
+					auto* middle = find("Bottom Lip Center");
+					auto* left = find("Corner Lip Left");
+					auto* right = find("Corner Lip Right");
+					const auto guess = head + (looks * 8.6f - up * 3.2f) * headSize;
+					p.seepAt[0] = FromWorld(middle ? middle->world.translate : guess);
+					p.seeps = 1;
+					if (left && right) {
+						p.seepAt[1] = FromWorld(left->world.translate);
+						p.seepAt[2] = FromWorld(right->world.translate);
+						p.seeps = 3;
+					}
+					p.seepOut = { looks.x, looks.y, looks.z };
+					static int said = -1;
+					if (const int found = (middle != nullptr) + (left != nullptr) + (right != nullptr); said != found) {
+						said = found;
+						SKSE::log::info("runs out of his mouth: {} of the 3 lip bones found{}", found, middle ? "" : ", so the middle is a guess from his head");
+					}
 				}
 			}
 

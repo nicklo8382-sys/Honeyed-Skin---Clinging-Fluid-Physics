@@ -316,6 +316,28 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
 - **Body read.** The finer skin took most of the time; its two tables are now flat ones (549 -> 356 ms
   offline). The log gives the time of each part, to find what makes a clothed body take 4 s.
 
+## Puddles that look like puddles (0.8.1)
+
+- In game the rays worked (every one hit the world), but a puddle was a scatter of sharp shards: one
+  wet cell among dry ones, and corners at the height of his feet where no ray had looked. Now a drop
+  lands as a round splash over the cells around it, the mesh shows a smoothed cover with a rim two
+  cells out, and a cell nobody has looked at takes the height of the wet cell beside it.
+- "Thickest" leaves out slivers of skin under 1 mm2, where a hair of liquid reads as centimetres.
+- Body read, from the log: a clothed body's 2.6 s is 2.25 s of finer skin. Armour has large triangles,
+  and each is cut as fine as bare skin. Not changed yet.
+
+## Strings lie on the ground first; the openings found on the skin (0.8.2)
+
+- **The ground holds strings up.** A point of a strand that comes down on the ground stays there (it can
+  still spread a little sideways). A drop runs into a puddle at once. A string lies as it fell for the
+  liquid's `settle` seconds, then runs in from its ends a bit at a time; with less than `gathers` ml,
+  alone on dry ground, it lies four times as long. When there is no room to draw many more pieces it
+  goes sooner. Nick's idea: several strands of honey are not a puddle until they have settled.
+- **Where it runs out of him.** The bones are taken from the body as read (lip bones are not in the
+  skeleton): the middle of the lower lip and both corners, or the middle of the four bones around his
+  bottom. From 5 cm in front of each, the core follows the way out back to the skin (`March`) and the
+  liquid comes out there, so it never starts inside him or on skin some way off.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

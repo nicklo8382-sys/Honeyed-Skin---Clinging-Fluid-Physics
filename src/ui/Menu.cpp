@@ -90,6 +90,8 @@ namespace hs::Menu
 				{ "DriedR", "Colour when dried: red", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.dried[0], ColorEdit3 ? 0u : kAll },
 				{ "DriedG", "Colour when dried: green", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.dried[1], ColorEdit3 ? 0u : kAll },
 				{ "DriedB", "Colour when dried: blue", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.dried[2], ColorEdit3 ? 0u : kAll },
+				{ "PuddleAfter", "Seconds a string lies on the ground before it runs into a puddle", "%.1f s", 0.0f, 20.0f, 0, 1.0f, &f.settle, kAll },
+				{ "PuddleFrom", "A string with less than this, alone on dry ground, lies there four times as long", "%.2f ml", 0.0f, 5.0f, 0, 1.0f, &f.gathers, kAll },
 				{ "ColourChange", "How far the colour goes from fresh to dried as it dries (0 = it keeps its fresh colour)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.changes, kAll },
 			};
 		}
@@ -229,7 +231,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.8.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.8.2 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

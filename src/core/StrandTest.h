@@ -71,7 +71,11 @@ namespace hs
 		bool                hasTip = false;
 		Vec3                forward;     // away from the body
 		float               floor = 0;   // height at which liquid is taken away
-		Vec3                bottom, bottomOut, mouth, mouthOut;  // the openings, and the way out of each
+		// Where liquid runs out of him: up to three places that lie in or just under his skin (the middle
+		// and corners of his mouth, or his bottom), and the way out of him there.
+		std::array<Vec3, 3> seepAt;
+		Vec3                seepOut;
+		int                 seeps = 0;
 	};
 
 	struct TestResult
@@ -163,7 +167,10 @@ namespace hs
 			Vec3  offset, aim;      // stress test: relative to the middle of the body
 		};
 		std::vector<Jet> jets;
+		bool             Sinks(const Thread& a_t, const Fluid& a_f, bool a_crowded) const;
 		float            seepLeft = 0;  // m3 still inside
+		Vec3             seepOn[3];     // where on his skin it comes out
+		std::size_t      seepTurn = 0;
 		float            seepSkin = 0;  // m3 that has come out and goes on to the skin around the opening
 		void             Seep(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
 		TestPlace        placeBefore;  // of the last update

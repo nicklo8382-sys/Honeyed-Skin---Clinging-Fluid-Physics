@@ -34,6 +34,7 @@ namespace hs
 		void Take(int a_firstX, int a_firstY, const std::vector<float>& a_high);
 
 		float At(float a_x, float a_y) const;
+		float Deep(float a_x, float a_y) const;  // m of liquid lying there
 		// For whoever finds the heights: is this place's known, and setting it. And its own store of them.
 		bool                      Knows(float a_x, float a_y) const;
 		void                      Set(float a_x, float a_y, float a_height);
@@ -68,7 +69,9 @@ namespace hs
 	private:
 		std::vector<float>         high, deep, age;
 		std::vector<std::uint32_t> wet, number;
-		std::vector<float>         moved;
+		std::vector<float>         moved, cover, smooth;
+		std::vector<std::uint32_t> near_;
+		float                      holds = 0.002f;  // m: how deep the liquid in use stands by itself
 		std::uint64_t              mark = 0;
 		bool                       fresh = false;  // prepared since Show
 

@@ -59,6 +59,8 @@ namespace hs
 		float colour[3] = { 236.0f, 230.0f, 214.0f };  // red, green, blue, 0..255: fresh
 		float dried[3] = { 234.0f, 232.0f, 226.0f };   // and when it has dried
 		float changes = 1.0f;          // 0..1: how far it goes from the one to the other as it dries
+		float settle = 2.0f;           // s: how long a string lies on the ground before it runs into a puddle
+		float gathers = 0.3f;          // ml: less than this, alone on dry ground, lies there four times as long
 	};
 
 	// The same liquid after some time on the skin. a_thick: this piece against the rest, 1 = the same.
@@ -112,6 +114,7 @@ namespace hs
 		bool               spray = false;  // came from a splash, or has made one: it makes no more
 		int                trail = -1;     // the streak it is laying
 		float              warm = 0;       // s spent on skin
+		float              lain = 0;       // s spent lying on the ground
 		float              thick = 1;      // thicker or thinner than the rest of its kind
 		float              zipped = 0;     // m that another strand may still take from its end, see StrandTest::Zip
 		bool               spent = false;  // broke off a string at the tip: it falls as it is, without drawing itself up
