@@ -102,6 +102,7 @@ namespace hs
 		std::vector<Patch>            patches;
 		std::vector<Group>            groups;
 		std::size_t                   hidden = 0;   // triangles left out: under another layer
+		float                         took[4] = {};  // ms: placing the meshes, joining seams, what is covered and patches, the finer skin
 		std::vector<std::uint64_t>    keys;    // each triangle's own number, the same in every body made with that mesh
 		std::vector<std::pair<std::uint64_t, std::uint32_t>> byKey;  // sorted
 

@@ -95,9 +95,10 @@ namespace hs
 		Vec3        Moved(int a_tri) const;  // how far a triangle went in this frame
 		std::size_t Triangles() const;
 		// The spot of the skin under a point, as it is at the end of the frame. After Look. False if there is none.
-		bool Stick(const Vec3& a_p, Anchor& a_out) const;
+		bool Stick(const Vec3& a_p, Anchor& a_out, float a_within = 0.03f) const;
 		// Other skin that faces a spot of skin and all but touches it, wet or dry. a_out: the way out of that spot.
-		bool Facing(const Vec3& a_p, const Vec3& a_out, float a_within, Anchor& a_found) const;
+		// a_from: the triangle that asks, so that the other side of its own thin sheet is not taken for it.
+		bool Facing(const Vec3& a_p, const Vec3& a_out, float a_within, Anchor& a_found, int a_from = -1) const;
 		// The same on a triangle that is known already.
 		void On(int a_tri, const Vec3& a_p, Anchor& a_out) const;
 		// Where a spot is at the end of the frame, and which way is out of the skin there.

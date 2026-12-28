@@ -540,8 +540,8 @@ namespace hs::BodyReader
 			}
 			ready->serial = ++g_serial;
 			const auto& b = ready->body;
-			SKSE::log::info("body: {} points and {} triangles from {} meshes and {} bones ({} triangles under another layer left out, {} meshes that move by themselves), read in {:.1f} ms, sorted in {:.1f} ms beside the game",
-				b.points.size(), b.tris.size(), gathered->source.meshes.size(), b.bones.size(), b.hidden, ready->faces.size(), ms, std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+			SKSE::log::info("body: {} points and {} triangles from {} meshes and {} bones ({} triangles under another layer left out, {} meshes that move by themselves), read in {:.1f} ms, sorted in {:.1f} ms beside the game (placing {:.0f}, seams {:.0f}, covered and patches {:.0f}, finer skin {:.0f})",
+				b.points.size(), b.tris.size(), gathered->source.meshes.size(), b.bones.size(), b.hidden, ready->faces.size(), ms, std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), b.took[0], b.took[1], b.took[2], b.took[3]);
 			g_busy = false;
 		}).detach();
 	}

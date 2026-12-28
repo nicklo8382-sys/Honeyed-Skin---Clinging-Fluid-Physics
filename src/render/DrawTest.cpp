@@ -76,6 +76,11 @@ namespace hs::DrawTest
 		bool                                    g_swapping = false;  // the work beside the game is moving the liquid to another body
 		std::uint32_t                           g_lookKey = 0;       // the colours the pictures were last made for
 		bool                                    g_lookFailed = false;
+		Ground                                  g_look;              // the heights found with rays; only this thread uses it
+		std::uint64_t                           g_rays = 0, g_rayHits = 0, g_rayBodies = 0;
+		std::size_t                             g_lookTurn = 0;
+		std::uint64_t                           g_puddleMark = 0;
+		std::uint32_t                           g_puddleShown = Film::kTriangles * 3;
 		std::vector<BodyReader::Who>            g_who;               // whose skin makes up the body: him, and the partner if there is one
 		RE::ActorHandle                         g_partner;
 		Clock::time_point                       g_partnerLooked{};
@@ -210,6 +215,84 @@ namespace hs::DrawTest
 				if (auto* root = partner->Get3D(false)) {
 					g_who.push_back({ root, partner->GetFormID() });
 				}
+			}
+		}
+
+		// What is under a place: the ground, a floor, a bed, a table. One ray straight down through the
+		// game's own collision world. Main thread. False when the ray could not be cast.
+		bool LookDown(RE::bhkWorld* a_world, float a_x, float a_y, float a_flat, float& a_height)
+		{
+			const auto  top = ToWorld({ a_x, a_y, a_flat + 1.4f }), bottom = ToWorld({ a_x, a_y, a_flat - 2.0f });
+			const float scale = RE::bhkWorld::GetWorldScale();
+			RE::bhkPickData pick;
+			pick.rayInput.from = RE::hkVector4(top.x * scale, top.y * scale, top.z * scale, 0.0f);
+			pick.rayInput.to = RE::hkVector4(bottom.x * scale, bottom.y * scale, bottom.z * scale, 0.0f);
+			pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
+			a_world->PickObject(pick);
+			++g_rays;
+			a_height = a_flat;
+			if (!pick.rayOutput.HasHit() || !(pick.rayOutput.hitFraction < 1.0f)) {
+				return true;  // nothing there: as if it were level ground
+			}
+			const auto layer = pick.rayOutput.rootCollidable->GetCollisionLayer();
+			if (layer == RE::COL_LAYER::kBiped || layer == RE::COL_LAYER::kCharController || layer == RE::COL_LAYER::kDeadBip || layer == RE::COL_LAYER::kBipedNoCC) {
+				++g_rayBodies;  // someone stands there: the ground under them is taken as level
+				return true;
+			}
+			++g_rayHits;
+			a_height = a_flat + 1.4f - 3.4f * pick.rayOutput.hitFraction;
+			return true;
+		}
+
+		// Finds the heights liquid is about to need: under drops that are falling, and beside puddles.
+		// Main thread, while nothing else uses g_test.
+		void LookAtGround(RE::Actor* a_player, const TestPlace& a_place)
+		{
+			g_look.Centre(a_place.middle, a_place.floor);
+			auto* cell = a_player->GetParentCell();
+			auto* world = cell ? cell->GetbhkWorld() : nullptr;
+			if (!world) {
+				return;
+			}
+			int        left = 96;  // rays a frame
+			const auto look = [&](float a_x, float a_y) {
+				if (left > 0 && !g_look.Knows(a_x, a_y)) {
+					float height = a_place.floor;
+					--left;
+					if (LookDown(world, a_x, a_y, a_place.floor, height)) {
+						g_look.Set(a_x, a_y, height);
+					}
+				}
+			};
+			{
+				const RE::BSReadLockGuard hold(world->worldLock);
+				for (const auto& t : g_test.pieces) {
+					if (left <= 0) {
+						break;
+					}
+					if (t.held[0] || t.held[1] || t.pos.empty()) {
+						continue;
+					}
+					const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
+					if (low.z > a_place.floor + 1.2f) {
+						continue;  // still far up
+					}
+					for (int k = 0; k < 9; ++k) {
+						look(low.x + static_cast<float>(k % 3 - 1) * Ground::kCell, low.y + static_cast<float>(k / 3 - 1) * Ground::kCell);
+					}
+				}
+				for (int k = 0; k < 64 && left > 0; ++k) {
+					float x = 0, y = 0;
+					if (g_test.ground.WetPlace(g_lookTurn++, x, y) == 0) {
+						break;
+					}
+					for (int side = 0; side < 4; ++side) {
+						look(x + (side == 0 ? -1.0f : side == 1 ? 1.0f : 0.0f) * Ground::kCell, y + (side == 2 ? -1.0f : side == 3 ? 1.0f : 0.0f) * Ground::kCell);
+					}
+				}
+			}
+			if (left < 96) {
+				g_test.ground.Take(g_look.firstX, g_look.firstY, g_look.Heights());
 			}
 		}
 
@@ -365,6 +448,37 @@ namespace hs::DrawTest
 				}
 			}
 
+			// The openings. His bottom: the middle of the four bones around it where he has them, else a
+			// little behind and below the pelvis; the way out is away from the pelvis. His mouth: in front
+			// of and a little below the head bone, out along the way he looks and somewhat down.
+			{
+				const auto   pelvis = at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 });
+				RE::NiPoint3 ring{};
+				int          found = 0;
+				for (const char* name : { "NPC LB Anus2", "NPC RB Anus2", "NPC LT Anus2", "NPC RT Anus2" }) {
+					if (auto* node = bone(name)) {
+						ring += node->world.translate;
+						++found;
+					}
+				}
+				const float size = a_root->world.scale;
+				const auto  opening = found ? ring / static_cast<float>(found) : pelvis - front * (7.0f * size) - RE::NiPoint3{ 0, 0, 9.0f * size };
+				auto        out = opening - pelvis;
+				out = out.Length() > 0.5f ? out / out.Length() : RE::NiPoint3{ 0, 0, -1 };
+				p.bottom = FromWorld(opening);
+				p.bottomOut = { out.x, out.y, out.z };
+				p.mouth = p.face;
+				p.mouthOut = p.forward;
+				if (auto* node = bone("NPC Head [Head]")) {
+					const auto&        r = node->world.rotate.entry;
+					const RE::NiPoint3 looks{ r[0][1], r[1][1], r[2][1] }, up{ r[0][2], r[1][2], r[2][2] };
+					p.mouth = FromWorld(head + (looks * 8.6f - up * 3.2f) * node->world.scale);
+					auto way = looks - RE::NiPoint3{ 0, 0, 0.6f };
+					way /= way.Length();
+					p.mouthOut = { way.x, way.y, way.z };
+				}
+			}
+
 			static constexpr const char* tips[] = { "NPC Genitals06 [Gen06]", "NPC Genitals05 [Gen05]", "NPC Genitals04 [Gen04]", "NPC Genitals03 [Gen03]" };
 			for (std::size_t i = 0; i + 1 < std::size(tips); ++i) {
 				auto* tip = bone(tips[i]);
@@ -388,7 +502,7 @@ namespace hs::DrawTest
 		// One line for each finished run, in the menu and the log.
 		void Report(const Menu::Settings& a_set)
 		{
-			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress" };
+			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth" };
 			const auto&                  r = g_test.last;
 			const auto&                  t = a_set.test;
 			std::string                  line;
@@ -408,6 +522,9 @@ namespace hs::DrawTest
 					line += std::format(", {} stretched triangles of the layer left out just now", g_test.film.shown.stretched);
 				}
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
+				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} hit the world, {} hit a body)",
+					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies);
+				g_test.ground.landed = g_test.ground.missed = 0;
 				if (r.swapStreaks > 1e-9f || r.swapLayer > 1e-9f) {
 					line += std::format(", on a change of clothes {:.3f} ml of streaks and {:.3f} ml of the layer went missing", r.swapStreaks * 1e6f, r.swapLayer * 1e6f);
 				}
@@ -499,6 +616,7 @@ namespace hs::DrawTest
 				return now;
 			}
 			now.visible = true;
+			LookAtGround(player, now.place);
 			g_test.slowMotion = a_set.speed;
 			if (other || fresh) {
 				// Another body: the liquid has to find its place on that before it can be drawn.
@@ -617,7 +735,7 @@ namespace hs::DrawTest
 		{
 			const auto& film = g_test.film.shown;  // never touched by the work beside the game
 			const bool  shown = a_visible && a_set.showLayer;
-			const int   have = g_filmPieces.load();
+			const int   all = g_filmPieces.load(), have = all > 1 ? all - 1 : all;  // the last piece is the puddles'
 			g_mostSpots = (std::max)(g_mostSpots, shown ? film.drawn.size() : std::size_t{ 0 });
 			for (int p = 0; p < have; ++p) {
 				auto* geom = g_film[static_cast<std::size_t>(p)].load();
@@ -685,6 +803,58 @@ namespace hs::DrawTest
 			}
 		}
 
+		// The puddles on the ground, in the last piece of the layer's mesh. They lie in the world, and the
+		// mesh hangs on him, so they are placed anew every frame. Drawing thread, with g_lock held.
+		void WritePuddles(const Menu::Settings& a_set, bool a_visible, REX::W32::ID3D11DeviceContext* a_context, double& a_upload)
+		{
+			const int have = g_filmPieces.load();
+			auto*     geom = have > 1 ? g_film[static_cast<std::size_t>(have - 1)].load() : nullptr;
+			auto*     tri = geom ? geom->GetGeometryRuntimeData().rendererData : nullptr;
+			if (!tri || !tri->vertexBuffer || !tri->indexBuffer) {
+				return;
+			}
+			const auto& shown = g_test.ground.shown;
+			const bool  draw = a_visible && a_set.showLayer;
+			const auto  spots = draw ? (std::min)(shown.spots.size(), static_cast<std::size_t>(Film::kSpots)) : 0;
+			const auto  corners = spots > 0 ? static_cast<std::uint32_t>((std::min)(shown.corners.size(), static_cast<std::size_t>(Film::kTriangles) * 3)) : 0;
+			if (geom->GetAppCulled() != (corners == 0)) {
+				geom->SetAppCulled(corners == 0);
+			}
+			if (corners == 0 && g_puddleShown == 0) {
+				return;
+			}
+			SetSurface(geom, a_set);
+			const auto& world = geom->world;
+			const auto  turn = world.rotate.Transpose();
+			const float shrink = 1.0f / world.scale;
+			const auto  up = turn * RE::NiPoint3{ 0.0f, 0.0f, 1.0f };
+			for (std::size_t k = 0; k < spots; ++k) {
+				const auto& s = shown.spots[k];
+				const auto  l = turn * (ToWorld(s.at) - world.translate) * shrink;
+				BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { up.x, up.y, up.z }, s.deep, s.dry);
+			}
+			const auto t0 = Clock::now();
+			const auto send = [&](auto* a_buffer, const void* a_from, std::size_t a_bytes) {
+				const REX::W32::D3D11_BOX box{ 0, 0, 0, static_cast<std::uint32_t>(a_bytes), 1, 1 };
+				a_context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(a_buffer), 0, &box, a_from, 0, 0);
+			};
+			if (corners > 0) {
+				send(tri->vertexBuffer, g_filmVerts.data(), spots * sizeof(Vertex));
+			}
+			const auto mark = corners > 0 ? shown.mark : 0;
+			if (corners != g_puddleShown || mark != g_puddleMark) {
+				if (corners > 0) {
+					std::copy_n(shown.corners.begin(), corners, g_filmCorners.begin());
+				}
+				const auto most = (std::max)(corners, g_puddleShown);
+				std::fill(g_filmCorners.begin() + corners, g_filmCorners.begin() + most, std::uint16_t{ 0 });
+				send(tri->indexBuffer, g_filmCorners.data(), most * sizeof(std::uint16_t));
+				g_puddleShown = corners;
+				g_puddleMark = mark;
+			}
+			a_upload += std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+		}
+
 		// A frame the liquid is late for: the layer and the streaks of the frame before are drawn again
 		// where his body is now, so they do not trail behind him. Strands and loose drops stay as they
 		// were for this one frame. Drawing thread, with g_lock held, while the work beside the game goes on.
@@ -712,6 +882,7 @@ namespace hs::DrawTest
 			double upload = 0;
 			WriteStreaks(a_set, true, context, upload, true);
 			WriteFilm(a_set, true, context, upload, true);
+			WritePuddles(a_set, true, context, upload);
 			++g_minute.again;
 		}
 
@@ -858,9 +1029,11 @@ namespace hs::DrawTest
 			}
 			double streakUpload = 0;
 			g_test.film.Show();  // the work beside the game is done, and not yet started again
+			g_test.ground.Show();
 			Recolour(a_set.test.fluid, context);
 			WriteStreaks(a_set, visible, context, streakUpload);
 			WriteFilm(a_set, visible, context, streakUpload);
+			WritePuddles(a_set, visible, context, streakUpload);
 			g_lateBody = visible && UsesBody(a_set.test.kind) && g_body && g_test.figure.body == &g_body->body ? g_body : nullptr;
 			const auto t2 = Clock::now();
 			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
@@ -1120,7 +1293,9 @@ namespace hs::DrawTest
 				g_lateBody.reset();
 				g_lookKey = 0;  // a new copy of the mesh: its pictures are made again
 				g_lookFailed = false;
-				g_test.film.have = layers;
+				g_test.film.have = layers > 1 ? layers - 1 : layers;  // the last piece is the puddles'
+				g_puddleShown = Film::kTriangles * 3;
+				g_puddleMark = 0;
 				g_test.Restart();
 				g_bones.clear();
 				g_hands[0].reset(hands[0]);

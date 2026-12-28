@@ -76,6 +76,12 @@ namespace hs
 		} shown;
 		void Show();
 		float                      dried = 0;   // m3 that is gone
+		struct Soak
+		{
+			int   tri = -1;
+			Vec3  at;
+			float volume = 0;  // m3
+		} soak;  // set before Update: laid on the skin there in it
 		float                      ranOff = 0;  // m3 that lay too thick with nowhere lower to go: the caller takes it
 		int                        shed = 0, taken = 0;  // drops that left it and that went into it
 
@@ -86,6 +92,7 @@ namespace hs
 		float Volume() const;
 		std::size_t Spots() const { return wet.size(); }
 		float Thickest() const;
+		float settled = 0;  // the same, as it was after it had flowed and before new liquid landed
 
 		// Once a frame, after the strands have moved. Takes in what has come to lie on the skin, and adds
 		// the drops that run or fall off it to a_liquid while there are fewer than a_most.

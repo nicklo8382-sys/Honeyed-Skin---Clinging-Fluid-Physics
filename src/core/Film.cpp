@@ -31,6 +31,68 @@ namespace hs
 		}
 	}
 
+	namespace
+	{
+		// A table from a side of a triangle (its two points as one number) to something. The standard one
+		// took most of the time it takes to make the finer skin.
+		template <class V>
+		struct Table
+		{
+			std::vector<std::uint64_t> keys;
+			std::vector<V>             values;
+			std::size_t                used = 0;
+			int                        shift = 64;
+
+			static constexpr std::uint64_t kNone = ~0ull;
+
+			void Room(std::size_t a_most)
+			{
+				std::size_t size = 64;
+				shift = 58;
+				while (size < a_most * 2) {
+					size *= 2;
+					--shift;
+				}
+				keys.assign(size, kNone);
+				values.assign(size, V{});
+				used = 0;
+			}
+			std::pair<V*, bool> Add(std::uint64_t a_key, const V& a_value)
+			{
+				if ((used + 1) * 2 > keys.size()) {
+					Table bigger;
+					bigger.Room(keys.size());
+					for (std::size_t i = 0; i < keys.size(); ++i) {
+						if (keys[i] != kNone) {
+							bigger.Add(keys[i], values[i]);
+						}
+					}
+					*this = std::move(bigger);
+				}
+				auto i = static_cast<std::size_t>((a_key * 0x9E3779B97F4A7C15ull) >> shift);
+				while (keys[i] != kNone && keys[i] != a_key) {
+					i = (i + 1) & (keys.size() - 1);
+				}
+				const bool fresh = keys[i] == kNone;
+				if (fresh) {
+					keys[i] = a_key;
+					values[i] = a_value;
+					++used;
+				}
+				return { &values[i], fresh };
+			}
+			template <class F>
+			void Each(F&& a_do) const
+			{
+				for (std::size_t i = 0; i < keys.size(); ++i) {
+					if (keys[i] != kNone) {
+						a_do(keys[i], values[i]);
+					}
+				}
+			}
+		};
+	}
+
 	FineSkin MakeFine(const Body& body, const std::vector<Vec3>& standing)
 	{
 		FineSkin fine;
@@ -66,7 +128,8 @@ namespace hs
 		}
 		// Long sides are cut in the middle. Whoever shares one cuts it in the same place, so nothing gapes.
 		for (int pass = 0; pass < 5; ++pass) {
-			std::unordered_map<std::uint64_t, std::uint32_t> cuts;
+			Table<std::uint32_t> cuts;
+			cuts.Room(bits.size());
 			next.clear();
 			for (const auto& b : bits) {
 				std::uint32_t mid[3];
@@ -82,7 +145,7 @@ namespace hs
 					for (int i = 0; i < 3; ++i) {
 						w[k][i] = 0.5f * (b.w[k][i] + b.w[(k + 1) % 3][i]);
 					}
-					const auto [it, fresh] = cuts.try_emplace((static_cast<std::uint64_t>((std::min)(a, c)) << 32) | (std::max)(a, c), static_cast<std::uint32_t>(at.size()));
+					const auto [it, fresh] = cuts.Add((static_cast<std::uint64_t>((std::min)(a, c)) << 32) | (std::max)(a, c), static_cast<std::uint32_t>(at.size()));
 					if (fresh) {
 						narrow.push_back(narrow[a] && narrow[c]);
 						at.push_back((at[a] + at[c]) * 0.5f);
@@ -92,7 +155,7 @@ namespace hs
 						std::copy(w[k], w[k] + 3, s.w);
 						fine.spots.push_back(s);
 					}
-					mid[k] = it->second;
+					mid[k] = *it;
 				}
 				const auto add = [&](int x, int y, int z) {  // 0..2: corners, 3..5: middles
 					Bit n;
@@ -132,7 +195,7 @@ namespace hs
 					}
 				}
 			}
-			const bool done = cuts.empty();
+			const bool done = cuts.used == 0;
 			bits.swap(next);
 			if (done) {
 				break;
@@ -169,8 +232,8 @@ namespace hs
 		const auto n = fine.spots.size();
 		fine.area.assign(n, 0.0f);
 		fine.trisAt.assign(body.tris.size() + 1, 0);
-		std::unordered_map<std::uint64_t, std::pair<float, int>> widths;  // and how many triangles share the side
-		widths.reserve(bits.size() * 2);
+		Table<std::pair<float, int>> widths;  // and how many triangles share the side
+		widths.Room(bits.size() * 2);
 		fine.aroundAt.assign(n + 1, 0);
 		for (const auto& b : bits) {
 			fine.tris.push_back({ { b.p[0], b.p[1], b.p[2] } });
@@ -179,7 +242,7 @@ namespace hs
 			for (int k = 0; k < 3; ++k) {
 				const auto  a = b.p[k], c = b.p[(k + 1) % 3], o = b.p[(k + 2) % 3];
 				const float cot = std::clamp(Dot(at[a] - at[o], at[c] - at[o]) / (std::max)(1e-12f, twice), 0.05f, 3.0f);
-				auto& width = widths[(static_cast<std::uint64_t>((std::min)(a, c)) << 32) | (std::max)(a, c)];
+				auto& width = *widths.Add((static_cast<std::uint64_t>((std::min)(a, c)) << 32) | (std::max)(a, c), {}).first;
 				width.first += 0.5f * cot * Length(at[a] - at[c]);
 				++width.second;
 				fine.area[a] += twice / 6;
@@ -210,7 +273,7 @@ namespace hs
 				const auto part = [&](float v, int by) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(v / reach)) + by + (1 << 20)) & 0x1FFFFF; };
 				return part(p.x, x) << 42 | part(p.y, y) << 21 | part(p.z, z);
 			};
-			for (const auto& [side, width] : widths) {
+			widths.Each([&](std::uint64_t side, const std::pair<float, int>& width) {
 				if (width.second == 1) {
 					for (const auto i : { static_cast<std::uint32_t>(side >> 32), static_cast<std::uint32_t>(side) }) {
 						if (!seen[i]) {
@@ -219,7 +282,7 @@ namespace hs
 						}
 					}
 				}
-			}
+			});
 			std::sort(rim.begin(), rim.end());
 			const auto mesh = [&](std::uint32_t i) { return body.points[body.tris[static_cast<std::size_t>(fine.spots[i].tri)].p[0]].mesh; };
 			for (const auto i : rim) {
@@ -239,25 +302,25 @@ namespace hs
 					}
 				}
 				if (best != 0xFFFFFFFF) {
-					widths.try_emplace((static_cast<std::uint64_t>((std::min)(i, best)) << 32) | (std::max)(i, best), 0.0025f, 2);
+					widths.Add((static_cast<std::uint64_t>((std::min)(i, best)) << 32) | (std::max)(i, best), { 0.0025f, 2 });
 				}
 			}
 		}
 		fine.sidesAt.assign(n + 1, 0);
-		for (const auto& [side, width] : widths) {
+		widths.Each([&](std::uint64_t side, const std::pair<float, int>&) {
 			++fine.sidesAt[(side >> 32) + 1];
 			++fine.sidesAt[(side & 0xFFFFFFFF) + 1];
-		}
+		});
 		for (std::size_t i = 0; i < n; ++i) {
 			fine.sidesAt[i + 1] += fine.sidesAt[i];
 		}
 		fine.sides.resize(fine.sidesAt.back());
 		put = fine.sidesAt;
-		for (const auto& [side, width] : widths) {
+		widths.Each([&](std::uint64_t side, const std::pair<float, int>& width) {
 			const auto a = static_cast<std::uint32_t>(side >> 32), c = static_cast<std::uint32_t>(side);
 			fine.sides[put[a]++] = { c, width.first };
 			fine.sides[put[c]++] = { a, width.first };
-		}
+		});
 		for (std::size_t i = 0; i < n; ++i) {  // always in the same order, whatever the table did
 			std::sort(fine.sides.begin() + fine.sidesAt[i], fine.sides.begin() + fine.sidesAt[i + 1], [](const auto& x, const auto& y) { return x.to < y.to; });
 		}
@@ -858,7 +921,7 @@ namespace hs
 			Vec3   on, out_;
 			Anchor there;
 			bodies.Where({ t.touch[1].shape, { 0.34f, 0.33f, 0.33f } }, on, out_);
-			if (!bodies.Facing(t.pos[1], out_, 2 * t.BallRadius() + 0.002f, there)) {
+			if (!bodies.Facing(t.pos[1], out_, 2 * t.BallRadius() + 0.002f, there, t.touch[1].shape)) {
 				continue;
 			}
 			const float has = t.TotalVolume();
@@ -884,7 +947,7 @@ namespace hs
 		for (int n = 0; n < 48 && !thick.empty(); ++n) {
 			const auto i = thick[(pressedAt += 7919) % thick.size()];
 			Anchor     there;
-			if (deep[i] <= 2.5e-4f || !bodies.Facing(at[i], out[i], deep[i] + 0.002f, there)) {
+			if (deep[i] <= 2.5e-4f || !bodies.Facing(at[i], out[i], deep[i] + 0.002f, there, static_cast<int>(fine.spots[i].tri))) {
 				continue;
 			}
 			Vec3 on, way;
@@ -1004,7 +1067,7 @@ namespace hs
 				room = room && Length(at[p.a] - at[i]) > apart && Length(at[p.b] - at[i]) > apart;
 			}
 			Anchor there;
-			if (!room || !bodies.Facing(at[i], out[i], touching, there)) {
+			if (!room || !bodies.Facing(at[i], out[i], touching, there, static_cast<int>(body->fine.spots[i].tri))) {
 				continue;
 			}
 			const auto&   fine = body->fine;
@@ -1120,6 +1183,10 @@ namespace hs
 		if (f.puddle > 0) {
 			TakeIn(liquid, crowded, f, bodies, dt);
 		}
+		if (soak.volume > 0) {  // liquid that comes out of him straight on to the skin there
+			ranOff += soak.volume - Lay(soak.tri, soak.at, soak.at, 0.008f, soak.volume, 0.006f, bodies);
+			soak.volume = 0;
+		}
 		if (wet.empty()) {
 			++step;
 			Feed(liquid, f, bodies, g, dt);
@@ -1146,6 +1213,7 @@ namespace hs
 			}
 		});
 		Flow(f, g, dt);
+		settled = Thickest();  // before anything new lands on it
 		Feed(liquid, f, bodies, g, dt);
 		Bridge(liquid, most, f, bodies, dt);
 		Press(liquid, f, bodies);

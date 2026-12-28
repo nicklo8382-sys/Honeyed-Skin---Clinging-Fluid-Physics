@@ -57,6 +57,9 @@ namespace hs
 			return (std::max)(1.0f, std::floor(set.releases + 0.5f)) * (set.spurts * kBetween + set.releaseGap) - set.releaseGap + 9;
 		case TestKind::kStress:
 			return 12;
+		case TestKind::kBottom:
+		case TestKind::kMouth:
+			return 45;
 		default:
 			return kGiveUp;
 		}
@@ -202,6 +205,7 @@ namespace hs
 		pieces.clear();
 		trails.Clear();
 		film.Clear();
+		ground.Clear();
 		jets.clear();
 		time = 0;
 		poured = drained = removed = 0;
@@ -230,6 +234,11 @@ namespace hs
 				seed ^= static_cast<std::uint32_t>(run.roll) * 2654435761u;
 				seed = seed ? seed : 1u;
 			}
+		} else if (set.kind == TestKind::kBottom || set.kind == TestKind::kMouth) {
+			jets.resize(1);
+			jets[0].pos = jets[0].posBefore = set.kind == TestKind::kBottom ? place.bottom : place.mouth;
+			seepLeft = set.seep * 1e-6f;
+			seepSkin = 0;
 		} else if (set.kind == TestKind::kStress) {
 			jets.resize(static_cast<std::size_t>(std::clamp(set.jets, 1.0f, 100.0f)));
 			for (std::size_t i = 0; i < jets.size(); ++i) {
@@ -285,8 +294,55 @@ namespace hs
 		}
 	}
 
+	// It runs out of an opening by itself: steadily, the faster the more open he is, and in a push each
+	// time he clenches, the first the strongest. Until what was inside is gone.
+	void StrandTest::Seep(const TestSettings& set, const TestPlace& place, float dt)
+	{
+		if (jets.empty()) {
+			return;
+		}
+		auto&      j = jets[0];
+		const bool bottom = set.kind == TestKind::kBottom;
+		j.posBefore = j.pos;
+		j.dirBefore = j.dir;
+		j.dir = Unit(bottom ? place.bottomOut : place.mouthOut, { 0, 0, -1 });
+		j.pos = (bottom ? place.bottom : place.mouth) + j.dir * 0.004f;
+		const float all = set.seep * 1e-6f, open = std::clamp(set.seepOpen, 0.0f, 1.0f);
+		float       rate = all * (0.015f + 0.10f * open * open);  // m3 a second
+		const int   pushes = static_cast<int>(set.seepPulses + 0.5f);
+		const float since = time - 2.0f, every = 4.0f, lasts = 0.5f;
+		if (const int k = static_cast<int>(std::floor(since / every)); since >= 0 && k < pushes && since - static_cast<float>(k) * every < lasts) {
+			const float weaker = std::clamp(1 - set.fade, 0.2f, 1.0f);
+			float       sum = 0;
+			for (int i = 0; i < pushes; ++i) {
+				sum += std::pow(weaker, static_cast<float>(i));
+			}
+			rate += 0.5f * all * std::pow(weaker, static_cast<float>(k)) / sum / lasts;
+		}
+		float some = (std::min)(seepLeft, rate * dt);
+		seepLeft -= some;
+		// Part of it wets the skin around the opening and runs on from there; the rest hangs from it.
+		seepSkin += 0.5f * some;
+		some *= 0.5f;
+		j.on = some > 0;
+		j.oozes = true;
+		j.flow = some / (std::max)(1e-6f, dt);
+		if (!j.on) {
+			for (auto& t : pieces) {  // nothing more comes: what hangs there lets go of the opening
+				if (t.source == 0) {
+					t.held[0] = false;
+					t.source = -1;
+				}
+			}
+		}
+	}
+
 	void StrandTest::AimJets(const TestSettings& set, const TestPlace& place, float dt)
 	{
+		if (set.kind == TestKind::kBottom || set.kind == TestKind::kMouth) {
+			Seep(set, place, dt);
+			return;
+		}
 		for (std::size_t i = 0; i < jets.size(); ++i) {
 			auto& j = jets[i];
 			j.posBefore = j.pos;
@@ -656,6 +712,7 @@ namespace hs
 			return kNothing;
 		}
 		placeBefore = place;
+		ground.Centre(place.middle, place.floor);
 		film.use = std::clamp(static_cast<int>(set.layerPieces + 0.5f), 1, Film::kPieces);
 		const float real = dt;  // after a hitch the hands have moved for this long, not for the clamped time
 		dt = (std::min)(dt, 0.05f);
@@ -721,7 +778,8 @@ namespace hs
 		const int   steps = (std::max)(1, static_cast<int>(std::ceil(dt / kStep - 0.01f)));
 		const float h = dt / static_cast<float>(steps);
 		if (body) {
-			bodies.Begin(figure, pieces, set.kind == TestKind::kDrop ? &handStart : set.kind == TestKind::kShaft && place.hasTip ? &place.tip : nullptr, dt);
+			const Vec3* spot = set.kind == TestKind::kDrop ? &handStart : set.kind == TestKind::kShaft && place.hasTip ? &place.tip : set.kind == TestKind::kBottom ? &place.bottom : set.kind == TestKind::kMouth ? &place.mouth : nullptr;
+			bodies.Begin(figure, pieces, spot, dt);
 		} else {
 			bodies.Clear();
 		}
@@ -760,6 +818,7 @@ namespace hs
 			std::vector<Thread> fresh;
 			ContactStats        contact;
 			float               poured = 0, drained = 0, snapAt = -1, snapLength = 0, biggest = 0;
+			Vec3                landed;  // where what it lost to the ground came down
 			int                 snaps = 0, parted = 0;
 		};
 		static std::vector<Result> results;
@@ -845,7 +904,12 @@ namespace hs
 				if (!t.spent) {
 					DrawIn(t, fluid, h);
 				}
-				r.drained += CutBelow(t, place.floor);
+				{
+					// Whatever it has come down on: the ground, or something that stands on it.
+					const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
+					r.landed = low;
+					r.drained += CutBelow(t, ground.At(low.x, low.y));
+				}
 				if (!t.feeding && Snap(t, fluid, r.fresh)) {
 					++r.snaps;
 					for (const Thread* p : { static_cast<const Thread*>(&t), r.fresh.empty() ? nullptr : static_cast<const Thread*>(&r.fresh.back()) }) {
@@ -872,6 +936,7 @@ namespace hs
 		for (auto& r : results) {
 			poured += r.poured;
 			drained += r.drained;
+			ground.Land(r.landed.x, r.landed.y, r.drained);
 			run.snaps += r.snaps;
 			run.parted += r.parted;
 			run.splashes += r.contact.splashes;
@@ -907,6 +972,24 @@ namespace hs
 				trails.Follow(t, Warmed(set.fluid, t.warm, t.thick), bodies, dt);
 			}
 			trails.Age(set.fluid, dt);
+			if (seepSkin > 0 && (set.kind == TestKind::kBottom || set.kind == TestKind::kMouth)) {
+				const Vec3   opening = set.kind == TestKind::kBottom ? place.bottom : place.mouth;
+				Thread       probe = MakeDrop(opening, {}, 1e-9f);
+				probe.pos.back() = opening + Unit(set.kind == TestKind::kBottom ? place.bottomOut : place.mouthOut, { 0, 0, -1 }) * 0.06f;  // so that the skin around it is looked at
+				Anchor       a;
+				bodies.Look(probe, dt);
+				if (bodies.Stick(opening, a, 0.08f)) {
+					Vec3 out_;
+					film.soak.tri = a.tri;
+					bodies.Where(a, film.soak.at, out_);
+					film.soak.volume = seepSkin;
+					poured += seepSkin;
+					seepSkin = 0;
+				} else if (!jets.empty() && jets[0].on) {
+					seepLeft += seepSkin;  // no skin within reach: it comes out with the rest
+					seepSkin = 0;
+				}
+			}
 			film.Update(pieces, kMaxPieces - 16, pieces.size() > kMaxPieces * 8 / 10, set.fluid, bodies, kGravity, dt);
 			drained += std::exchange(film.ranOff, 0.0f);  // what lay too thick with nowhere lower to go
 			for (auto& t : pieces) {  // a drop left lying about dries as well
@@ -926,7 +1009,7 @@ namespace hs
 			}
 			std::erase_if(pieces, [](const Thread& t) { return t.volume.empty(); });
 			film.Wet(trails.wetUntil, trails.wetBy, trails.clock);
-			run.thickest = (std::max)(run.thickest, film.Thickest() * 1000);
+			run.thickest = (std::max)(run.thickest, film.settled * 1000);
 			trails.Tear(bodies, ++tearTurn % 4 == 0);
 			trails.Prepare(bodies);
 		}
@@ -940,10 +1023,15 @@ namespace hs
 		}
 		std::erase_if(pieces, [&](const Thread& t) {
 			const bool gone = !std::isfinite(t.pos[0].x + t.pos.back().z) ||
-			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor);
+			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && (std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y));
+			if (gone && std::isfinite(t.pos[0].x + t.pos[0].y)) {
+				ground.Land(t.pos[0].x, t.pos[0].y, t.TotalVolume());
+			}
 			drained += gone ? t.TotalVolume() : 0;
 			return gone;
 		});
+		ground.Update(set.fluid, dt);
+		ground.Prepare(set.fluid);
 		return event;
 	}
 }

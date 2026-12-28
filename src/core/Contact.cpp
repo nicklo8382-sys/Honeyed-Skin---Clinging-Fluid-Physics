@@ -309,11 +309,11 @@ namespace hs
 
 	std::size_t Bodies::Triangles() const { return body ? body->tris.size() : 0; }
 
-	bool Bodies::Stick(const Vec3& p, Anchor& a) const
+	bool Bodies::Stick(const Vec3& p, Anchor& a, float within) const
 	{
 		float     d;
 		Vec3      n;
-		const int tri = Nearest(p, 1, Found(), d, n, nullptr, 0.03f);
+		const int tri = Nearest(p, 1, Found(), d, n, nullptr, within);
 		if (tri < 0) {
 			return false;
 		}
@@ -321,7 +321,7 @@ namespace hs
 		return true;
 	}
 
-	bool Bodies::Facing(const Vec3& p, const Vec3& way, float within, Anchor& found) const
+	bool Bodies::Facing(const Vec3& p, const Vec3& way, float within, Anchor& found, int from) const
 	{
 		if (!body || !figure_) {
 			return false;
@@ -365,6 +365,19 @@ namespace hs
 				best = l;
 				found.tri = static_cast<int>(t);
 				std::copy(w, w + 3, found.w);
+			}
+		}
+		// The other side of the same thin sheet is not skin that faces it: a cloak has an inside and an
+		// outside that lie on each other. Told by where the two are as modelled, in the same mesh.
+		if (found.tri >= 0 && from >= 0 && static_cast<std::size_t>(from) < body->tris.size()) {
+			const auto& a = body->tris[static_cast<std::size_t>(from)].p;
+			const auto& b = body->tris[static_cast<std::size_t>(found.tri)].p;
+			if (body->points[a[0]].mesh == body->points[b[0]].mesh) {
+				const Vec3 there = body->rest[b[0]] * found.w[0] + body->rest[b[1]] * found.w[1] + body->rest[b[2]] * found.w[2];
+				float      w[3];
+				if (Length(ClosestOn(there, body->rest[a[0]], body->rest[a[1]], body->rest[a[2]], w) - there) < 0.001f) {
+					found.tri = -1;
+				}
 			}
 		}
 		return found.tri >= 0;

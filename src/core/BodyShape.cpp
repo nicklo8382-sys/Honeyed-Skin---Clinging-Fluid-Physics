@@ -1,6 +1,7 @@
 #include "core/BodyShape.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <numeric>
 #include <unordered_map>
@@ -144,6 +145,15 @@ namespace hs
 
 	Body MakeBody(const BodySource& src)
 	{
+		// How long each part takes: placing the meshes, joining seams, leaving out what is covered and
+		// sorting into patches, the finer skin.
+		auto       began = std::chrono::steady_clock::now();
+		float      took[4] = {};
+		const auto mark = [&](int a_part) {
+			const auto now = std::chrono::steady_clock::now();
+			took[a_part] += std::chrono::duration<float, std::milli>(now - began).count();
+			began = now;
+		};
 		Body out;
 		out.bones = src.bones;
 		out.links = src.links;
@@ -218,6 +228,7 @@ namespace hs
 			}
 		}
 
+		mark(0);
 		// Points that share a place are one: texture seams split the skin on paper only.
 		std::vector<Body::Point> points;
 		std::vector<Vec3>        rest, world;  // in the mesh, and standing as modelled
@@ -281,6 +292,7 @@ namespace hs
 			}
 		}
 
+		mark(1);
 		// Skin under another layer is left out: whatever is straight above it faces the same way.
 		{
 			constexpr float                                              size = 0.012f, high = 0.025f;
@@ -485,8 +497,11 @@ namespace hs
 			for (const auto i : order) {
 				stands.push_back(world[i]);
 			}
+			mark(2);
 			out.fine = MakeFine(out, stands);
+			mark(3);
 		}
+		std::copy(took, took + 4, out.took);
 		return out;
 	}
 

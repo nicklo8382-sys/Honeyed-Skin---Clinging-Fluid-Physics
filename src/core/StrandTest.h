@@ -2,6 +2,7 @@
 
 #include "core/Contact.h"
 #include "core/Film.h"
+#include "core/Ground.h"
 #include "core/Strand.h"
 #include "core/Trail.h"
 
@@ -23,6 +24,8 @@ namespace hs
 		kFace,    // thrown at the face
 		kShaft,   // thrown from the shaft
 		kStress,  // up to a hundred jets at once, from all sides
+		kBottom,  // runs out of his bottom: an amount inside, an opening, clenches
+		kMouth,   // runs out of his mouth the same way
 		kTotal
 	};
 
@@ -49,6 +52,9 @@ namespace hs
 		float    tiring = 0.3f;       // 0..1: how much weaker each release is than the one before
 		float    varied = 0.35f;      // 0..1: direction, strength, amount, timing and thickness differ each time
 		float    dribble = 0.3f;      // 0..1: how much still runs out at the end of a release
+		float    seep = 15.0f;        // ml inside, for the two tests where it runs out of him
+		float    seepOpen = 0.4f;     // 0..1: how open he is. Sets how fast it runs
+		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
 		bool     keepGoing = false;   // do not start over at the end
 		float    roll = 0.0f;         // 0: another one each run. Otherwise this one again and again
@@ -65,6 +71,7 @@ namespace hs
 		bool                hasTip = false;
 		Vec3                forward;     // away from the body
 		float               floor = 0;   // height at which liquid is taken away
+		Vec3                bottom, bottomOut, mouth, mouthOut;  // the openings, and the way out of each
 	};
 
 	struct TestResult
@@ -108,6 +115,7 @@ namespace hs
 		int                 tearTurn = 0;
 		Trails              trails;  // what they left on the skin
 		Film                film;    // what lies on it in a layer
+		Ground              ground;  // what falls off him lands on this, and the puddles there
 		Figure              figure;  // the body, filled in by the caller before each update
 		float               time = 0;
 		float               slowMotion = 1;  // how fast time runs for the liquid: his body does not slow down
@@ -127,6 +135,7 @@ namespace hs
 			pieces.clear();
 			trails.Clear();
 			film.Clear();
+			ground.Clear();
 			bodies.Clear();  // the next body may be another one
 			again = true;
 		}
@@ -154,6 +163,9 @@ namespace hs
 			Vec3  offset, aim;      // stress test: relative to the middle of the body
 		};
 		std::vector<Jet> jets;
+		float            seepLeft = 0;  // m3 still inside
+		float            seepSkin = 0;  // m3 that has come out and goes on to the skin around the opening
+		void             Seep(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
 		TestPlace        placeBefore;  // of the last update
 		Vec3             points[2];  // where the points were last time, to know how fast they move
 		Vec3             handBefore, handSpeed, handStart;

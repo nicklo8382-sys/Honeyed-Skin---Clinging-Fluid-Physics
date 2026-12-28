@@ -104,7 +104,7 @@ namespace hs::Menu
 				{ "Strength", "Strength of a shot", "%.1f m/s", 0.5f, 10.0f, 0, 1.0f, &t.strength, kJets },
 				{ "JetAmount", "Liquid in the first spurt", "%.1f ml", 0.2f, 50.0f, 32, 1.0f, &t.jetAmount, kJets },
 				{ "Spurts", "Spurts in one release", "%.0f", 1.0f, 30.0f, 0, 1.0f, &t.spurts, spurts },
-				{ "Fade", "How quickly the spurts get weaker (0 = all the same)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.fade, spurts },
+				{ "Fade", "How quickly the spurts get weaker (0 = all the same)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.fade, spurts | Bit(TestKind::kBottom) | Bit(TestKind::kMouth) },
 				{ "Releases", "Releases", "%.0f", 1.0f, 10.0f, 0, 1.0f, &t.releases, spurts },
 				{ "ReleaseGap", "Time between releases", "%.1f s", 1.0f, 20.0f, 0, 1.0f, &t.releaseGap, spurts },
 				{ "Tiring", "Each release weaker than the last (0 = all the same)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.tiring, spurts },
@@ -120,6 +120,9 @@ namespace hs::Menu
 				{ "Amount", "Liquid in the strand", "%.1f ml", 0.5f, 50.0f, 32, 1.0f, &t.amount, Bit(TestKind::kPull) | Bit(TestKind::kHold) },
 				{ "PullSeconds", "Time to pull it apart", "%.1f s", 0.5f, 20.0f, 32, 1.0f, &t.pullSeconds, Bit(TestKind::kPull) },
 				{ "Blob", "Liquid in the blob", "%.0f ml", 1.0f, 200.0f, 32, 1.0f, &t.blob, Bit(TestKind::kBlob) },
+				{ "Seep", "Amount inside him", "%.0f ml", 1.0f, 300.0f, 32, 1.0f, &t.seep, Bit(TestKind::kBottom) | Bit(TestKind::kMouth) },
+				{ "SeepOpen", "How open he is (sets how fast it runs out)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.seepOpen, Bit(TestKind::kBottom) | Bit(TestKind::kMouth) },
+				{ "SeepPulses", "Clenches that push more out, each weaker than the last", "%.0f", 0.0f, 8.0f, 0, 1.0f, &t.seepPulses, Bit(TestKind::kBottom) | Bit(TestKind::kMouth) },
 				{ "LayerPieces", "Test only - pieces the layer may fill (each holds 32,000 spots and costs time when full)", "%.0f", 1.0f, static_cast<float>(Film::kPieces), 0, 1.0f, &t.layerPieces, kSkin },
 				{ "Height", "Height above the head", "%.0f cm", 0.0f, 100.0f, 0, 100.0f, &s.height, Bit(TestKind::kBlob) | Bit(TestKind::kFive) | Bit(TestKind::kRain) },
 				{ "Distance", "Distance in front of the body", "%.0f cm", 0.0f, 80.0f, 0, 100.0f, &s.distance, kFree },
@@ -131,7 +134,7 @@ namespace hs::Menu
 		}
 
 		constexpr const char* kTests[] = { "Pull apart", "Held between both hands", "Blob from above", "One drop on the right hand", "Five drops: head and shoulders",
-			"Rain", "Shot at the face", "Shot from the shaft", "Stress: many shots at once" };
+			"Rain", "Shot at the face", "Shot from the shaft", "Stress: many shots at once", "Runs out of his bottom", "Runs out of his mouth" };
 		static_assert(std::size(kTests) == static_cast<std::size_t>(TestKind::kTotal));
 
 		// Lines of the form "Name = value". Anything else is left alone.
@@ -226,7 +229,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.7.1 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.8.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

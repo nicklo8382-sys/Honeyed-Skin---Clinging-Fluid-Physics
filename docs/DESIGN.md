@@ -293,6 +293,29 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
   still, and at least 2 cm/s wherever there is a slope. Only one still there after five seconds, on
   level skin, runs back in.
 
+## The two sides of a cloak (0.7.2)
+
+- A cloak's inside and outside lie on each other. `Bodies::Facing` took the one for skin facing the
+  other, so the layer on a cloak was squashed and strung without end: thousands of strings a run, left
+  lying as thin sticks. A triangle within 1 mm of the asking one as modelled, in the same mesh, no
+  longer counts. Offline on a body with every mesh two-sided: strings 79 -> 15, squashes 4011 -> 416.
+- The run's "thickest" is now taken after the layer has flowed and before new liquid lands. Before, it
+  showed the spike of a drop that had only just landed.
+
+## The ground, two more tests, a quicker body read (0.8.0)
+
+- **The ground.** `core/Ground` is a square of 4 cm cells around him, each with a height. The game finds
+  heights with one ray straight down through its own collision world (`LookDown` in DrawTest), only
+  where liquid is about to land and beside puddles, at most 96 a frame. A ray that hits a body counts
+  as level ground. What falls off him lands in a cell and makes a puddle, which stands as deep as the
+  liquid holds itself up and runs on to where its top is lower. Puddles are drawn in the last piece of
+  the layer's mesh, placed anew each frame because the mesh hangs on him.
+- **Runs out of his bottom / his mouth.** An amount inside, how open he is (sets the rate) and clenches
+  that each push a share out, the first the strongest. Half wets the skin around the opening
+  (`Film::soak`), half hangs from it as the shaft's dribble does (`Ooze`). No other mod's data is read.
+- **Body read.** The finer skin took most of the time; its two tables are now flat ones (549 -> 356 ms
+  offline). The log gives the time of each part, to find what makes a clothed body take 4 s.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.
