@@ -326,7 +326,8 @@ namespace hs::DrawTest
 						// And what stands between it and the next cell each way: a wall, a table leg, a candle.
 						if (height > a_place.floor - 1.5f) {
 							const Vec3         here{ a_x, a_y, height + 0.03f };
-							const std::uint8_t sides = static_cast<std::uint8_t>((Between(world, here, { a_x + Ground::kCell, a_y, here.z }) ? 1 : 0) | (Between(world, here, { a_x, a_y + Ground::kCell, here.z }) ? 2 : 0));
+							const std::uint8_t sides = static_cast<std::uint8_t>((Between(world, here, { a_x + Ground::kCell, a_y, here.z }) || Between(world, { a_x + Ground::kCell, a_y, here.z }, here) ? 1 : 0) |
+								(Between(world, here, { a_x, a_y + Ground::kCell, here.z }) || Between(world, { a_x, a_y + Ground::kCell, here.z }, here) ? 2 : 0));  // both ways: from inside a post a ray sees nothing
 							g_walls += sides != 0;
 							g_look.SetWall(a_x, a_y, sides);
 							g_test.ground.SetWall(a_x, a_y, sides);
@@ -1260,8 +1261,17 @@ namespace hs::DrawTest
 						p = { n.x, n.y, n.z };
 					}
 					PointRadii(*job.piece, radii);
-					for (float& r : radii) {
-						r *= job.piece->wide;  // a stream drawn wider than it is
+					if (job.piece->wide > 1.05f && !radii.empty()) {
+						// A stream drawn wider than it is. No part of it much thicker than the rest: where two
+						// lengths of it meet, the bead at the end showed as a collar.
+						float mean = 0;
+						for (const float r : radii) {
+							mean += r;
+						}
+						mean /= static_cast<float>(radii.size());
+						for (float& r : radii) {
+							r = (std::min)(r, 1.25f * mean) * job.piece->wide;
+						}
 					}
 					solid.clear();
 					for (float& r : radii) {

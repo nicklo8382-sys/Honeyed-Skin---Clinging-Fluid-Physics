@@ -375,7 +375,7 @@ namespace hs
 			// there is cut along the cells, in squares.
 			for (const auto j : { i - 1, i + 1, i - wide, i + wide }) {
 				if (Shut(i, j) || (high[i] > 0.5f * kUnknown && high[j] > 0.5f * kUnknown && std::abs(high[i] - high[j]) > kFar)) {
-					smooth[i] *= 0.15f;
+					smooth[i] = 0;  // 15% of it still showed, and the edge stayed on the squares
 					break;
 				}
 			}

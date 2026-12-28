@@ -474,6 +474,21 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
   and written in the run's log line. 0 the liquid leaves none, 1 it hangs, 2 no part of it counted
   as on skin, 3 it moves but does not slide, 4 it jumped over 2 cm, 5 no way across.
 
+## What 0.8.8 showed (0.8.9)
+
+- **Why a drop has no streak** is still open. The 0.8.8 log blamed "it moves but the skin reports
+  no sliding" (122,000 frames), but that count used the drop's speed in the world, which a drop
+  riding on a breathing body has as well. Starting a streak on that sign turned streaks inside out
+  in the trail test (11% of faces inward), so it is not in. The count now uses how far the drop has
+  gone over its own bit of skin (`Thread::trailLocal`).
+- **Edges at objects** were still on the squares: the cells beside a step showed at 15%, which the
+  layer's picture still draws. Now 0.
+- **Posts**: a ray that starts inside a post sees nothing, so only two of its sides were shut. The
+  ray between two cells is now cast both ways.
+- **Pulled up**: the rule was only in `Zip`. `Combine` (short pieces that touch) has it too.
+- **Collar on a wide stream**: where two lengths meet, the bead at the end was drawn `wide` times as
+  big. A wide strand draws no point thicker than 1.25 times its mean.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

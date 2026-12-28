@@ -315,9 +315,14 @@ namespace hs
 		if (line) {
 			line->seen = true;
 		}
+		// How far the drop has gone over the skin itself since the last frame, whatever the skin does:
+		// 0.8.8 counted its speed in the world, and a drop riding on a body that breathes has that too.
+		const float crept = t.trailShape == c.shape ? Length(c.local - t.trailLocal) : 0.0f;
+		t.trailShape = c.shape;
+		t.trailLocal = c.local;
 		if (quick < 0.0005f && !line) {
-			if (drop && Length(t.vel[1]) > 0.01f) {
-				++why[3];  // it moves, but the skin under it says it does not slide
+			if (drop && crept > 0.002f * dt) {
+				++why[3];  // it creeps over the skin, but the skin under it says it does not slide
 			}
 			return;  // it has not set off yet
 		}

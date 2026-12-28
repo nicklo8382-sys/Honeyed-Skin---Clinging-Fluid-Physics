@@ -873,6 +873,13 @@ namespace hs
 				if (b.lain > 0) {
 					continue;  // nor does anything join what lies on the ground
 				}
+				// Nor is a piece drawn up into one above it that sits on skin: a drop under a pool on his chin
+				// went back up into it.
+				if (k != i && !b.volume.empty() &&
+					((bounds[i].c.z + bounds[i].r < bounds[k].c.z && (b.held[0] || b.held[1] || b.Touching() > 0)) || (bounds[k].c.z + bounds[k].r < bounds[i].c.z && a.Touching() > 0))) {
+					++run.upward;
+					continue;
+				}
 				if (k == i || b.volume.empty() || b.age < 0.1f || Length(bounds[i].c - bounds[k].c) > bounds[i].r + bounds[k].r) {
 					continue;
 				}
