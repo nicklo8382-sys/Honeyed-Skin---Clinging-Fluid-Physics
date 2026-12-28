@@ -275,11 +275,12 @@ namespace hs
 			if (past <= 0) {
 				continue;
 			}
+			// Each part takes as long as it stays wet: shrinking to the mark, the mark, and the mark going.
 			float gone = 0;
-			if (past > stays + 30.0f) {
-				gone = deep[i] * (std::min)(1.0f, dt / (std::max)(dt, 20.0f - (past - stays - 30.0f)));
+			if (past > 2 * stays) {
+				gone = deep[i] * (std::min)(1.0f, dt / (std::max)(dt, 3 * stays - past));
 			} else if (deep[i] > mark) {
-				gone = (deep[i] - mark) * (std::min)(1.0f, dt / (std::max)(dt, 30.0f - past));
+				gone = (deep[i] - mark) * (std::min)(1.0f, dt / (std::max)(dt, stays - past));
 			}
 			if (deep[i] - gone < 0.00002f) {
 				gone = deep[i];

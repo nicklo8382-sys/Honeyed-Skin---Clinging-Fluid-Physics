@@ -271,7 +271,7 @@ namespace hs
 		if (coat_(f) > 0 && !t.hangs) {
 			const auto n = static_cast<int>(t.Segments());
 			if (t.bead && n == 2) {
-				i = t.touch[1].shape >= 0 ? 1 : -1;
+				i = t.touch[1].shape >= 0 ? 1 : t.touch[0].shape >= 0 ? 0 : t.touch[2].shape >= 0 ? 2 : -1;  // whichever part of it is on the skin
 			} else if (n >= 1) {
 				float best = -0.001f;  // m/s
 				for (const int way : { 1, -1 }) {

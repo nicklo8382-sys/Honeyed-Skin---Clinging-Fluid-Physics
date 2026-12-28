@@ -4,6 +4,7 @@
 // The viscous-thread rules follow Bergou et al., Discrete Viscous Threads, SIGGRAPH 2010.
 #include "core/Strand.h"
 
+#include <cstring>
 #include <algorithm>
 #include <array>
 
@@ -251,6 +252,18 @@ namespace hs
 	float Dryness(const Fluid& f, float age)
 	{
 		return f.drying * std::clamp((age / (std::max)(1.0f, f.stay) - 0.35f) / 0.65f, 0.0f, 1.0f);
+	}
+
+	// How long this strand can get before it lets go: the liquid's reach, up to 28% more or less from one
+	// strand to the next, so that they do not all part at the same length. From how much is in it, which
+	// stays the same while it hangs.
+	static float Reach(const Thread& t, const Fluid& f)
+	{
+		const float   v = t.TotalVolume();
+		std::uint32_t bits = 0;
+		std::memcpy(&bits, &v, sizeof(bits));
+		bits = (bits >> 6) * 2654435761u;
+		return f.reach * (0.72f + 0.56f * static_cast<float>((bits >> 8) & 0xFFFF) / 65535.0f);
 	}
 
 	float DryLook(const Fluid& f, float age)
@@ -766,7 +779,7 @@ namespace hs
 				from = i;
 			}
 		}
-		if (b - a >= 3 && (Length(t.pos[b] - t.pos[a]) > f.reach * (0.85f + 0.15f * t.thick) || t.age > (2 + 6 * f.sticky) * (0.7f + 0.3f * t.thick))) {
+		if (b - a >= 3 && (Length(t.pos[b] - t.pos[a]) > Reach(t, f) * (0.85f + 0.15f * t.thick) || t.age > (2 + 6 * f.sticky) * (0.7f + 0.3f * t.thick))) {
 			std::size_t at = a + 1;
 			for (std::size_t s = a + 1; s + 1 < b; ++s) {
 				at = t.Radius(s) < t.Radius(at) ? s : at;
@@ -796,7 +809,7 @@ namespace hs
 		const float long_ = both ? Length(t.pos.back() - t.pos[0]) : t.TotalLength();
 		// What hangs from skin lets go sooner than what spans two skins or hangs from the tip.
 		const bool  skin = !both && (tail || t.Rooted(0) || t.Rooted(1));
-		const bool  far_ = long_ > f.reach * (skin ? 0.4f + 0.6f * f.hanging * f.hanging : 1.0f) * (0.85f + 0.15f * t.thick);
+		const bool  far_ = long_ > Reach(t, f) * (skin ? 0.4f + 0.6f * f.hanging * f.hanging : 1.0f) * (0.85f + 0.15f * t.thick);
 		// Between two skins it sags and gives way by itself after a while, stretched or not.
 		const bool  old = both && t.age > (2 + 6 * f.sticky) * (0.7f + 0.3f * t.thick);
 		// Hanging from one place, there is only so much that can hang there before it drips.

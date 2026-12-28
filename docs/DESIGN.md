@@ -438,6 +438,26 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
 - Not found: why a bead of thick liquid sometimes runs a moment before its streak starts. Streaks
   are not at their limit when it happens (the oldest makes room).
 
+## What lands stays put (0.8.7)
+
+- **Strings on the ground are stuck where they fell**, as honey is: after 0.05 s on it a point keeps
+  its place and has no speed. They are left out of `Zip` and `Combine`, both ways, so nothing joins
+  them and they join nothing; they only flatten into a puddle, there. On a puddle deeper than half a
+  millimetre a string melts in after `0.15 + 0.002 * viscosity` s. No creep on slopes yet.
+- **Stream.** `StreamWidth` (mm) replaces the speed: speed = rate / area, at most 8 m/s
+  (`StreamSpeed()`), shown on the page. A slow stream's drop falls at 0.05 to 0.2 ml and is made into
+  one round drop then (`MakeDrop`): the short string it grew as had beads along it.
+- **Mouth.** Five places: two more between the middle and the corners, 0.3 units inside the lips,
+  given liquid from a second after the others.
+- **Puddle drying** all goes by the one time: wet, shrinking to the mark, the mark, and the mark
+  going each take that long.
+- **Strand length varies**: `Reach()` in Strand.cpp, up to 28% more or less from a hash of the
+  strand's volume, where a strand between skin or in the air parts. Not for how far it hangs from
+  skin: that made the layer test "it runs down, and the other way" fail on one body. Webbing's
+  reach is 28 cm (was 60).
+- **Trail under a drop**: the streak starts from whichever of the drop's three points is on the
+  skin, not only the middle one. A guess at why a bead ran a moment without one; not confirmed.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

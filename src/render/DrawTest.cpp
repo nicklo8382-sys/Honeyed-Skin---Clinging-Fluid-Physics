@@ -565,7 +565,14 @@ namespace hs::DrawTest
 					p.seepAt[0] = FromWorld(middle && upper ? middle->world.translate + (upper->world.translate - middle->world.translate) * 0.35f : middle ? middle->world.translate : guess);
 					p.seepAt[1] = FromWorld(left ? left->world.translate : corner - side * (1.77f * headSize));
 					p.seepAt[2] = FromWorld(right ? right->world.translate : corner + side * (1.77f * headSize));
-					p.seeps = 3;
+					p.seeps = 5;
+					// Two more between the middle and the corners, just inside his lips. They start a second
+					// after the others, when his chin is already wet.
+					for (int k = 0; k < 2; ++k) {
+						const Vec3 between = (p.seepAt[0] + p.seepAt[static_cast<std::size_t>(1 + k)]) * 0.5f;
+						const auto back = looks * (0.3f * headSize / kMetre);
+						p.seepAt[static_cast<std::size_t>(3 + k)] = between - Vec3{ back.x, back.y, back.z };
+					}
 					p.seepOut = { looks.x, looks.y, looks.z };
 					static int said = -1;
 					if (const int found = (middle != nullptr) + (left != nullptr) + (right != nullptr); said != found) {

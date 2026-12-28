@@ -58,7 +58,7 @@ namespace hs
 		float    seep = 15.0f;        // ml inside, for the two tests where it runs out of him
 		float    seepOpen = 0.4f;     // 0..1: how open he is. Sets how fast it runs
 		float    streamRate = 3.0f;   // ml a second, for the steady stream
-		float    streamSpeed = 1.0f;  // m/s as it leaves him
+		float    streamWidth = 3.0f;  // mm across as it leaves him. How fast it leaves follows from this and the rate
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
@@ -79,7 +79,7 @@ namespace hs
 		float               floor = 0;   // height at which liquid is taken away
 		// Where liquid runs out of him: up to three places that lie in or just under his skin (the middle
 		// and corners of his mouth, or his bottom), and the way out of him there.
-		std::array<Vec3, 3> seepAt;
+		std::array<Vec3, 5> seepAt;  // at his mouth: the middle, the two corners, and two between that start a second later
 		Vec3                seepOut;
 		int                 seeps = 0;
 	};
@@ -116,6 +116,8 @@ namespace hs
 	};
 
 	bool  UsesBody(TestKind a_kind);
+	// How fast a steady stream leaves him: so much a second through an opening so wide.
+	inline float StreamSpeed(const TestSettings& a_set) { return (std::min)(8.0f, a_set.streamRate * 1e-6f / (3.1416f * 0.25e-6f * a_set.streamWidth * a_set.streamWidth)); }
 	inline bool Seeps(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kMouth || a_kind == TestKind::kInBottom || a_kind == TestKind::kInMouth; }
 	inline bool FromShaft(TestKind a_kind) { return a_kind == TestKind::kShaft || a_kind == TestKind::kStream; }
 	inline bool AtBottom(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kInBottom; }
@@ -184,10 +186,11 @@ namespace hs
 		std::vector<Jet> jets;
 		bool             Sinks(const Thread& a_t, const Fluid& a_f, bool a_crowded) const;
 		float            seepLeft = 0;  // m3 still inside
-		Vec3             seepOn[3];     // where on his skin it comes out
+		Vec3             seepOn[5];     // where on his skin it comes out
 		std::size_t      seepTurn = 0;
 		std::vector<int> seepRim, seepPassage;  // triangles of his skin: around the opening, and of the passage behind it
 		Vec3             seepWas, seepSpeed;    // the opening of his bottom a frame ago, and how fast it moved
+		float            seepFrom = 0;          // when it began to come out
 		float            seepShake = 0;         // how much more runs out because he moves
 		float            seepSkin = 0;  // m3 that has come out and goes on to the skin around the opening
 		void             Seep(const TestSettings& a_set, const TestPlace& a_place, float a_dt);

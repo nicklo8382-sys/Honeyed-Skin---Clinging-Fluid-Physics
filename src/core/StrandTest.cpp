@@ -239,7 +239,7 @@ namespace hs
 				seed = seed ? seed : 1u;
 			}
 		} else if (Seeps(set.kind)) {
-			jets.resize(static_cast<std::size_t>(std::clamp(place.seeps, 0, 3)));
+			jets.resize(static_cast<std::size_t>(std::clamp(place.seeps, 0, 5)));
 			for (std::size_t i = 0; i < jets.size(); ++i) {
 				jets[i].pos = jets[i].posBefore = seepOn[i] = place.seepAt[i];
 			}
@@ -310,6 +310,9 @@ namespace hs
 			return t.lain > 0.3f;  // no room to draw many more
 		}
 		const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
+		if (ground.Deep(low.x, low.y) > 0.0005f) {
+			return t.lain > 0.15f + 0.002f * f.viscosity;  // on to a puddle: it melts into it, thin liquid at once
+		}
 		const bool  enough = t.TotalVolume() >= f.gathers * 1e-6f || ground.Deep(low.x, low.y) > 0;
 		return t.lain > (enough ? 1.0f : 4.0f) * f.settle;
 	}
@@ -319,7 +322,7 @@ namespace hs
 	// out on the skin: found by following the way out back to him from a little in front.
 	void StrandTest::Seep(const TestSettings& set, const TestPlace& place, float dt)
 	{
-		const auto places = static_cast<std::size_t>(std::clamp(place.seeps, 0, 3));
+		const auto places = static_cast<std::size_t>(std::clamp(place.seeps, 0, 5));
 		if (jets.size() != places || places == 0) {
 			return;
 		}
@@ -395,6 +398,9 @@ namespace hs
 			ring = true;
 			rate = (std::min)(rate, 0.0005f * all);
 		}
+		if (rate <= 0) {
+			seepFrom = time;  // nothing has come out yet
+		}
 		float some = (std::min)(seepLeft, rate * dt);
 		seepLeft -= some;
 		// Part of it wets the skin around the opening and runs on from there; the rest hangs from it.
@@ -422,7 +428,7 @@ namespace hs
 			if (time <= dt) {
 				j.posBefore = j.pos;
 			}
-			const float share = places == 1 ? 1.0f : i == 0 ? 0.5f : 0.25f;  // the middle gives most
+			const float share = places == 1 ? 1.0f : places > 3 ? (i == 0 ? 0.4f : i < 3 ? 0.2f : 0.1f) : i == 0 ? 0.5f : 0.25f;  // the middle gives most
 			j.on = some > 0;
 			j.oozes = true;
 			j.flow = share * some / (std::max)(1e-6f, dt);
@@ -551,10 +557,15 @@ namespace hs
 					}
 					// A slow stream swells at the tip. Fed for ever it would only grow: once it is as heavy as
 					// a drop of this liquid gets, it falls and the next one starts.
-					if (stream && t.source == static_cast<int>(i) && t.held[0] && t.TotalVolume() > (0.08f + 0.5f * set.fluid.together) * 1e-6f) {
-						t.held[0] = false;
-						t.feeding = false;
-						t.source = -1;
+					if (stream && t.source == static_cast<int>(i) && t.held[0] && t.TotalVolume() > (0.05f + 0.15f * set.fluid.together) * 1e-6f) {
+						// As one round drop: the short string it grew as had beads along it and looked like bubbles.
+						Vec3 at, going;
+						for (std::size_t k = 0; k < t.pos.size(); ++k) {
+							at += t.pos[k];
+							going += t.vel[k];
+						}
+						const float each = 1.0f / static_cast<float>(t.pos.size());
+						t = MakeDrop(at * each, going * each, t.TotalVolume());
 					}
 				}
 			}
@@ -604,7 +615,7 @@ namespace hs
 			if (stream) {
 				// A steady stream is one short spurt after another with nothing between and nothing that
 				// swells or fades: so much a second at one speed.
-				j.speed = set.streamSpeed;
+				j.speed = StreamSpeed(set);
 				j.lasts = 0.25f;
 				amount = set.streamRate * 1e-6f * j.lasts;
 				j.next = time + j.lasts;
@@ -730,14 +741,14 @@ namespace hs
 		}
 		for (std::size_t i = 0; i < pieces.size(); ++i) {
 			auto& a = pieces[i];
-			if (a.volume.empty() || a.bead || a.feeding || a.Segments() < 2 || a.age < 0.05f) {
+			if (a.volume.empty() || a.bead || a.feeding || a.Segments() < 2 || a.age < 0.05f || a.lain > 0) {  // what lies on the ground stays as it fell
 				continue;
 			}
 			const float va = a.TotalVolume();
 			bool        near_ = false;
 			for (std::size_t k = 0; k < pieces.size() && !a.volume.empty(); ++k) {
 				auto& b = pieces[k];
-				if (k == i || b.volume.empty() || b.bead || b.Segments() < 3 || boxes[i].lo.x > boxes[k].hi.x + reach || boxes[k].lo.x > boxes[i].hi.x + reach ||
+				if (k == i || b.lain > 0 || b.volume.empty() || b.bead || b.Segments() < 3 || boxes[i].lo.x > boxes[k].hi.x + reach || boxes[k].lo.x > boxes[i].hi.x + reach ||
 					boxes[i].lo.y > boxes[k].hi.y + reach || boxes[k].lo.y > boxes[i].hi.y + reach || boxes[i].lo.z > boxes[k].hi.z + reach || boxes[k].lo.z > boxes[i].hi.z + reach) {
 					continue;
 				}
@@ -834,12 +845,15 @@ namespace hs
 		for (std::size_t i = 0; i < pieces.size(); ++i) {
 			auto& a = pieces[i];
 			// Short pieces only: a long strand keeps its shape until the film can take it over.
-			if (a.volume.empty() || a.held[0] || a.held[1] || a.feeding || a.Segments() > 6 || a.age < 0.1f) {
+			if (a.volume.empty() || a.held[0] || a.held[1] || a.feeding || a.Segments() > 6 || a.age < 0.1f || a.lain > 0) {
 				continue;
 			}
 			const float va = a.TotalVolume();
 			for (std::size_t k = 0; k < pieces.size(); ++k) {
 				auto& b = pieces[k];
+				if (b.lain > 0) {
+					continue;  // nor does anything join what lies on the ground
+				}
 				if (k == i || b.volume.empty() || b.age < 0.1f || Length(bounds[i].c - bounds[k].c) > bounds[i].r + bounds[k].r) {
 					continue;
 				}
@@ -1079,6 +1093,13 @@ namespace hs
 						if (t.pos[k].z < on) {
 							t.pos[k].z = on;
 							t.vel[k] = { 0.6f * t.vel[k].x, 0.6f * t.vel[k].y, 0.0f };  // it can still spread a little as it lands
+							if (t.lain > 0.05f && k < before.size()) {
+								// Then it is stuck where it fell, like honey: it does not slide, roll or get
+								// pulled along. It only flattens into a puddle, there.
+								t.pos[k].x = before[k].x;
+								t.pos[k].y = before[k].y;
+								t.vel[k] = {};
+							}
 							lies = true;
 						}
 					}
@@ -1190,7 +1211,9 @@ namespace hs
 			trails.Age(set.fluid, dt);
 			if (seepSkin > 0 && Seeps(set.kind) && !jets.empty()) {
 				// On to the skin at one of the places in turn.
-				const Vec3 opening = seepOn[seepTurn++ % jets.size()];
+				// The places after the third start a second later: by then the skin below is wet.
+				const std::size_t open_ = jets.size() > 3 && time < seepFrom + 1.0f ? 3 : jets.size();
+				const Vec3        opening = seepOn[seepTurn++ % open_];
 				Thread     probe = MakeDrop(opening, {}, 1e-9f);
 				Anchor     a;
 				bodies.Look(probe, dt);
