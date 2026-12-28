@@ -393,6 +393,31 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
 - First person: the game hides his body (flag bit 0) and leaves its fade at 1. Not yet seen in game.
 - Clothed read: 955 ms in all, 663 of it the finer skin (was 2642 and 2250).
 
+## Heaps that spread, puddles that dry, a bigger square (0.8.5)
+
+- **Puddles.** Liquid lands three times as deep as it will end up and spreads from there at a rate
+  set by the liquid (`12 * 20 / (20 + 3 * viscosity)` a second: thin is flat within a second or two,
+  thick creeps for half a minute and stands higher, up to 6 mm at rest). The mesh stands as high as
+  the liquid (to 3 cm) with a normal from its slope, three times steeper than it is so that
+  millimetres show. They dry as the layer on skin does: wet for the liquid's `stay`, down to a 0.3 mm
+  mark in 30 s, gone after as long again; each 50 cm patch of ground 25% sooner or later.
+- **The square of ground** is `GroundSize` metres across, 6 to 30, 16 by default (`Ground::Wide`).
+  The big lists are only touched where there is liquid and put back after (`ClearDrawn`), heights go
+  to the test's ground one at a time, and a place a ray can't get down to is not asked again for a
+  second: rays through something unknown (kind 57) were most of all rays cast. Beyond 30 m needs
+  ground kept in tiles that only exist where there is liquid; not built.
+- **First person.** The game hides his body; hung beside it the layer, streaks and strands on him
+  showed as a ghost. In first person those are not drawn; drops in the air and puddles are.
+- **His mouth.** All of it goes on to the skin at the lip and the corners: his chin stands out
+  further than his lower lip, and a string hung from the lip fell through it. Liquid the skin can't
+  take yet waits at the opening (`film.soak` is no longer dropped as run-off).
+- **His bottom.** What starts inside is an amount that reaches the rim after the time 3 cm takes,
+  not pieces in the passage: that lies shut, and liquid between its walls wriggled and caught. The
+  passage and rim are no longer read for it. How fast it runs also goes by how he is turned
+  (0.25 to 1.3, most with the opening downwards) and by how hard the opening is thrown about (up to
+  three times as fast, fading in a third of a second). The last 3% only wets the skin at the rim, for
+  about a minute. Strings between skin that parts and the dried trail were already there.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

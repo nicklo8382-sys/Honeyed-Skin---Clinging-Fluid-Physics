@@ -1193,8 +1193,10 @@ namespace hs
 			TakeIn(liquid, crowded, f, bodies, dt);
 		}
 		if (soak.volume > 0) {  // liquid that comes out of him straight on to the skin there
-			ranOff += soak.volume - Lay(soak.tri, soak.at, soak.at, 0.008f, soak.volume, 0.006f, bodies);
-			soak.volume = 0;
+			// What the skin there can't take yet waits for it to run on: it comes out as fast as it is
+			// carried away, and none of it is dropped out of sight.
+			soak.volume -= Lay(soak.tri, soak.at, soak.at, 0.012f, soak.volume, 0.006f, bodies);
+			soak.volume = (std::max)(0.0f, soak.volume);
 		}
 		if (wet.empty()) {
 			++step;

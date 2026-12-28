@@ -326,7 +326,7 @@ namespace hs
 		// opening itself is where the rim is, if it was read as part of him, or else the edge of the
 		// hole it leaves in his skin.
 		Vec3 opening = place.seepAt[0], within = opening;
-		bool known = false, deep = false;
+		bool known = false;
 		if (AtBottom(set.kind) && figure.body) {
 			if (seepBody != figure.body) {
 				FindOpening(place.seepAt[0]);
@@ -345,16 +345,34 @@ namespace hs
 			if (middle(seepRim, opening, faces)) {
 				known = true;
 				if (middle(seepPassage, within, unused)) {
-					deep = true;
 					out = Unit(opening - within, out);
 				} else {
 					out = Unit(faces, out);
 				}
 			}
 		}
-		const bool  inside = set.kind == TestKind::kInBottom || set.kind == TestKind::kInMouth;
+		const bool  inside = set.kind == TestKind::kInMouth;
 		const float all = set.seep * 1e-6f, open = std::clamp(set.seepOpen, 0.0f, 1.0f);
 		float       rate = all * (0.015f + 0.10f * open * open);  // m3 a second
+		bool        ring = false;
+		if (AtBottom(set.kind)) {
+			// What starts inside him is an amount on its way down the passage, not pieces of liquid in it:
+			// the passage lies shut, and liquid pushed about between its walls wriggled and caught. It
+			// reaches the rim after the time 3 cm takes, sooner when he is open and the liquid thin.
+			if (set.kind == TestKind::kInBottom && time < 0.03f / (0.004f + 0.05f * open * 20.0f / (20.0f + set.fluid.viscosity))) {
+				rate = 0;
+			}
+			// How he is turned: fastest with the opening downwards, slow on his back.
+			rate *= std::clamp(0.35f + 0.9f * -out.z, 0.25f, 1.3f);
+			// Moving shakes it loose: a step, a thrust. From how hard the opening is thrown about.
+			const Vec3 speed = time > dt ? (opening - seepWas) * (1.0f / (std::max)(1e-4f, dt)) : Vec3{};
+			const float thrown = time > 2 * dt ? Length(speed - seepSpeed) / (std::max)(1e-4f, dt) : 0.0f;
+			seepWas = opening;
+			seepSpeed = speed;
+			seepShake = (std::max)(seepShake * std::exp(-dt * 3.0f), (std::min)(2.0f, thrown / 15.0f));
+			rate *= 1 + seepShake;
+			run.shaken = (std::max)(run.shaken, seepShake);
+		}
 		const int   pushes = static_cast<int>(set.seepPulses + 0.5f);
 		const float since = time - 2.0f, every = 4.0f, lasts = 0.5f;
 		if (const int k = static_cast<int>(std::floor(since / every)); since >= 0 && k < pushes && since - static_cast<float>(k) * every < lasts) {
@@ -365,11 +383,20 @@ namespace hs
 			}
 			rate += 0.5f * all * std::pow(weaker, static_cast<float>(k)) / sum / lasts;
 		}
+		// The last of it at his bottom only keeps the skin round the rim wet for a minute more.
+		if (AtBottom(set.kind) && seepLeft < 0.03f * all) {
+			ring = true;
+			rate = (std::min)(rate, 0.0005f * all);
+		}
 		float some = (std::min)(seepLeft, rate * dt);
 		seepLeft -= some;
 		// Part of it wets the skin around the opening and runs on from there; the rest hangs from it.
-		seepSkin += 0.5f * some;
-		some *= 0.5f;
+		// At his mouth all of it goes on to the skin: his chin stands out further than his lip, and a
+		// string hung from the lip went straight down through it. It runs over the lip and chin and
+		// drips from there.
+		const float onSkin = ring || set.kind == TestKind::kMouth ? 1.0f : 0.5f;
+		seepSkin += onSkin * some;
+		some *= 1 - onSkin;
 		for (std::size_t i = 0; i < places; ++i) {
 			auto& j = jets[i];
 			j.posBefore = j.pos;
@@ -377,8 +404,7 @@ namespace hs
 			j.dir = out;
 			Vec3 at = place.seepAt[i];
 			if (inside) {
-				// Inside him: three centimetres up the passage, or a centimetre and a half behind his lips.
-				at = set.kind == TestKind::kInMouth ? at - out * 0.015f : deep ? opening + Unit(within - opening, out * -1.0f) * (std::min)(0.03f, 0.8f * Length(within - opening)) : opening - out * 0.03f;
+				at = at - out * 0.015f;  // a centimetre and a half behind his lips
 			} else if (known) {
 				at = opening;  // the rim: liquid starts just outside it
 			} else if (const float hit = bodies.March(at + out * 0.05f, out * -1.0f, 0.09f); hit >= 0) {

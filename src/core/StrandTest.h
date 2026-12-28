@@ -94,6 +94,7 @@ namespace hs
 		float    onSkin = 0;       // share of it on skin at the end
 		float    onFloor = 0;      // share that reached the ground
 		float    removed = 0;      // share taken away because there were too many pieces
+		float    shaken = 0;       // the most that moving added to what runs out of him (1 = twice as fast)
 		int      merged = 0;
 		float    streaks = 0;      // share left behind in streaks
 		float    film = 0;         // share lying in a layer
@@ -181,6 +182,8 @@ namespace hs
 		Vec3             seepOn[3];     // where on his skin it comes out
 		std::size_t      seepTurn = 0;
 		std::vector<int> seepRim, seepPassage;  // triangles of his skin: around the opening, and of the passage behind it
+		Vec3             seepWas, seepSpeed;    // the opening of his bottom a frame ago, and how fast it moved
+		float            seepShake = 0;         // how much more runs out because he moves
 		float            seepSkin = 0;  // m3 that has come out and goes on to the skin around the opening
 		void             Seep(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
 		void FindOpening(const Vec3& a_guess);

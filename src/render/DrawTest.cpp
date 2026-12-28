@@ -7,6 +7,8 @@
 #include "core/Look.h"
 #include "core/StrandTest.h"
 #include "core/TubeMesh.h"
+
+#include <unordered_map>
 #include "game/BodyReader.h"
 #include "game/ChildCheck.h"
 #include "ui/Menu.h"
@@ -86,6 +88,7 @@ namespace hs::DrawTest
 		bool                                    g_lookFailed = false;
 		Ground                                  g_look;              // the heights found with rays; only this thread uses it
 		RE::NiAVObject*                         g_hungRoot = nullptr;  // his body when the mesh was hung up: only ever compared
+		bool                                    g_ownEyes = false;  // first person, with the mesh hung beside his body
 		bool                                    g_inner = false;  // the test in use starts inside him: his body is read with what is inside
 		std::uint64_t                           g_rays = 0, g_rayHits = 0, g_rayBodies = 0, g_rayNothing = 0;
 		std::array<std::uint64_t, 64>           g_rayLayers{};  // what the rays down stopped on, by the game's kind of thing
@@ -231,6 +234,10 @@ namespace hs::DrawTest
 
 		// What is under a place: the ground, a floor, a bed, a table. One ray straight down through the
 		// game's own collision world. Main thread. False when the ray could not be cast.
+		std::unordered_map<std::uint64_t, std::uint64_t> g_lookLater;  // places a ray could not get down to, and the frame to ask again
+		std::uint64_t                                    g_lookNow = 0;
+		std::uint64_t Spot(float a_x, float a_y) { return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(Ground::Number(a_x))) << 32) | static_cast<std::uint32_t>(Ground::Number(a_y)); }
+
 		// What a ray down may stop on: the world that stays where it is. Not people, nor what other mods
 		// hang around them to hit or be hit, nor loose things, nor the invisible ramps laid over stairs:
 		// liquid that came to lie on those hung in the air.
@@ -278,8 +285,11 @@ namespace hs::DrawTest
 
 		// Finds the heights liquid is about to need: under drops that are falling, and beside puddles.
 		// Main thread, while nothing else uses g_test.
-		void LookAtGround(RE::Actor* a_player, const TestPlace& a_place)
+		void LookAtGround(RE::Actor* a_player, const TestPlace& a_place, float a_size)
 		{
+			g_look.Wide(a_size);
+			g_test.ground.Wide(a_size);
+			++g_lookNow;
 			g_look.Centre(a_place.middle, a_place.floor);
 			auto* cell = a_player->GetParentCell();
 			auto* world = cell ? cell->GetbhkWorld() : nullptr;
@@ -290,10 +300,16 @@ namespace hs::DrawTest
 			int           left = kRays;
 			const auto look = [&](float a_x, float a_y) {
 				if (left > 0 && !g_look.Knows(a_x, a_y)) {
+					if (const auto it = g_lookLater.find(Spot(a_x, a_y)); it != g_lookLater.end() && it->second > g_lookNow) {
+						return;
+					}
 					float height = a_place.floor;
 					--left;
 					if (LookDown(world, a_x, a_y, a_place.floor, height)) {
 						g_look.Set(a_x, a_y, height);
+						g_test.ground.Set(a_x, a_y, height);
+					} else {
+						g_lookLater[Spot(a_x, a_y)] = g_lookNow + 60;  // something in the way all the way down: not asked again for a second
 					}
 				}
 			};
@@ -326,8 +342,13 @@ namespace hs::DrawTest
 					}
 				}
 			}
-			if (left < kRays) {
+			// Each height found went to both. All of them again only when the test's own has fewer: it was
+			// started again, or the two squares were not in the same place for a frame.
+			if (g_test.ground.known < g_look.known) {
 				g_test.ground.Take(g_look.firstX, g_look.firstY, g_look.Heights());
+			}
+			if (g_lookLater.size() > 20000) {
+				g_lookLater.clear();
 			}
 		}
 
@@ -592,6 +613,9 @@ namespace hs::DrawTest
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
 				line += std::format(", {} strings from skin, {} strings let go, squashed {} times", r.strung, r.parted, r.pressed);
+				if (AtBottom(r.kind)) {
+					line += std::format(", moving added up to {:.0f}% to what ran out", r.shaken * 100);
+				}
 				if (g_test.film.shown.stretched > 0) {
 					line += std::format(", {} stretched triangles of the layer left out just now", g_test.film.shown.stretched);
 				}
@@ -702,7 +726,7 @@ namespace hs::DrawTest
 				fresh = true;
 			}
 			bool other = false;
-			g_inner = a_set.test.kind == TestKind::kInBottom || a_set.test.kind == TestKind::kInMouth;
+			g_inner = a_set.test.kind == TestKind::kInMouth;  // only his mouth: what starts inside his bottom is carried as an amount
 			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other, a_set.partner)) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return now;
@@ -713,7 +737,7 @@ namespace hs::DrawTest
 				return now;
 			}
 			now.visible = true;
-			LookAtGround(player, now.place);
+			LookAtGround(player, now.place, a_set.groundSize);
 			g_test.slowMotion = a_set.speed;
 			if (other || fresh) {
 				// Another body: the liquid has to find its place on that before it can be drawn.
@@ -924,11 +948,11 @@ namespace hs::DrawTest
 			const auto& world = geom->world;
 			const auto  turn = world.rotate.Transpose();
 			const float shrink = 1.0f / world.scale;
-			const auto  up = turn * RE::NiPoint3{ 0.0f, 0.0f, 1.0f };
 			for (std::size_t k = 0; k < spots; ++k) {
 				const auto& s = shown.spots[k];
 				const auto  l = turn * (ToWorld(s.at) - world.translate) * shrink;
-				BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { up.x, up.y, up.z }, s.deep, s.dry);
+				const auto  n = turn * RE::NiPoint3{ s.normal.x, s.normal.y, s.normal.z };
+				BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, s.deep, s.dry);
 			}
 			const auto t0 = Clock::now();
 			const auto send = [&](auto* a_buffer, const void* a_from, std::size_t a_bytes) {
@@ -955,6 +979,20 @@ namespace hs::DrawTest
 		// A frame the liquid is late for: the layer and the streaks of the frame before are drawn again
 		// where his body is now, so they do not trail behind him. Strands and loose drops stay as they
 		// were for this one frame. Drawing thread, with g_lock held, while the work beside the game goes on.
+		// Held by his skin, or lying on it.
+		bool OnHim(const Thread& a_t)
+		{
+			if (a_t.Rooted(0) || a_t.Rooted(1)) {
+				return true;
+			}
+			for (const auto& touch : a_t.touch) {
+				if (touch.shape >= 0) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		// The strands on a late frame. They were built for where he was; he has moved on. An end held by
 		// skin goes with that skin, an end in the air stays where it was in the world, and what lies
 		// between is shared out along the strand. Drawing thread, with g_lock held.
@@ -1028,8 +1066,8 @@ namespace hs::DrawTest
 			HoldFace(g_lateBody->body, g_lateBones);
 			Bodies::Late(g_lateBody->body, g_lateBones);
 			double upload = 0;
-			WriteStreaks(a_set, true, context, upload, true);
-			WriteFilm(a_set, true, context, upload, true);
+			WriteStreaks(a_set, !g_ownEyes, context, upload, true);
+			WriteFilm(a_set, !g_ownEyes, context, upload, true);
 			WritePuddles(a_set, true, context, upload);
 			WriteTubesAgain(context);
 			++g_minute.again;
@@ -1116,6 +1154,12 @@ namespace hs::DrawTest
 			const bool visible = now.visible;
 			const auto t1 = Clock::now();
 
+			// In first person the game does not draw his body, and the mesh hangs beside it so that drops in
+			// the air and puddles stay. What lies on him or hangs from him must then not be drawn either:
+			// it showed as a ghost of him. (On a partner too, for now: they are one body to the liquid.)
+			auto*      camera_ = RE::PlayerCamera::GetSingleton();
+			const bool ownEyes = a_set.firstPerson && camera_ && camera_->IsInFirstPerson();
+			g_ownEyes = ownEyes;
 			std::uint32_t usedLong = 0, usedShort = 0;
 			if (visible) {
 				const auto& world = a_geom->world;
@@ -1141,6 +1185,9 @@ namespace hs::DrawTest
 				for (const auto& piece : g_test.pieces) {
 					if (!(piece.Segments() == 2 ? a_set.showDrops : a_set.showStrings)) {
 						continue;
+					}
+					if (ownEyes && OnHim(piece)) {
+						continue;  // on a body that is not drawn: it would hang in the air where the body is
 					}
 					const bool wantsLong = piece.Segments() > 6;
 					if ((wantsLong && usedLong < kLong.tubes) || (usedShort == kShort.tubes && usedLong < kLong.tubes)) {
@@ -1193,8 +1240,8 @@ namespace hs::DrawTest
 			g_test.film.Show();  // the work beside the game is done, and not yet started again
 			g_test.ground.Show();
 			Recolour(a_set.test.fluid, context);
-			WriteStreaks(a_set, visible, context, streakUpload);
-			WriteFilm(a_set, visible, context, streakUpload);
+			WriteStreaks(a_set, visible && !ownEyes, context, streakUpload);
+			WriteFilm(a_set, visible && !ownEyes, context, streakUpload);
 			WritePuddles(a_set, visible, context, streakUpload);
 			g_lateBody = visible && UsesBody(a_set.test.kind) && g_body && g_test.figure.body == &g_body->body ? g_body : nullptr;
 			const auto t2 = Clock::now();
@@ -1463,7 +1510,7 @@ namespace hs::DrawTest
 			SKSE::log::info("the test mesh has {} piece{} for the layer on skin, {} spots each", layers, layers == 1 ? "" : "s", Film::kSpots);
 
 			for (auto* shape : shapes) {
-				shape->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 600.0f };  // wide enough for a partner beside him
+				shape->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 1600.0f };  // wide enough for the biggest square of ground the puddles lie on
 				if (auto* prop = shape->GetGeometryRuntimeData().shaderProperty.get()) {
 					prop->fadeNode = root->AsFadeNode();
 				}

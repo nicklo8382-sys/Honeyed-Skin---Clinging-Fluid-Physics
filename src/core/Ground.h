@@ -13,18 +13,21 @@ namespace hs
 	class Ground
 	{
 	public:
-		static constexpr int   kWide = 160;      // cells along a side
+		int                    wide = 400;       // cells along a side: 16 m. See Wide
 		static constexpr float kCell = 0.04f;    // m
 		static constexpr float kUnknown = -1e9f;  // a height nobody has looked for yet
 
 		// Which cell a place is in, counted from the world's own zero.
 		static int Number(float a_along) { return static_cast<int>(std::floor(a_along / kCell)); }
 		// The first cell of a square with this place in its middle. It moves in steps, not all the time.
-		static void Square(float a_x, float a_y, int& a_firstX, int& a_firstY);
+		void Square(float a_x, float a_y, int& a_firstX, int& a_firstY) const;
+		// How big the square is, in metres across (6 to 30). The puddles are lost when it changes.
+		void Wide(float a_metres);
 
 		int   firstX = 0, firstY = 0;
 		float flat = 0;  // the height where no other is known
 		int   known = 0;  // cells with a height of their own
+		float dried = 0;  // m3 that has dried away
 		float landed = 0, missed = 0;  // m3 that came down on it, and that came down outside it or left with a cell
 
 		// Moves the square to be around this place, and the puddles with it. What leaves it is gone.
@@ -51,6 +54,7 @@ namespace hs
 		struct Spot
 		{
 			Vec3  at;
+			Vec3  normal{ 0, 0, 1 };  // which way its top faces
 			float deep = 0;  // m, as the layer on skin gives it: 0 at the rim
 			float dry = 0;
 		};
@@ -75,7 +79,7 @@ namespace hs
 		std::vector<float>         high, deep, age;
 		std::vector<std::uint32_t> wet, number;
 		std::vector<float>         moved, cover, smooth;
-		std::vector<std::uint32_t> near_, fine;
+		std::vector<std::uint32_t> near_, fine, fineUsed;
 		float                      holds = 0.002f;  // m: how deep the liquid in use stands by itself
 		std::uint64_t              mark = 0;
 		bool                       fresh = false;  // prepared since Show
@@ -84,5 +88,7 @@ namespace hs
 		// Nothing within reach below: a gap, a drop. What comes down there is gone.
 		bool  Pit(std::size_t a_cell) const { return Height(a_cell) < flat - 1.5f; }
 		void  Size();
+		void  ClearDrawn();
+		std::size_t Cell(int a_x, int a_y) const { return static_cast<std::size_t>(a_y) * static_cast<std::size_t>(wide) + static_cast<std::size_t>(a_x); }
 	};
 }

@@ -17,6 +17,7 @@ namespace hs::Menu
 		float        shine = 7.0f;       // strength of highlights
 		float        sharpness = 70.0f;  // size of highlights: higher is smaller and wetter
 		float        reflection = 1.0f;
+		float        groundSize = 16.0f;  // metres across: the square of ground around him that puddles can lie on
 		float        puddleReflection = 0.15f;  // puddles face the sky, so the same strength shows all of it
 		bool         showStrings = true, showLayer = true, showDrops = true;  // to tell which of them draws something. Not kept
 		bool         firstPerson = true;  // the liquid stays drawn when the game hides his body for first person
