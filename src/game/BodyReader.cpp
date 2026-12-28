@@ -42,6 +42,17 @@ namespace hs::BodyReader
 		}
 
 		// Skin and clothes that can be seen. Not hair, painted-on layers or hidden helper shapes.
+		bool g_inner = false;
+
+		// 1 the rim of his bottom, 2 the passage behind it, 3 the lining of his mouth, 0 none of them.
+		std::uint8_t Inside(const std::string& a_lower)
+		{
+			if (a_lower.find("anus") != std::string::npos) {
+				return a_lower.find("rim") != std::string::npos ? 1 : 2;
+			}
+			return a_lower.find("maw") != std::string::npos ? 3 : 0;
+		}
+
 		bool Counts(RE::BSGeometry* a_geom, const RE::BSGeometry* a_ours)
 		{
 			if (a_geom == a_ours || a_geom->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
@@ -66,10 +77,14 @@ namespace hs::BodyReader
 			if (name == "strand") {
 				return false;  // liquid of another mod
 			}
-			for (const char* word : { "ovl", "collision", "virtual", "hdt", "hair", "brow", "lash", "teeth", "tongue", "maw", "sheen", "fluid", "anus" }) {
+			for (const char* word : { "ovl", "collision", "virtual", "hdt", "hair", "brow", "lash", "teeth", "tongue", "sheen", "fluid" }) {
 				if (name.find(word) != std::string::npos) {
 					return false;
 				}
+			}
+			// What is inside him: only for the tests that start there.
+			if (Inside(name) != 0 && !g_inner) {
+				return false;
 			}
 			for (const RE::NiAVObject* up = a_geom->parent; up; up = up->parent) {
 				if (up->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
@@ -313,6 +328,12 @@ namespace hs::BodyReader
 			if (mesh.tris.empty()) {
 				return;
 			}
+			mesh.inner = Inside(Lower(from.name.c_str()));
+			if (auto* prop = netimmerse_cast<RE::BSLightingShaderProperty*>(a_geom->GetGeometryRuntimeData().shaderProperty.get()); prop && prop->material) {
+				using Feature = RE::BSShaderMaterial::Feature;
+				const auto feature = prop->material->GetFeature();
+				mesh.worn = mesh.inner == 0 && feature != Feature::kFaceGen && feature != Feature::kFaceGenRGBTint && feature != Feature::kEye;
+			}
 			mesh.id = std::hash<std::string>{}(from.name) ^ (static_cast<std::uint64_t>(vertexCount) << 40) ^ (a_id * 0x9E3779B97F4A7C15ull);
 			if (!moving.empty()) {
 				Ready::Face face;
@@ -431,6 +452,14 @@ namespace hs::BodyReader
 
 	void Forget() { g_forget = true; }
 
+	void Inner(bool a_on)
+	{
+		if (g_inner != a_on) {
+			g_inner = a_on;
+			g_forget = true;
+		}
+	}
+
 	std::shared_ptr<Ready> Latest()
 	{
 		const std::scoped_lock lock(g_lock);
@@ -509,6 +538,22 @@ namespace hs::BodyReader
 			names += std::format("{}{}{} ({})", names.empty() ? "" : ", ", f.nth ? std::format("[person {}] ", f.nth + 1) : "", f.geom->name.c_str() ? f.geom->name.c_str() : "?", f.geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount);
 		}
 		SKSE::log::info("body: reading {}", names);
+		// The bones of each head, by name: the tests at his mouth look for those of his lips.
+		for (const auto& f : found) {
+			if (Lower(f.geom->name.c_str()).find("head") == std::string::npos) {
+				continue;
+			}
+			auto*       skin = f.geom->GetGeometryRuntimeData().skinInstance.get();
+			const auto  count = skin->skinData->GetBoneCount();
+			std::string list;
+			int         none = 0;
+			for (std::uint32_t b = 0; b < count && b < 80; ++b) {
+				auto* node = skin->bones[b];
+				none += node ? 0 : 1;
+				list += std::format("{}{}", list.empty() ? "" : ", ", !node ? "(none)" : node->name.c_str() ? node->name.c_str() : "(no name)");
+			}
+			SKSE::log::info("body: {} has {} bones, {} of them not there: {}", f.geom->name.c_str() ? f.geom->name.c_str() : "?", count, none, list);
+		}
 
 		auto gathered = std::make_shared<Gathered>();
 		for (const auto& f : found) {

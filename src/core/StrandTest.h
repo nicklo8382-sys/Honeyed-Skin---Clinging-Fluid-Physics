@@ -26,6 +26,8 @@ namespace hs
 		kStress,  // up to a hundred jets at once, from all sides
 		kBottom,  // runs out of his bottom: an amount inside, an opening, clenches
 		kMouth,   // runs out of his mouth the same way
+		kInBottom,  // the same, but it starts inside him: in the passage behind the rim
+		kInMouth,   // and behind his lips
 		kTotal
 	};
 
@@ -109,6 +111,8 @@ namespace hs
 	};
 
 	bool  UsesBody(TestKind a_kind);
+	inline bool Seeps(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kMouth || a_kind == TestKind::kInBottom || a_kind == TestKind::kInMouth; }
+	inline bool AtBottom(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kInBottom; }
 	float RunLength(const TestSettings& a_set);
 
 	struct StrandTest
@@ -146,6 +150,11 @@ namespace hs
 		// The body was read again: liquid stays where the same skin is still there.
 		void NewBody(const Body& a_from, const Body& a_to);
 
+		// The tests at his bottom: the body the opening was found on, and how. 0 nothing, 1 the edge of a
+		// hole in his skin, 2 the rim itself, 3 and the passage behind it. For the log.
+		const Body* seepBody = nullptr;
+		int         seepFound = 0;
+
 	private:
 		struct Jet
 		{
@@ -171,8 +180,10 @@ namespace hs
 		float            seepLeft = 0;  // m3 still inside
 		Vec3             seepOn[3];     // where on his skin it comes out
 		std::size_t      seepTurn = 0;
+		std::vector<int> seepRim, seepPassage;  // triangles of his skin: around the opening, and of the passage behind it
 		float            seepSkin = 0;  // m3 that has come out and goes on to the skin around the opening
 		void             Seep(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
+		void FindOpening(const Vec3& a_guess);
 		TestPlace        placeBefore;  // of the last update
 		Vec3             points[2];  // where the points were last time, to know how fast they move
 		Vec3             handBefore, handSpeed, handStart;

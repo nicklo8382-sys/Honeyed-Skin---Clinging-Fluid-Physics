@@ -73,11 +73,21 @@ namespace hs::DrawTest
 		std::shared_ptr<BodyReader::Ready>      g_lateBody;     // null: nothing to draw again
 		std::vector<BonePose>                   g_lateBones;
 		std::vector<std::vector<Trails::Held>>  g_lateStreaks;
+		struct LateTube  // a strand as it was drawn: the skin each held end hangs from, and where that was
+		{
+			int  tri[2] = { -1, -1 };
+			Pose then[2];
+		};
+		std::vector<LateTube>                   g_lateTubes;  // one for each tube of the mesh, long ones first
+		std::vector<Vertex>                     g_lateVerts;
+		RE::NiTransform                         g_tubeWorld;  // where the mesh was when the strands were last built
 		bool                                    g_swapping = false;  // the work beside the game is moving the liquid to another body
 		std::uint32_t                           g_lookKey = 0;       // the colours the pictures were last made for
 		bool                                    g_lookFailed = false;
 		Ground                                  g_look;              // the heights found with rays; only this thread uses it
-		std::uint64_t                           g_rays = 0, g_rayHits = 0, g_rayBodies = 0;
+		RE::NiAVObject*                         g_hungRoot = nullptr;  // his body when the mesh was hung up: only ever compared
+		bool                                    g_inner = false;  // the test in use starts inside him: his body is read with what is inside
+		std::uint64_t                           g_rays = 0, g_rayHits = 0, g_rayBodies = 0, g_rayNothing = 0;
 		std::size_t                             g_lookTurn = 0;
 		std::uint64_t                           g_puddleMark = 0;
 		std::uint32_t                           g_puddleShown = Film::kTriangles * 3;
@@ -232,12 +242,16 @@ namespace hs::DrawTest
 			++g_rays;
 			a_height = a_flat;
 			if (!pick.rayOutput.HasHit() || !(pick.rayOutput.hitFraction < 1.0f)) {
-				return true;  // nothing there: as if it were level ground
+				// Nothing for two metres down: a drop, a gap between planks. Liquid falls out of sight
+				// there and no puddle hangs in the air at the height of his feet.
+				++g_rayNothing;
+				a_height = a_flat - 2.0f;
+				return true;
 			}
 			const auto layer = pick.rayOutput.rootCollidable->GetCollisionLayer();
 			if (layer == RE::COL_LAYER::kBiped || layer == RE::COL_LAYER::kCharController || layer == RE::COL_LAYER::kDeadBip || layer == RE::COL_LAYER::kBipedNoCC) {
-				++g_rayBodies;  // someone stands there: the ground under them is taken as level
-				return true;
+				++g_rayBodies;  // someone stands there: not known yet. Asked again once they have moved
+				return false;
 			}
 			++g_rayHits;
 			a_height = a_flat + 1.4f - 3.4f * pick.rayOutput.hitFraction;
@@ -254,7 +268,8 @@ namespace hs::DrawTest
 			if (!world) {
 				return;
 			}
-			int        left = 96;  // rays a frame
+			constexpr int kRays = 192;  // a frame
+			int           left = kRays;
 			const auto look = [&](float a_x, float a_y) {
 				if (left > 0 && !g_look.Knows(a_x, a_y)) {
 					float height = a_place.floor;
@@ -281,17 +296,19 @@ namespace hs::DrawTest
 						look(low.x + static_cast<float>(k % 3 - 1) * Ground::kCell, low.y + static_cast<float>(k / 3 - 1) * Ground::kCell);
 					}
 				}
-				for (int k = 0; k < 64 && left > 0; ++k) {
+				// Two cells out from every puddle: it only spreads on to ground that is known, so what is
+				// known has to stay ahead of it, or its edge follows the squares of what was looked at.
+				for (int k = 0; k < 96 && left > 0; ++k) {
 					float x = 0, y = 0;
 					if (g_test.ground.WetPlace(g_lookTurn++, x, y) == 0) {
 						break;
 					}
-					for (int side = 0; side < 4; ++side) {
-						look(x + (side == 0 ? -1.0f : side == 1 ? 1.0f : 0.0f) * Ground::kCell, y + (side == 2 ? -1.0f : side == 3 ? 1.0f : 0.0f) * Ground::kCell);
+					for (int side = 0; side < 25; ++side) {
+						look(x + static_cast<float>(side % 5 - 2) * Ground::kCell, y + static_cast<float>(side / 5 - 2) * Ground::kCell);
 					}
 				}
 			}
-			if (left < 96) {
+			if (left < kRays) {
 				g_test.ground.Take(g_look.firstX, g_look.firstY, g_look.Heights());
 			}
 		}
@@ -337,6 +354,7 @@ namespace hs::DrawTest
 				FindPartner(player, a_partner, again);
 			}
 			People(a_root);
+			BodyReader::Inner(g_inner);
 			BodyReader::Check(g_who, g_geom.load());
 			if (g_next) {
 				if (g_test.figure.body == &g_next->body) {  // the last update has moved the liquid over
@@ -464,7 +482,7 @@ namespace hs::DrawTest
 					return bone(a_name);
 				};
 				const float size = a_root->world.scale;
-				if (a_set.test.kind == TestKind::kBottom) {
+				if (AtBottom(a_set.test.kind)) {
 					const auto   pelvis = at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 });
 					RE::NiPoint3 ring{};
 					int          found = 0;
@@ -483,33 +501,34 @@ namespace hs::DrawTest
 					static int said = -1;
 					if (said != found) {
 						said = found;
-						SKSE::log::info("runs out of his bottom: {} of the 4 bones around it found{}", found, found ? "" : ", so the place is a guess from his pelvis");
+						SKSE::log::info("his bottom: {} of the 4 bones around it found{}. The opening itself is looked for on his skin from there", found, found ? "" : ", so the place is a guess from his pelvis");
 					}
-				} else if (a_set.test.kind == TestKind::kMouth) {
-					RE::NiPoint3 looks = front, up{ 0, 0, 1 };
+				} else if (a_set.test.kind == TestKind::kMouth || a_set.test.kind == TestKind::kInMouth) {
+					RE::NiPoint3 looks = front, up{ 0, 0, 1 }, side{ 1, 0, 0 };
 					float        headSize = size;
 					if (auto* node = bone("NPC Head [Head]")) {
 						const auto& r = node->world.rotate.entry;
 						looks = { r[0][1], r[1][1], r[2][1] };
 						up = { r[0][2], r[1][2], r[2][2] };
+						side = { r[0][0], r[1][0], r[2][0] };
 						headSize = node->world.scale;
 					}
 					auto* middle = find("Bottom Lip Center");
 					auto* left = find("Corner Lip Left");
 					auto* right = find("Corner Lip Right");
-					const auto guess = head + (looks * 8.6f - up * 3.2f) * headSize;
+					// Without them: where they are on a human head, measured from the bone of the head. Between
+					// the lips in the middle, and the two corners.
+					const auto guess = head + (looks * 9.9f - up * 1.5f) * headSize;
+					const auto corner = head + (looks * 8.65f - up * 1.34f) * headSize;
 					p.seepAt[0] = FromWorld(middle ? middle->world.translate : guess);
-					p.seeps = 1;
-					if (left && right) {
-						p.seepAt[1] = FromWorld(left->world.translate);
-						p.seepAt[2] = FromWorld(right->world.translate);
-						p.seeps = 3;
-					}
+					p.seepAt[1] = FromWorld(left ? left->world.translate : corner - side * (1.77f * headSize));
+					p.seepAt[2] = FromWorld(right ? right->world.translate : corner + side * (1.77f * headSize));
+					p.seeps = 3;
 					p.seepOut = { looks.x, looks.y, looks.z };
 					static int said = -1;
 					if (const int found = (middle != nullptr) + (left != nullptr) + (right != nullptr); said != found) {
 						said = found;
-						SKSE::log::info("runs out of his mouth: {} of the 3 lip bones found{}", found, middle ? "" : ", so the middle is a guess from his head");
+						SKSE::log::info("his mouth: {} of the 3 lip bones found{}", found, found == 3 ? "" : ", so the rest is measured from the bone of his head");
 					}
 				}
 			}
@@ -557,8 +576,12 @@ namespace hs::DrawTest
 					line += std::format(", {} stretched triangles of the layer left out just now", g_test.film.shown.stretched);
 				}
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
-				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} hit the world, {} hit a body)",
-					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies);
+				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} hit the world, {} hit a body, {} found nothing below)",
+					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
+				if (g_test.ground.Wet() > 0) {
+					line += std::format(", puddles now on {} cells from {:.0f} cm below his feet to {:.0f} cm above, {} squares left out at a step, {} corners with a height borrowed from beside",
+						g_test.ground.Wet(), (g_test.ground.flat - g_test.ground.lowest) * 100, (g_test.ground.highest - g_test.ground.flat) * 100, g_test.ground.cut, g_test.ground.lent);
+				}
 				g_test.ground.landed = g_test.ground.missed = 0;
 				if (r.swapStreaks > 1e-9f || r.swapLayer > 1e-9f) {
 					line += std::format(", on a change of clothes {:.3f} ml of streaks and {:.3f} ml of the layer went missing", r.swapStreaks * 1e6f, r.swapLayer * 1e6f);
@@ -614,6 +637,18 @@ namespace hs::DrawTest
 					Report(a_set);
 				}
 				g_event = StrandTest::kNothing;
+				// Where the tests at his bottom start, said once for each body.
+				static const Body* said = nullptr;
+				if (AtBottom(a_set.test.kind) && g_test.seepBody && g_test.seepBody != said) {
+					said = g_test.seepBody;
+					static constexpr const char* how[] = { "nothing found on his skin, so it starts at a guess from the bones", "at the edge of the hole in his skin (the rim's outer edge)",
+						"at the rim itself", "at the rim itself, and the passage behind it is part of him" };
+					int parts[4] = {};
+					for (const auto& p : g_test.seepBody->points) {
+						++parts[p.inner & 3];
+					}
+					SKSE::log::info("his bottom: {}. Points read of the rim {}, of the passage {}, of the lining of his mouth {}", how[std::clamp(g_test.seepFound, 0, 3)], parts[1], parts[2], parts[3]);
+				}
 			};
 			if (std::exchange(g_ahead, false)) {
 				g_minute.besideUs += g_besideUs;
@@ -641,6 +676,7 @@ namespace hs::DrawTest
 				fresh = true;
 			}
 			bool other = false;
+			g_inner = a_set.test.kind == TestKind::kInBottom || a_set.test.kind == TestKind::kInMouth;
 			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other, a_set.partner)) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return now;
@@ -681,7 +717,7 @@ namespace hs::DrawTest
 		}
 
 		// The surface settings, straight from the menu. The material is only ever used by us.
-		void SetSurface(RE::BSGeometry* a_geom, const Menu::Settings& a_set)
+		void SetSurface(RE::BSGeometry* a_geom, const Menu::Settings& a_set, float a_reflection = -1.0f)
 		{
 			auto* prop = a_geom->GetGeometryRuntimeData().shaderProperty.get();
 			auto* material = prop ? prop->material : nullptr;
@@ -691,7 +727,7 @@ namespace hs::DrawTest
 			auto* env = static_cast<RE::BSLightingShaderMaterialEnvmap*>(material);
 			env->specularColorScale = a_set.shine;
 			env->specularPower = a_set.sharpness;
-			env->envMapScale = a_set.reflection;
+			env->envMapScale = a_reflection >= 0 ? a_reflection : a_set.reflection;
 		}
 
 		// Where a triangle of his skin is now. a_late: the liquid is still being worked out beside the game,
@@ -858,7 +894,7 @@ namespace hs::DrawTest
 			if (corners == 0 && g_puddleShown == 0) {
 				return;
 			}
-			SetSurface(geom, a_set);
+			SetSurface(geom, a_set, a_set.puddleReflection);
 			const auto& world = geom->world;
 			const auto  turn = world.rotate.Transpose();
 			const float shrink = 1.0f / world.scale;
@@ -893,6 +929,57 @@ namespace hs::DrawTest
 		// A frame the liquid is late for: the layer and the streaks of the frame before are drawn again
 		// where his body is now, so they do not trail behind him. Strands and loose drops stay as they
 		// were for this one frame. Drawing thread, with g_lock held, while the work beside the game goes on.
+		// The strands on a late frame. They were built for where he was; he has moved on. An end held by
+		// skin goes with that skin, an end in the air stays where it was in the world, and what lies
+		// between is shared out along the strand. Drawing thread, with g_lock held.
+		void WriteTubesAgain(REX::W32::ID3D11DeviceContext* a_context)
+		{
+			auto* geom = g_geom.load();
+			auto* tri = geom ? geom->GetGeometryRuntimeData().rendererData : nullptr;
+			if (!tri || !tri->vertexBuffer || g_lateTubes.size() != kLong.tubes + kShort.tubes || g_verts.size() < kVerts || g_shownLong + g_shownShort == 0) {
+				return;
+			}
+			g_lateVerts.resize(g_verts.size());
+			const auto  then = g_tubeWorld;
+			const auto& world = geom->world;
+			const auto  turn = world.rotate.Transpose();
+			const float shrink = 1.0f / world.scale;
+			const auto  tubes = static_cast<int>(g_shownLong + g_shownShort);
+			Jobs::RunAside(tubes, [&](int a_index) {
+				const bool          isLong = static_cast<std::uint32_t>(a_index) < g_shownLong;
+				const auto&         kind = isLong ? kLong : kShort;
+				const std::uint32_t nth = isLong ? static_cast<std::uint32_t>(a_index) : static_cast<std::uint32_t>(a_index) - g_shownLong;
+				const std::uint32_t first = isLong ? nth * kLong.TubeVerts() : kLong.Verts() + nth * kShort.TubeVerts();
+				const auto&         late = g_lateTubes[isLong ? nth : kLong.tubes + nth];
+				Pose                nowAt[2];
+				bool                has[2];
+				for (int e = 0; e < 2; ++e) {
+					has[e] = late.tri[e] >= 0 && Bodies::LatePlaced(g_lateBody->body, g_test.figure.rest, late.tri[e], nowAt[e]);
+				}
+				for (std::uint32_t v = 0; v < kind.TubeVerts(); ++v) {
+					Vertex     out = g_verts[first + v];
+					const auto was = then.rotate * (RE::NiPoint3{ out.pos[0], out.pos[1], out.pos[2] } * then.scale) + then.translate;
+					const Vec3  p = FromWorld(was);
+					const float along = static_cast<float>(v / kind.RingVerts()) / static_cast<float>(kind.rings - 1);
+					const Vec3  a = has[0] ? nowAt[0].ToWorld(late.then[0].ToLocal(p)) : p, b = has[1] ? nowAt[1].ToWorld(late.then[1].ToLocal(p)) : p;
+					const auto  l = turn * (ToWorld(a * (1 - along) + b * along) - world.translate) * shrink;
+					out.pos[0] = l.x;
+					out.pos[1] = l.y;
+					out.pos[2] = l.z;
+					g_lateVerts[first + v] = out;
+				}
+			});
+			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
+				if (a_count > 0) {
+					constexpr auto            size = static_cast<std::uint32_t>(sizeof(Vertex));
+					const REX::W32::D3D11_BOX box{ a_first * size, 0, 0, (a_first + a_count) * size, 1, 1 };
+					a_context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(tri->vertexBuffer), 0, &box, g_lateVerts.data() + a_first, 0, 0);
+				}
+			};
+			send(0, g_shownLong * kLong.TubeVerts());
+			send(kLong.Verts(), g_shownShort * kShort.TubeVerts());
+		}
+
 		void DrawAgain(const Menu::Settings& a_set)
 		{
 			auto* context = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().context;
@@ -918,6 +1005,7 @@ namespace hs::DrawTest
 			WriteStreaks(a_set, true, context, upload, true);
 			WriteFilm(a_set, true, context, upload, true);
 			WritePuddles(a_set, true, context, upload);
+			WriteTubesAgain(context);
 			++g_minute.again;
 		}
 
@@ -1018,7 +1106,10 @@ namespace hs::DrawTest
 					const Thread*   piece;
 					const TubeKind* kind;
 					Vertex*         out;
+					std::uint32_t   slot;
 				};
+				g_lateTubes.resize(kLong.tubes + kShort.tubes);
+				g_tubeWorld = world;
 				static std::vector<Job> jobs;
 				jobs.clear();
 				for (const auto& piece : g_test.pieces) {
@@ -1027,9 +1118,11 @@ namespace hs::DrawTest
 					}
 					const bool wantsLong = piece.Segments() > 6;
 					if ((wantsLong && usedLong < kLong.tubes) || (usedShort == kShort.tubes && usedLong < kLong.tubes)) {
-						jobs.push_back({ &piece, &kLong, g_verts.data() + usedLong++ * kLong.TubeVerts() });
+						jobs.push_back({ &piece, &kLong, g_verts.data() + usedLong * kLong.TubeVerts(), usedLong });
+						++usedLong;
 					} else if (usedShort < kShort.tubes) {
-						jobs.push_back({ &piece, &kShort, g_verts.data() + kLong.Verts() + usedShort++ * kShort.TubeVerts() });
+						jobs.push_back({ &piece, &kShort, g_verts.data() + kLong.Verts() + usedShort * kShort.TubeVerts(), kLong.tubes + usedShort });
+						++usedShort;
 					}
 				}
 				Jobs::Run(static_cast<int>(jobs.size()), [&](int a_index) {
@@ -1037,6 +1130,14 @@ namespace hs::DrawTest
 					static thread_local std::vector<float> radii, solid;
 					const auto&                            job = jobs[static_cast<std::size_t>(a_index)];
 					points.clear();
+					// For a late frame: the skin its held ends hang from, as it lies now.
+					auto& late = g_lateTubes[job.slot];
+					for (int e = 0; e < 2; ++e) {
+						late.tri[e] = UsesBody(a_set.test.kind) && job.piece->Rooted(e) ? job.piece->root[e].tri : -1;
+						if (late.tri[e] >= 0) {
+							late.then[e] = g_test.Skin().Placed(late.tri[e]);
+						}
+					}
 					g_test.Shown(*job.piece, now.place, at, press);
 					for (const auto& p : at) {
 						const auto l = turn * (ToWorld(p) - world.translate) * shrink;
@@ -1230,6 +1331,36 @@ namespace hs::DrawTest
 		}
 
 		// Takes any tube of ours off him. A save load usually keeps his skeleton, and everything on it.
+		// What the mesh hangs on. His own body is not drawn in first person, and all of the liquid went with
+		// it: drops in the air and puddles too. Hung beside his body instead, on what his body hangs on, it
+		// stays drawn; it is then moved along with him every frame (see Follow).
+		RE::NiNode* Wanted(RE::NiAVObject* a_root, RE::NiNode* a_body)
+		{
+			return Menu::Get().firstPerson && a_root->parent ? a_root->parent : a_body;
+		}
+
+		// Once a frame, before anything of ours is written: beside his body, the mesh has to be put where he is.
+		void Follow()
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* root = player ? player->Get3D(false) : nullptr;
+			if (!root || !g_node || !g_node->parent || root != g_hungRoot || g_node->parent == root) {
+				return;
+			}
+			g_node->local = root->local;
+			RE::NiUpdateData data{};
+			g_node->Update(data);
+			// What the game does to his body in first person, said once: for the next step if nothing shows.
+			static int said = -1;
+			auto*      camera = RE::PlayerCamera::GetSingleton();
+			if (const int first = camera && camera->IsInFirstPerson() ? 1 : 0; first != said) {
+				said = first;
+				auto* fade = root->AsFadeNode();
+				SKSE::log::info("first person {}: his body is {}, its fade {:.2f}, its flags {:08X}; the liquid hangs beside it", first ? "on" : "off", root->GetAppCulled() ? "hidden" : "not hidden",
+					fade ? fade->GetRuntimeData().currentFade : -1.0f, static_cast<std::uint32_t>(root->GetFlags().underlying()));
+			}
+		}
+
 		void RemoveOld(RE::NiNode* a_root)
 		{
 			std::vector<RE::NiPointer<RE::NiAVObject>> old;
@@ -1284,6 +1415,9 @@ namespace hs::DrawTest
 			const int layers = static_cast<int>(shapes.size()) - 2;
 
 			RemoveOld(parent);
+			if (g_node && g_node->parent) {
+				g_node->parent->DetachChild(g_node.get());  // it may hang beside him, see Wanted
+			}
 			g_geom = nullptr;
 			g_streaks = nullptr;
 			g_filmPieces = 0;
@@ -1308,7 +1442,12 @@ namespace hs::DrawTest
 					prop->fadeNode = root->AsFadeNode();
 				}
 			}
-			parent->AttachChild(node, true);
+			auto* wanted = Wanted(root, parent);
+			if (wanted != parent) {
+				node->local = root->local;
+			}
+			wanted->AttachChild(node, true);
+			g_hungRoot = root;
 			RE::NiUpdateData data{};
 			node->Update(data);
 
@@ -1343,17 +1482,6 @@ namespace hs::DrawTest
 			g_streaks = shapes[1];
 			g_geom = geom;
 			SKSE::log::info("test strand attached to the player (from {}, thread {}, time {})", a_from, ThreadId(), ++g_attaches);
-		}
-
-		// Looks for our own tube among his children, rather than trusting what we remember.
-		bool IsOnHim(RE::NiNode* a_root)
-		{
-			for (auto& child : a_root->GetChildren()) {
-				if (child && child.get() == g_node.get()) {
-					return true;
-				}
-			}
-			return false;
 		}
 
 		bool IsLayer(const RE::BSGeometry* a_geometry)
@@ -1408,12 +1536,22 @@ namespace hs::DrawTest
 				return;
 			}
 			const bool loaded = g_justLoaded.exchange(false);
-			if (g_geom.load() && IsOnHim(parent)) {
+			auto*      wanted = Wanted(root, parent);
+			if (g_geom.load() && g_node && g_node->parent && g_node->parent != wanted && root == g_hungRoot) {
+				// The setting was changed, or he was moved to another part of the world: hung up again.
+				if (wanted == parent) {
+					g_node->local = RE::NiTransform{};
+				}
+				wanted->AttachChild(g_node.get(), true);
+				SKSE::log::info("the liquid's mesh now hangs {}", wanted == parent ? "on his body" : "beside his body, so that it stays drawn in first person");
+			}
+			if (g_geom.load() && g_node && g_node->parent == wanted && root == g_hungRoot) {
 				if (loaded) {
 					SKSE::log::info("the strand is still on the player after the load: kept, not attached again");
 					g_sinceAttach = 0;
 				}
 				People(root);  // the same people as PlaceBody reads, or the two would keep reading him anew in turn
+				BodyReader::Inner(g_inner);
 				BodyReader::Check(g_who, g_geom.load());
 				return;
 			}
@@ -1437,6 +1575,7 @@ namespace hs::DrawTest
 			g_pausedNow = loading || (ui->GameIsPaused() && !Menu::PageOpen());  // our own menu page keeps it moving
 			if (!g_pausedNow) {
 				if (auto* geom = g_geom.load()) {
+					Follow();
 					Write(geom, Menu::Get(), static_cast<float>((std::min)(step, 0.1)));
 				}
 			}

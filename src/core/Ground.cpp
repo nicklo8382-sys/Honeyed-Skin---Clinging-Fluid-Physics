@@ -9,8 +9,9 @@ namespace hs
 	{
 		constexpr int   kStep = 16;        // cells the square moves at a time
 		constexpr float kRim = 0.0001f;    // m: thinner than this a cell is dry
-		constexpr float kLift = 0.004f;    // m above what it lies on, so that it does not flicker in it
-		constexpr float kFar = 0.03f;      // m: cells further apart in height than this are not one surface
+		constexpr float kLift = 0.003f;    // m above what it lies on, so that it does not flicker in it
+		constexpr float kFar = 0.10f;      // m: cells further apart in height than this are not one surface. Less is a
+		                                   // slope or rough ground, and the puddle lies over it
 		constexpr std::size_t kMost = 30000;  // corners one piece of the mesh can draw
 
 		std::size_t Cell(int x, int y) { return static_cast<std::size_t>(y) * Ground::kWide + static_cast<std::size_t>(x); }
@@ -142,6 +143,10 @@ namespace hs
 			missed += (std::max)(0.0f, volume);
 			return;  // outside the square: it is gone, as all of it was before there was a ground
 		}
+		if (Pit(Cell(cx, cy))) {
+			missed += volume;  // nothing there to land on: it falls out of sight
+			return;
+		}
 		landed += volume;
 		// It lands as a round splash, wide enough to lie about as deep as it holds itself up, and only
 		// on cells that are one surface with where it came down.
@@ -153,7 +158,11 @@ namespace hs
 			const int   qx = cx + k % 5 - 2, qy = cy + k / 5 - 2;
 			const float dx = (static_cast<float>(qx + firstX) + 0.5f) * kCell - x, dy = (static_cast<float>(qy + firstY) + 0.5f) * kCell - y;
 			const float far_ = std::sqrt(dx * dx + dy * dy);
-			weights[k] = std::abs(Height(Cell(qx, qy)) - here) > 0.02f ? 0.0f : (std::max)(0.0f, 1 - far_ / (wide + 0.5f * kCell));
+			// A cell nobody has looked at yet is taken to be like this one: or the splash has the shape of
+			// what was looked at.
+			const auto  q = Cell(qx, qy);
+			const bool  one = high.empty() || high[q] <= 0.5f * kUnknown || std::abs(high[q] - here) <= 0.05f;
+			weights[k] = !one ? 0.0f : (std::max)(0.0f, 1 - far_ / (wide + 0.5f * kCell));
 			sum += weights[k];
 		}
 		if (sum <= 0) {
@@ -208,6 +217,10 @@ namespace hs
 				}
 				left -= goes;
 				moved[i] -= goes;
+				if (Pit(j)) {
+					missed += goes * kCell * kCell;  // over an edge with nothing below
+					continue;
+				}
 				moved[j] += goes;
 			}
 		}
@@ -252,6 +265,9 @@ namespace hs
 		corners.clear();
 		fresh = true;
 		mark = 1469598103934665603ull;
+		cut = lent = 0;
+		lowest = 1e9f;
+		highest = -1e9f;
 		if (wet.empty()) {
 			return;
 		}
@@ -290,7 +306,10 @@ namespace hs
 				number[i] = static_cast<std::uint32_t>(spots.size());
 				const int cx = static_cast<int>(i % kWide), cy = static_cast<int>(i / kWide);
 				Spot      s;
-				s.at = { (static_cast<float>(cx + firstX) + 0.5f) * kCell, (static_cast<float>(cy + firstY) + 0.5f) * kCell, height(i, beside) + kLift + (std::min)(deep[i], 0.004f) };
+				s.at = { (static_cast<float>(cx + firstX) + 0.5f) * kCell, (static_cast<float>(cy + firstY) + 0.5f) * kCell, height(i, beside) + kLift + (std::min)(deep[i], 0.002f) };
+				lent += high[i] > 0.5f * kUnknown ? 0 : 1;
+				lowest = (std::min)(lowest, s.at.z);
+				highest = (std::max)(highest, s.at.z);
 				// The layer's picture shows liquid from a third of the way across: twice the smoothed
 				// cover puts the rim where the cover is a quarter.
 				s.deep = 0.001f * std::clamp(2.0f * smooth[i], 0.0f, 1.0f);
@@ -330,9 +349,10 @@ namespace hs
 			for (const auto i : q) {
 				low = (std::min)(low, height(i, beside));
 				tall = (std::max)(tall, height(i, beside));
-				listed = listed && number[i] != 0xFFFFFFFF;
+				listed = listed && number[i] != 0xFFFFFFFF && !Pit(i);  // nor a rim hanging down a gap
 			}
 			if (!listed || tall - low > kFar) {
+				cut += listed ? 1 : 0;
 				continue;
 			}
 			std::uint32_t c[4];

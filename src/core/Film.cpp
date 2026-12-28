@@ -14,6 +14,8 @@ namespace hs
 	namespace
 	{
 		constexpr float kFinest = 0.0045f;  // m: sides of the skin longer than this are cut in two
+		constexpr float kWorn = 0.008f;     // m: clothing and armour. Its big flat triangles cut as fine as skin took
+		                                    // most of the time a clothed body needs to be read
 		constexpr float kNarrow = 0.0028f;  // m: and on fingers and the shaft, where an edge has less room
 		constexpr float kNothing = 2e-6f;   // m: thinner than this is dry
 		constexpr float kDry = 6.0f;        // s that drying takes at the end
@@ -107,6 +109,10 @@ namespace hs
 				s.w[k] = 1;
 			}
 		}
+		std::vector<char> worn(body.points.size(), 0);
+		for (std::size_t i = 0; i < body.points.size(); ++i) {
+			worn[i] = body.points[i].worn;
+		}
 		std::vector<char> narrow(body.points.size(), 0);
 		for (const auto& t : body.tris) {
 			if (t.region == Region::kShaft || t.region == Region::kFinger) {
@@ -138,7 +144,7 @@ namespace hs
 				for (int k = 0; k < 3; ++k) {
 					const auto a = b.p[k], c = b.p[(k + 1) % 3];
 					mid[k] = 0xFFFFFFFF;
-					if (Length(at[a] - at[c]) <= (narrow[a] && narrow[c] ? kNarrow : kFinest)) {
+					if (Length(at[a] - at[c]) <= (narrow[a] && narrow[c] ? kNarrow : worn[a] && worn[c] ? kWorn : kFinest)) {
 						continue;
 					}
 					++cut;
@@ -148,6 +154,7 @@ namespace hs
 					const auto [it, fresh] = cuts.Add((static_cast<std::uint64_t>((std::min)(a, c)) << 32) | (std::max)(a, c), static_cast<std::uint32_t>(at.size()));
 					if (fresh) {
 						narrow.push_back(narrow[a] && narrow[c]);
+						worn.push_back(worn[a] && worn[c]);
 						at.push_back((at[a] + at[c]) * 0.5f);
 						stands.push_back((stands[a] + stands[c]) * 0.5f);
 						Anchor s;

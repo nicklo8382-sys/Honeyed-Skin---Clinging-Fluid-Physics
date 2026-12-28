@@ -53,6 +53,10 @@ namespace hs::BodyReader
 
 	void Forget();  // read again at the next check
 
+	// Whether what is inside him is read as well: the rim and passage of his bottom, the lining of his
+	// mouth. For the tests that start there. A change reads him again.
+	void Inner(bool a_on);
+
 	// The latest body, or null while there is none yet.
 	std::shared_ptr<Ready> Latest();
 }

@@ -52,6 +52,8 @@ namespace hs
 			std::vector<std::array<float, 4>>         weight;  // all 0: a point that is not used
 			std::vector<std::uint32_t>                tris;
 			std::uint64_t                             id = 0;  // the same for the same mesh when he is read again
+			bool                                      worn = false;  // clothing or armour, not skin: its layer need not be as fine
+			std::uint8_t                              inner = 0;     // 1 the rim of his bottom, 2 the passage behind it, 3 the lining of his mouth
 		};
 		std::vector<Bone> bones;
 		std::vector<Link> links;
@@ -67,6 +69,8 @@ namespace hs
 			std::array<float, 4>         weight{};
 			std::uint32_t                mesh = 0, index = 0;  // where it came from
 			bool                         edge = false;         // at an open edge of the skin
+			bool                         worn = false;         // of clothing or armour
+			std::uint8_t                 inner = 0;            // see BodySource::Mesh
 		};
 		struct Tri
 		{

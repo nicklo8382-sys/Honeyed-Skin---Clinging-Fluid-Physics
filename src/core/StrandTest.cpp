@@ -59,6 +59,8 @@ namespace hs
 			return 12;
 		case TestKind::kBottom:
 		case TestKind::kMouth:
+		case TestKind::kInBottom:
+		case TestKind::kInMouth:
 			return 45;
 		default:
 			return kGiveUp;
@@ -234,7 +236,7 @@ namespace hs
 				seed ^= static_cast<std::uint32_t>(run.roll) * 2654435761u;
 				seed = seed ? seed : 1u;
 			}
-		} else if (set.kind == TestKind::kBottom || set.kind == TestKind::kMouth) {
+		} else if (Seeps(set.kind)) {
 			jets.resize(static_cast<std::size_t>(std::clamp(place.seeps, 0, 3)));
 			for (std::size_t i = 0; i < jets.size(); ++i) {
 				jets[i].pos = jets[i].posBefore = seepOn[i] = place.seepAt[i];
@@ -319,7 +321,38 @@ namespace hs
 		if (jets.size() != places || places == 0) {
 			return;
 		}
-		const Vec3  out = Unit(place.seepOut, { 0, 0, -1 });
+		Vec3        out = Unit(place.seepOut, { 0, 0, -1 });
+		// His bottom: the bones the game side goes by are well above the opening and under the skin. The
+		// opening itself is where the rim is, if it was read as part of him, or else the edge of the
+		// hole it leaves in his skin.
+		Vec3 opening = place.seepAt[0], within = opening;
+		bool known = false, deep = false;
+		if (AtBottom(set.kind) && figure.body) {
+			if (seepBody != figure.body) {
+				FindOpening(place.seepAt[0]);
+			}
+			const auto middle = [&](const std::vector<int>& a_tris, Vec3& a_at, Vec3& a_out) {
+				a_at = a_out = {};
+				for (const int t : a_tris) {
+					const Pose p = bodies.Placed(t);
+					a_at += p.a;
+					a_out += p.axes[2];
+				}
+				a_at = a_at * (1.0f / static_cast<float>((std::max)(std::size_t{ 1 }, a_tris.size())));
+				return !a_tris.empty();
+			};
+			Vec3 faces, unused;
+			if (middle(seepRim, opening, faces)) {
+				known = true;
+				if (middle(seepPassage, within, unused)) {
+					deep = true;
+					out = Unit(opening - within, out);
+				} else {
+					out = Unit(faces, out);
+				}
+			}
+		}
+		const bool  inside = set.kind == TestKind::kInBottom || set.kind == TestKind::kInMouth;
 		const float all = set.seep * 1e-6f, open = std::clamp(set.seepOpen, 0.0f, 1.0f);
 		float       rate = all * (0.015f + 0.10f * open * open);  // m3 a second
 		const int   pushes = static_cast<int>(set.seepPulses + 0.5f);
@@ -342,13 +375,17 @@ namespace hs
 			j.posBefore = j.pos;
 			j.dirBefore = j.dir;
 			j.dir = out;
-			// On his skin: from 5 cm in front of the place, back towards it.
 			Vec3 at = place.seepAt[i];
-			if (const float hit = bodies.March(at + out * 0.05f, out * -1.0f, 0.09f); hit >= 0) {
-				at = at + out * (0.05f - hit);
+			if (inside) {
+				// Inside him: three centimetres up the passage, or a centimetre and a half behind his lips.
+				at = set.kind == TestKind::kInMouth ? at - out * 0.015f : deep ? opening + Unit(within - opening, out * -1.0f) * (std::min)(0.03f, 0.8f * Length(within - opening)) : opening - out * 0.03f;
+			} else if (known) {
+				at = opening;  // the rim: liquid starts just outside it
+			} else if (const float hit = bodies.March(at + out * 0.05f, out * -1.0f, 0.09f); hit >= 0) {
+				at = at + out * (0.05f - hit);  // on his skin: from 5 cm in front of the place, back towards it
 			}
 			seepOn[i] = at;
-			j.pos = at + out * 0.003f;
+			j.pos = at + out * (inside ? 0.0f : known ? 0.004f : 0.003f);
 			if (time <= dt) {
 				j.posBefore = j.pos;
 			}
@@ -367,9 +404,69 @@ namespace hs
 		}
 	}
 
+	// The triangles around the opening of his bottom, from where the game side guesses it is.
+	void StrandTest::FindOpening(const Vec3& a_guess)
+	{
+		seepBody = figure.body;
+		seepRim.clear();
+		seepPassage.clear();
+		seepFound = 0;
+		const Body& b = *figure.body;
+		const auto  some = [](std::vector<int>& a_tris) {  // a few are enough for a middle
+			if (a_tris.size() > 96) {
+				std::vector<int> fewer;
+				for (std::size_t i = 0; i < 96; ++i) {
+					fewer.push_back(a_tris[i * a_tris.size() / 96]);
+				}
+				a_tris.swap(fewer);
+			}
+		};
+		for (std::size_t t = 0; t < b.tris.size(); ++t) {
+			const auto& p = b.tris[t].p;
+			const int   part = (std::max)({ b.points[p[0]].inner, b.points[p[1]].inner, b.points[p[2]].inner });
+			if (part == 1) {
+				seepRim.push_back(static_cast<int>(t));
+			} else if (part == 2) {
+				seepPassage.push_back(static_cast<int>(t));
+			}
+		}
+		if (!seepRim.empty()) {
+			seepFound = seepPassage.empty() ? 2 : 3;
+			some(seepRim);
+			some(seepPassage);
+			return;
+		}
+		seepPassage.clear();
+		// No rim: the open edge of his skin nearest to the guess, and what lies within 3 cm of that.
+		std::vector<std::pair<int, Vec3>> edges;
+		float                             best = 0.14f;
+		Vec3                              nearest;
+		for (std::size_t t = 0; t < b.tris.size(); ++t) {
+			const auto& p = b.tris[t].p;
+			if (!b.points[p[0]].edge && !b.points[p[1]].edge && !b.points[p[2]].edge) {
+				continue;
+			}
+			const Vec3 at = bodies.Placed(static_cast<int>(t)).a;
+			if (const float far_ = Length(at - a_guess); far_ < 0.14f) {
+				edges.emplace_back(static_cast<int>(t), at);
+				if (far_ < best) {
+					best = far_;
+					nearest = at;
+				}
+			}
+		}
+		for (const auto& [t, at] : edges) {
+			if (Length(at - nearest) < 0.03f) {
+				seepRim.push_back(t);
+			}
+		}
+		seepFound = seepRim.empty() ? 0 : 1;
+		some(seepRim);
+	}
+
 	void StrandTest::AimJets(const TestSettings& set, const TestPlace& place, float dt)
 	{
-		if (set.kind == TestKind::kBottom || set.kind == TestKind::kMouth) {
+		if (Seeps(set.kind)) {
 			Seep(set, place, dt);
 			return;
 		}
@@ -808,7 +905,7 @@ namespace hs
 		const int   steps = (std::max)(1, static_cast<int>(std::ceil(dt / kStep - 0.01f)));
 		const float h = dt / static_cast<float>(steps);
 		if (body) {
-			const Vec3* spot = set.kind == TestKind::kDrop ? &handStart : set.kind == TestKind::kShaft && place.hasTip ? &place.tip : (set.kind == TestKind::kBottom || set.kind == TestKind::kMouth) && place.seeps > 0 ? &place.seepAt[0] : nullptr;
+			const Vec3* spot = set.kind == TestKind::kDrop ? &handStart : set.kind == TestKind::kShaft && place.hasTip ? &place.tip : Seeps(set.kind) && place.seeps > 0 ? &place.seepAt[0] : nullptr;
 			bodies.Begin(figure, pieces, spot, dt);
 		} else {
 			bodies.Clear();
@@ -1036,7 +1133,7 @@ namespace hs
 				trails.Follow(t, Warmed(set.fluid, t.warm, t.thick), bodies, dt);
 			}
 			trails.Age(set.fluid, dt);
-			if (seepSkin > 0 && (set.kind == TestKind::kBottom || set.kind == TestKind::kMouth) && !jets.empty()) {
+			if (seepSkin > 0 && Seeps(set.kind) && !jets.empty()) {
 				// On to the skin at one of the places in turn.
 				const Vec3 opening = seepOn[seepTurn++ % jets.size()];
 				Thread     probe = MakeDrop(opening, {}, 1e-9f);
@@ -1046,7 +1143,7 @@ namespace hs
 					Vec3 out_;
 					film.soak.tri = a.tri;
 					bodies.Where(a, film.soak.at, out_);
-					film.soak.volume = seepSkin;
+					film.soak.volume += seepSkin;  // not '=': a big layer is not worked out every frame, and what waits there must not be written over
 					poured += seepSkin;
 					seepSkin = 0;
 				} else if (jets[0].on) {
@@ -1078,7 +1175,7 @@ namespace hs
 			trails.Prepare(bodies);
 		}
 		run.mostPieces = (std::max)(run.mostPieces, static_cast<int>(pieces.size()));
-		float left = trails.Volume() + trails.dried + film.Volume() + film.dried;
+		float left = trails.Volume() + trails.dried + film.Volume() + film.dried + film.soak.volume;
 		for (const auto& t : pieces) {
 			left += t.TotalVolume();
 		}

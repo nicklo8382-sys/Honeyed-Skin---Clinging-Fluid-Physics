@@ -271,6 +271,8 @@ namespace hs
 					}
 				}
 				p.mesh = m;
+				p.worn = src.meshes[m].worn;
+				p.inner = src.meshes[m].inner;
 				p.index = i;
 				points.push_back(p);
 				rest.push_back(mesh.points[i]);

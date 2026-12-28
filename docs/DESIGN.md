@@ -338,6 +338,45 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
   bottom. From 5 cm in front of each, the core follows the way out back to the skin (`March`) and the
   liquid comes out there, so it never starts inside him or on skin some way off.
 
+## Openings from the skin itself, puddles on rough ground, first person (0.8.3)
+
+- **His bottom.** The four ring bones are hinges: at rest they sit about 5.5 cm above the opening and
+  4 cm under the skin, so liquid that started at their middle started inside him and was thrown out
+  upwards. The opening is now found on the body (`StrandTest::FindOpening`): the rim piece if it was
+  read as part of him, else the open edge of his skin nearest to the bones (the outer edge of the rim).
+  It is followed every frame through the triangles found, so it moves as he does.
+- **Starting inside.** Two tests, `kInBottom` and `kInMouth`. For them the reader also takes what it
+  otherwise leaves out (`BodyReader::Inner`): meshes named `anus` (with `rim`: the rim, without: the
+  passage) and `maw` (the lining of the mouth). `BodySource::Mesh::inner` / `Body::Point::inner` mark
+  them. The liquid starts 3 cm up the passage, or 1.5 cm behind the lips. These only read the pieces
+  another mod put on his body; nothing of that mod is changed or needed.
+- **His mouth.** In game the lip bones were not found (the same head file has them offline; the log
+  now lists the head's bones to find out why). Without them the places are measured from the bone of
+  the head, from his own head file: between the lips 9.9 forward and 1.5 down, the corners 8.65
+  forward, 1.34 down and 1.77 to each side.
+- **A leak.** Liquid for the skin around an opening waited in `film.soak`, and a big layer is not
+  worked out every frame: the next frame's amount wrote over it. Now added to. (8.7% and 24% lost in
+  the offline runs with the dense inner pieces; 0.0007% after.)
+- **Puddles.** What went wrong in game: (1) a ray that found nothing, or hit a person, gave the height
+  of his feet at that moment, kept for good: patches hanging in the air over gaps, and holes round his
+  boots; (2) squares whose corners differed by more than 3 cm were left out: holes and stepped edges on
+  cobbles and planks; (3) a splash only went on to cells already looked at, and a puddle only spread
+  on to those, so both took the shape of what had been looked at. Now: nothing below = a pit, liquid
+  there is gone; a person in the way = not known yet, asked again; squares are left out only above
+  10 cm; a splash treats unseen cells as level with its own; rays go two cells out from every puddle,
+  192 a frame. The log line of a run says how many squares were left out and how many corners borrowed
+  a height. Puddles have their own reflection strength (`PuddleReflection`, 0.15): facing the sky, the
+  layer's strength showed all of it.
+- **First person.** The mesh hung on his third-person body, which the game does not draw in first
+  person, so everything went: drops in the air and puddles too. With `FirstPerson = 1` it hangs on
+  what his body hangs on, and is given his body's place every frame (`Follow`). Untested in game; the
+  log says once what the game does to his body in first person. Liquid on first-person arms is later.
+- **Clothing is cut coarser.** `Mesh::worn` (any material that is not skin, face or eye): sides up to
+  8 mm instead of 4.5. The finer skin was 2.25 s of a 2.6 s read of a clothed body.
+- **Strands on late frames.** Each tube remembers the skin its held ends hang from and where that was.
+  On a late frame an end on skin goes with the skin, an end in the air stays where it was in the
+  world, shared out along the strand (`WriteTubesAgain`).
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

@@ -63,6 +63,11 @@ namespace hs
 		} shown;      // what is drawn: nothing here touches it but Show
 		void Show();  // only while nothing else uses this
 
+		// From the last Prepare, for the log: squares left out because their corners are too far apart in
+		// height, corners whose height is borrowed from the cell beside, and how low and high it lies.
+		int   cut = 0, lent = 0;
+		float lowest = 0, highest = 0;
+
 		std::vector<Spot>          spots;  // from Prepare, until Show takes them
 		std::vector<std::uint16_t> corners;
 
@@ -76,6 +81,8 @@ namespace hs
 		bool                       fresh = false;  // prepared since Show
 
 		float Height(std::size_t a_cell) const { return high.empty() || high[a_cell] <= 0.5f * kUnknown ? flat : high[a_cell]; }
+		// Nothing within reach below: a gap, a drop. What comes down there is gone.
+		bool  Pit(std::size_t a_cell) const { return Height(a_cell) < flat - 1.5f; }
 		void  Size();
 	};
 }
