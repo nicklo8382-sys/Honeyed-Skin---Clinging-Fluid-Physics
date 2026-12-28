@@ -646,6 +646,7 @@ namespace hs::DrawTest
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
 				line += std::format(", {} strings from skin, {} strings let go, squashed {} times", r.strung, r.parted, r.pressed);
+				line += std::format(", stuck to the side of something {} times", r.onWalls);
 				line += std::format(", {} times a piece was not drawn up into one above it, drops on skin with no streak so far (frames, by cause 0-5): {} {} {} {} {} {}", r.upward, r.noTrail[0], r.noTrail[1], r.noTrail[2],
 					r.noTrail[3], r.noTrail[4], r.noTrail[5]);
 				if (AtBottom(r.kind)) {

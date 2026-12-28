@@ -99,6 +99,7 @@ namespace hs
 		float    onSkin = 0;       // share of it on skin at the end
 		float    onFloor = 0;      // share that reached the ground
 		float    removed = 0;      // share taken away because there were too many pieces
+		int      onWalls = 0;      // times a point ran into the side of something and stuck there
 		int      upward = 0;       // times a piece was not drawn up into one above it
 		int      noTrail[6] = {};  // drops moving on skin with no streak, by what stopped it: see Trails::why
 		float    shaken = 0;       // the most that moving added to what runs out of him (1 = twice as fast)

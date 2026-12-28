@@ -489,6 +489,30 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
 - **Collar on a wide stream**: where two lengths meet, the bead at the end was drawn `wide` times as
   big. A wide strand draws no point thicker than 1.25 times its mean.
 
+## Under things, not up them (0.9.0)
+
+- **The puddle's mesh no longer has cut edges.** A corner whose own height is unknown or more than
+  10 cm from the wet cell beside it takes that cell's height, so the mesh runs on about half a cell
+  under whatever stands there and past a rim, flat, and its edge is hidden or rounded. No squares are
+  left out and nothing is drawn up a side. The liquid itself still stops (`Shut`, and it does not
+  flow uphill).
+- **Small things are run under.** In `Update`, a neighbour 10 to 40 cm higher that is no wider than
+  20 cm one way (`Small`) is given the height of the wet cell and marked (wall bit 4); `Set`, `Take`
+  and `SetWall` leave marked cells alone.
+- **A splash does not cross a wall**: `Land` walks from the middle to each cell and stops at `Shut`.
+- **Into the side of something.** In the ground clamp, a point that was more than 3 cm below a
+  surface before the step, over ground that is lower, did not land on it: it keeps its place, loses
+  its speed and creeps down at 3 cm/s x 20/(20+viscosity). Lifting it to the top is what shot
+  strings upwards beside walls.
+- **Slopes.** A stuck point on ground steeper than 15% creeps downhill at up to 5 cm/s x
+  20/(20+viscosity).
+- **Hanging off an edge.** `Sinks` waits while any point of a string is more than 3 cm above the
+  ground under it (at most 4 x settle): the part on the table is stuck, the part past the rim hangs,
+  strings and drips by the liquid's own rules, as from an overhang on the body.
+- **Trails**: a second attempt (start from the drop's travel over its bit of skin, aimed by
+  `Placed(shape).ToWorld(local)`) still left 7% of faces inward in the trail test. Not in. Next: find
+  out what `Touch::local` is measured in before using it for a direction.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

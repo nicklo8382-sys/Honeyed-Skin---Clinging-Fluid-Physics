@@ -309,6 +309,15 @@ namespace hs
 		if (a_crowded) {
 			return t.lain > 0.3f;  // no room to draw many more
 		}
+		// Part of it still hangs in the air, off the edge of a table say: that part strings and drips as
+		// this liquid does, and the whole is not taken for a puddle until it has, or for four times as long.
+		if (t.lain < 4 * f.settle) {
+			for (const auto& p : t.pos) {
+				if (p.z > ground.At(p.x, p.y) + 0.03f) {
+					return false;
+				}
+			}
+		}
 		const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
 		if (ground.Deep(low.x, low.y) > 0.0005f) {
 			return t.lain > 0.15f + 0.002f * f.viscosity;  // on to a puddle: it melts into it, thin liquid at once
@@ -1040,7 +1049,7 @@ namespace hs
 			ContactStats        contact;
 			float               poured = 0, drained = 0, snapAt = -1, snapLength = 0, biggest = 0;
 			Vec3                landed;  // where what it lost to the ground came down
-			int                 snaps = 0, parted = 0;
+			int                 snaps = 0, parted = 0, onWalls = 0;
 		};
 		static std::vector<Result> results;
 		results.assign(pieces.size(), {});
@@ -1116,6 +1125,16 @@ namespace hs
 							continue;
 						}
 						const float on = ground.At(t.pos[k].x, t.pos[k].y) + 0.6f * t.PointRadius(k);
+						if (t.pos[k].z < on && k < before.size() && before[k].z < on - 0.03f && ground.At(before[k].x, before[k].y) < on - 0.03f) {
+							// It did not come down on this: it ran into the side of it, a wall or the edge of
+							// a table. Lifted to the top it shot upwards. It loses its motion and sticks to
+							// that face where it met it, and from there only creeps down.
+							t.pos[k].x = before[k].x;
+							t.pos[k].y = before[k].y;
+							t.vel[k] = { 0.0f, 0.0f, -0.03f * 20.0f / (20.0f + fluid.viscosity) };
+							++r.onWalls;
+							continue;
+						}
 						if (t.pos[k].z < on) {
 							t.pos[k].z = on;
 							t.vel[k] = { 0.6f * t.vel[k].x, 0.6f * t.vel[k].y, 0.0f };  // it can still spread a little as it lands
@@ -1125,6 +1144,16 @@ namespace hs
 								t.pos[k].x = before[k].x;
 								t.pos[k].y = before[k].y;
 								t.vel[k] = {};
+								// On a slope it creeps downhill, slowly, by how thick it is.
+								const float c = Ground::kCell;
+								const Vec3  down{ ground.At(t.pos[k].x - c, t.pos[k].y) - ground.At(t.pos[k].x + c, t.pos[k].y), ground.At(t.pos[k].x, t.pos[k].y - c) - ground.At(t.pos[k].x, t.pos[k].y + c), 0.0f };
+								const float steep = Length(down) / (2 * c);
+								if (steep > 0.15f && steep < 2.0f) {
+									const Vec3 way = down * (1.0f / Length(down));
+									const float creep = (std::min)(1.0f, steep) * 0.05f * 20.0f / (20.0f + fluid.viscosity);
+									t.pos[k].x += way.x * creep * h;
+									t.pos[k].y += way.y * creep * h;
+								}
 							}
 							lies = true;
 						}
@@ -1206,6 +1235,7 @@ namespace hs
 			run.letGo += r.contact.letGo;
 			run.hardest = (std::max)(run.hardest, r.contact.hardest);
 			run.jumps += r.contact.jumps;
+			run.onWalls += r.onWalls;
 			run.biggestDrop = (std::max)(run.biggestDrop, r.biggest / (std::max)(1e-12f, poured));
 			if (r.snapAt >= 0 && run.snapTime < 0) {
 				run.snapTime = r.snapAt;

@@ -115,8 +115,10 @@ namespace hs
 				const int ox = cx + firstX - a_firstX, oy = cy + firstY - a_firstY;
 				const auto to = Cell(cx, cy);
 				if (ox >= 0 && oy >= 0 && ox < wide && oy < wide && a_high[Cell(ox, oy)] > 0.5f * kUnknown) {
-					high[to] = a_high[Cell(ox, oy)];
-					wall[to] = a_wall[Cell(ox, oy)];
+					if (!(wall[to] & 4)) {
+						high[to] = a_high[Cell(ox, oy)];
+						wall[to] = a_wall[Cell(ox, oy)];
+					}
 				}
 				known += high[to] > 0.5f * kUnknown;
 			}
@@ -151,15 +153,27 @@ namespace hs
 			return;
 		}
 		known += high[Cell(cx, cy)] <= 0.5f * kUnknown;
-		high[Cell(cx, cy)] = height;
+		if (!(wall[Cell(cx, cy)] & 4)) {  // not one that was made part of the surface under it
+			high[Cell(cx, cy)] = height;
+		}
 	}
 
 	void Ground::SetWall(float x, float y, std::uint8_t sides)
 	{
 		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
-		if (!deep.empty() && cx >= 0 && cy >= 0 && cx < wide && cy < wide) {
+		if (!deep.empty() && cx >= 0 && cy >= 0 && cx < wide && cy < wide && !(wall[Cell(cx, cy)] & 4)) {
 			wall[Cell(cx, cy)] = sides;
 		}
+	}
+
+	bool Ground::Small(std::size_t cell, float below) const
+	{
+		const int cx = static_cast<int>(cell % wide), cy = static_cast<int>(cell / wide);
+		if (cx < 4 || cy < 4 || cx >= wide - 4 || cy >= wide - 4) {
+			return false;
+		}
+		const auto raised = [&](std::size_t c) { return high[c] > 0.5f * kUnknown && high[c] - below > kFar; };
+		return (!raised(cell - 3) && !raised(cell + 3)) || (!raised(cell - 3 * wide) && !raised(cell + 3 * wide));
 	}
 
 	bool Ground::Shut(std::size_t from, std::size_t to) const
@@ -206,7 +220,14 @@ namespace hs
 			// A cell nobody has looked at yet is taken to be like this one: or the splash has the shape of
 			// what was looked at.
 			const auto  q = Cell(qx, qy);
-			const bool  one = high.empty() || high[q] <= 0.5f * kUnknown || std::abs(high[q] - here) <= 0.05f;
+			bool        one = high.empty() || high[q] <= 0.5f * kUnknown || std::abs(high[q] - here) <= 0.05f;
+			// Nor through anything that stands between: along from the middle, then across.
+			for (int x = cx; one && x != qx; x += qx > cx ? 1 : -1) {
+				one = !Shut(Cell(x, cy), Cell(x + (qx > cx ? 1 : -1), cy));
+			}
+			for (int y = cy; one && y != qy; y += qy > cy ? 1 : -1) {
+				one = !Shut(Cell(qx, y), Cell(qx, y + (qy > cy ? 1 : -1)));
+			}
 			weights[k] = !one ? 0.0f : (std::max)(0.0f, 1 - far_ / (across + 0.5f * kCell));
 			sum += weights[k];
 		}
@@ -249,6 +270,15 @@ namespace hs
 			}
 			float       left = deep[i] - kRim;
 			for (const auto j : { i - 1, i + 1, i - wide, i + wide }) {
+				// Something small stands there: a candle, a mug, a loaf. No wider than 20 cm one way or the
+				// other and less than 40 cm high. From then on it is part of the surface it stands on, and
+				// liquid runs under it.
+				if (high[j] > 0.5f * kUnknown && high[j] - here > kFar && high[j] - here <= 0.4f && Small(j, here)) {
+					high[j] = here;
+					wall[j] = static_cast<std::uint8_t>((wall[j] & ~3) | 4);
+					wall[j - 1] &= static_cast<std::uint8_t>(~1);
+					wall[j - wide] &= static_cast<std::uint8_t>(~2);
+				}
 				if (Shut(i, j)) {
 					continue;  // something stands between
 				}
@@ -371,17 +401,16 @@ namespace hs
 			const float sides = cover[i - 1] + cover[i + 1] + cover[i - wide] + cover[i + wide];
 			const float diagonals = cover[i - 1 - wide] + cover[i + 1 - wide] + cover[i - 1 + wide] + cover[i + 1 + wide];
 			smooth[i] = 0.25f * cover[i] + 0.125f * sides + 0.0625f * diagonals;
-			// Where it meets something that stands on the surface, or a step, it ends before it: or its edge
-			// there is cut along the cells, in squares.
-			for (const auto j : { i - 1, i + 1, i - wide, i + wide }) {
-				if (Shut(i, j) || (high[i] > 0.5f * kUnknown && high[j] > 0.5f * kUnknown && std::abs(high[i] - high[j]) > kFar)) {
-					smooth[i] = 0;  // 15% of it still showed, and the edge stayed on the squares
-					break;
-				}
-			}
 		}
 		// The height of a cell nobody has looked at is that of the wet cell beside it, not of his feet.
-		const auto height = [&](std::size_t i, std::size_t beside) { return high[i] > 0.5f * kUnknown ? high[i] : Height(beside); };
+		// The height of a cell under the puddle's mesh is that of the wet cell beside it wherever its own is
+		// not known, or is further off than a slope would be: something stands there, or the surface ends.
+		// So the puddle is drawn a little way under what it meets, and a little way past a rim, at its own
+		// height: never up the side of anything, and with no edge cut along the cells.
+		const auto height = [&](std::size_t i, std::size_t beside) {
+			const float own = Height(beside);
+			return high[i] > 0.5f * kUnknown && std::abs(high[i] - own) <= kFar ? high[i] : own;
+		};
 		// Drawn twice as fine as the cells, with the cover rounded off between them: straight from cell to
 		// cell, a puddle's edge is made of 4 cm pieces and looks like shards from close by. A fine place
 		// is counted in half cells: even = the middle of a cell, odd = half way to the next.
@@ -467,9 +496,9 @@ namespace hs
 			for (const auto i : q) {
 				low = (std::min)(low, height(i, beside));
 				tall = (std::max)(tall, height(i, beside));
-				listed = listed && number[i] != 0xFFFFFFFF && !Pit(i);  // nor a rim hanging down a gap
+				listed = listed && number[i] != 0xFFFFFFFF;
 			}
-			if (!listed || tall - low > kFar || Shut(q[0], q[1]) || Shut(q[3], q[2]) || Shut(q[0], q[3]) || Shut(q[1], q[2])) {
+			if (!listed || tall - low > kFar) {
 				cut += listed ? 1 : 0;
 				continue;
 			}

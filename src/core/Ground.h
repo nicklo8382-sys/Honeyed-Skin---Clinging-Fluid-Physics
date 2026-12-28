@@ -96,6 +96,7 @@ namespace hs
 		void  Size();
 		void  ClearDrawn();
 		bool  Shut(std::size_t a_from, std::size_t a_to) const;  // between two cells side by side
+		bool  Small(std::size_t a_cell, float a_below) const;  // what stands there is small enough to run under
 		std::size_t Cell(int a_x, int a_y) const { return static_cast<std::size_t>(a_y) * static_cast<std::size_t>(wide) + static_cast<std::size_t>(a_x); }
 	};
 }
