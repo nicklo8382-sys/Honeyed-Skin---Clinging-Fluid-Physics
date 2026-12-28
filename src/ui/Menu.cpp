@@ -43,6 +43,8 @@ namespace hs::Menu
 			unsigned    tests;  // the tests it matters to, one bit each
 		};
 
+		bool (*ColorEdit3)(const char*, float*, int) = nullptr;  // looked up by name like the rest; the menu works without it
+
 		constexpr unsigned Bit(TestKind a_k) { return 1u << static_cast<unsigned>(a_k); }
 		constexpr unsigned kAll = (1u << static_cast<unsigned>(TestKind::kTotal)) - 1;
 		constexpr unsigned kFree = Bit(TestKind::kPull) | Bit(TestKind::kHold) | Bit(TestKind::kBlob);
@@ -81,6 +83,14 @@ namespace hs::Menu
 				{ "SplashSpeed", "Speed needed to splash: higher = fewer splashes", "%.1f m/s", 0.5f, 12.0f, 0, 1.0f, &f.splashSpeed, kSkin },
 				{ "SplashFlight", "Fall needed to splash: higher = fewer splashes", "%.0f cm", 0.0f, 200.0f, 0, 100.0f, &f.splashFlight, kSkin },
 				{ "Drag", "Air drag", "%.2f", 0.0f, 2.0f, 0, 1.0f, &f.drag, kAll },
+				// Its colours. With a colour picker in the menu these six are set there and not shown as sliders.
+				{ "ColourR", "Colour when fresh: red", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.colour[0], ColorEdit3 ? 0u : kAll },
+				{ "ColourG", "Colour when fresh: green", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.colour[1], ColorEdit3 ? 0u : kAll },
+				{ "ColourB", "Colour when fresh: blue", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.colour[2], ColorEdit3 ? 0u : kAll },
+				{ "DriedR", "Colour when dried: red", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.dried[0], ColorEdit3 ? 0u : kAll },
+				{ "DriedG", "Colour when dried: green", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.dried[1], ColorEdit3 ? 0u : kAll },
+				{ "DriedB", "Colour when dried: blue", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.dried[2], ColorEdit3 ? 0u : kAll },
+				{ "ColourChange", "How far the colour goes from fresh to dried as it dries (0 = it keeps its fresh colour)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.changes, kAll },
 			};
 		}
 
@@ -216,11 +226,12 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.6.9 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.7.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
 				<< "\n; 1 = does not start over at the end, to watch it dry\nKeepGoing = " << s.test.keepGoing
+				<< "\n; 1 = test: the liquid also lands on the person nearest to him. Children are always left out\nPartner = " << s.partner
 				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress\nTest = " << static_cast<int>(s.test.kind) << "\n; One of the files in HoneyedSkin\\Liquids. What is set below goes before what is in that file.\nLiquid = " << s.liquid << "\n";
 			for (const auto& all : { LiquidSliders(s), BenchSliders(s) }) {
 				for (const auto& w : all) {
@@ -301,6 +312,19 @@ namespace hs::Menu
 			}
 			Separator();
 			changed = Show(LiquidSliders(s), kAll) || changed;
+			if (ColorEdit3) {
+				const auto pick = [&](const char* a_label, float* a_rgb) {
+					float c[3] = { a_rgb[0] / 255.0f, a_rgb[1] / 255.0f, a_rgb[2] / 255.0f };
+					if (ColorEdit3(a_label, c, 0)) {
+						for (int k = 0; k < 3; ++k) {
+							a_rgb[k] = std::clamp(c[k], 0.0f, 1.0f) * 255.0f;
+						}
+						changed = true;
+					}
+				};
+				pick("Colour when fresh", s.test.fluid.colour);
+				pick("Colour when dried", s.test.fluid.dried);
+			}
 			Separator();
 			if (Button("Back to what is in its file", { 0, 0 })) {
 				changed = LoadLiquid(s, s.liquid) || changed;
@@ -354,6 +378,7 @@ namespace hs::Menu
 				changed = Checkbox("Show strings", &s.showStrings) || changed;
 				changed = Checkbox("Show the layer and the streaks on the skin", &s.showLayer) || changed;
 				changed = Checkbox("Show loose drops", &s.showDrops) || changed;
+				changed = Checkbox("Test: the liquid also lands on the person nearest to him (within arm's reach). Children are always left out", &s.partner) || changed;
 			}
 			changed = Show(BenchSliders(s), Bit(s.test.kind)) || changed;
 			if (Button("Start again", { 0, 0 })) {
@@ -394,6 +419,7 @@ namespace hs::Menu
 				SKSE::log::error("menu: this version of SKSE Menu Framework lacks a function we need, using the ini only");
 				return;
 			}
+			get(ColorEdit3, "igColorEdit3");  // if it is not there, the colours are six sliders
 			add("Honeyed Skin/Liquids", LiquidPage);
 			add("Honeyed Skin/Test bench", BenchPage);
 			SKSE::log::info("menu: pages added");
@@ -430,6 +456,8 @@ namespace hs::Menu
 				s.enable = val != 0;
 			} else if (k == "Show") {
 				s.show = val != 0;
+			} else if (k == "Partner") {
+				s.partner = val != 0;
 			} else if (k == "KeepGoing") {
 				s.test.keepGoing = val != 0;
 			} else if (k == "Test") {

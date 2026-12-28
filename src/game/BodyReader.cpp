@@ -142,8 +142,11 @@ namespace hs::BodyReader
 		}
 
 		// Takes a copy of everything that is needed, so the rest of the work can run elsewhere.
-		void Read(RE::BSGeometry* a_geom, Gathered& a_out)
+		// a_nth: which of the people it is. Each one's skin is moved a long way aside in its own space, and
+		// its bones with it, so that it bends just as before but two people never count as one skin.
+		void Read(RE::BSGeometry* a_geom, Gathered& a_out, std::size_t a_nth, std::uint32_t a_id)
 		{
+			const Vec3 shift{ 10.0f * static_cast<float>(a_nth), 0, 0 };
 			auto*       skin = a_geom->GetGeometryRuntimeData().skinInstance.get();
 			auto*       data = skin->skinData.get();
 			auto*       parts = skin->skinPartition.get();
@@ -176,6 +179,7 @@ namespace hs::BodyReader
 			from.geom.reset(a_geom);
 			from.name = a_geom->name.c_str() ? a_geom->name.c_str() : "";
 			from.count = vertexCount;
+			from.who = a_id;
 			for (std::uint32_t q = 0; q < parts->numPartitions; ++q) {
 				const auto& part = parts->partitions[q];
 				const auto* buffer = part.buffData;
@@ -272,7 +276,7 @@ namespace hs::BodyReader
 					if (!std::isfinite(p.x + p.y + p.z)) {
 						continue;
 					}
-					mesh.points[i] = p * kUnit;
+					mesh.points[i] = p * kUnit + shift;
 					for (std::size_t k = 0; k < 4; ++k) {
 						const float share = Half(w[k]);
 						const auto  b = bone(way, at[8 + k]);
@@ -282,9 +286,10 @@ namespace hs::BodyReader
 						if (slots[b] == 0xFFFFFFFF) {
 							auto*             node = skin->bones[b];
 							const std::string name = node->name.c_str() ? node->name.c_str() : "";
-							const auto        toBone_ = ToBone(data->GetBoneDataSkinToBone(b));
+							auto              toBone_ = ToBone(data->GetBoneDataSkinToBone(b));
+							toBone_.at = toBone_.at - toBone_.turn * (shift * toBone_.scale);
 							// Bones without a name are told apart by where they are.
-							const auto [it, added] = a_out.known.try_emplace(name.empty() ? std::to_string(reinterpret_cast<std::uintptr_t>(node)) : name, static_cast<std::uint32_t>(a_out.nodes.size()));
+							const auto [it, added] = a_out.known.try_emplace(std::to_string(a_nth) + ":" + (name.empty() ? std::to_string(reinterpret_cast<std::uintptr_t>(node)) : name), static_cast<std::uint32_t>(a_out.nodes.size()));
 							if (added) {
 								from.bones.push_back({ static_cast<std::uint32_t>(a_out.nodes.size()), b });
 								a_out.nodes.emplace_back(node);
@@ -308,12 +313,13 @@ namespace hs::BodyReader
 			if (mesh.tris.empty()) {
 				return;
 			}
-			mesh.id = std::hash<std::string>{}(from.name) ^ (static_cast<std::uint64_t>(vertexCount) << 40);
+			mesh.id = std::hash<std::string>{}(from.name) ^ (static_cast<std::uint64_t>(vertexCount) << 40) ^ (a_id * 0x9E3779B97F4A7C15ull);
 			if (!moving.empty()) {
 				Ready::Face face;
 				face.geom.reset(a_geom);
 				face.mesh = static_cast<std::uint32_t>(a_out.source.meshes.size());
 				face.count = vertexCount;
+				face.shift = shift;
 				a_out.faces.push_back(std::move(face));
 			}
 			a_out.meshes.push_back(std::move(from));
@@ -321,14 +327,24 @@ namespace hs::BodyReader
 		}
 	}
 
-	void Follow(Ready& a_ready, RE::NiAVObject* a_root, const RE::BSGeometry* a_ours, std::vector<std::uint32_t>& a_new)
+	void Follow(Ready& a_ready, const std::vector<Who>& a_who, const RE::BSGeometry* a_ours, std::vector<std::uint32_t>& a_new)
 	{
 		a_new.clear();
+		const auto rootOf = [&](std::uint32_t a_id) -> RE::NiAVObject* {
+			for (const auto& w : a_who) {
+				if (w.id == a_id) {
+					return w.root;
+				}
+			}
+			return nullptr;
+		};
 		const auto current = [&](const Ready::Mesh& m) {
 			const RE::NiAVObject* up = m.geom.get();
-			while (up && up != a_root) {
+			const auto*           root = rootOf(m.who);
+			while (up && up != root) {
 				up = up->parent;
 			}
+			up = root ? up : nullptr;
 			const auto* skin = up ? m.geom->GetGeometryRuntimeData().skinInstance.get() : nullptr;
 			if (!skin || !skin->skinData || !skin->bones) {
 				return false;
@@ -357,14 +373,18 @@ namespace hs::BodyReader
 			return;
 		}
 		g_searched = Clock::now();
-		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
+		for (const auto& who : a_who) {
+		if (!who.root) {
+			continue;
+		}
+		RE::BSVisit::TraverseScenegraphGeometries(who.root, [&](RE::BSGeometry* a_geom) {
 			if (!a_geom || !Counts(a_geom, a_ours)) {
 				return RE::BSVisit::BSVisitControl::kContinue;
 			}
 			auto*      skin = a_geom->GetGeometryRuntimeData().skinInstance.get();
 			const auto count = skin->skinPartition->vertexCount;
 			const auto bones = skin->skinData->GetBoneCount();
-			const auto it = std::find_if(lost.begin(), lost.end(), [&](const Ready::Mesh* m) { return m && m->count == count && m->name == (a_geom->name.c_str() ? a_geom->name.c_str() : ""); });
+			const auto it = std::find_if(lost.begin(), lost.end(), [&](const Ready::Mesh* m) { return m && m->who == who.id && m->count == count && m->name == (a_geom->name.c_str() ? a_geom->name.c_str() : ""); });
 			if (it == lost.end()) {
 				return RE::BSVisit::BSVisitControl::kContinue;
 			}
@@ -388,6 +408,7 @@ namespace hs::BodyReader
 			*it = nullptr;
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
+		}
 		static int said = 0;
 		if (!a_new.empty() && ++said <= 40) {
 			SKSE::log::info("body: the game made parts of him anew: {} bones found again", a_new.size());
@@ -399,7 +420,7 @@ namespace hs::BodyReader
 		for (const auto& f : a_ready.faces) {
 			Moving(f.geom.get(), f.count, [&](const float* v) {
 				for (const auto& [mine, theirs] : f.points) {
-					const Vec3 p = Vec3{ v[theirs * 4], v[theirs * 4 + 1], v[theirs * 4 + 2] } * kUnit;
+					const Vec3 p = Vec3{ v[theirs * 4], v[theirs * 4 + 1], v[theirs * 4 + 2] } * kUnit + f.shift;
 					if (std::isfinite(p.x + p.y + p.z)) {
 						a_rest[mine] = p;
 					}
@@ -421,8 +442,9 @@ namespace hs::BodyReader
 		constexpr std::uint32_t kSmallPiece = 400;  // points
 	}
 
-	void Check(RE::NiAVObject* a_root, const RE::BSGeometry* a_ours)
+	void Check(const std::vector<Who>& a_who, const RE::BSGeometry* a_ours)
 	{
+		auto* a_root = a_who.empty() ? nullptr : a_who[0].root;
 		const auto now = Clock::now();
 		const bool forget = g_forget.load();
 		std::shared_ptr<Ready>       old;
@@ -440,11 +462,24 @@ namespace hs::BodyReader
 		}
 		g_last = now;
 
-		std::vector<RE::BSGeometry*> found;
-		std::uint64_t                signature = reinterpret_cast<std::uintptr_t>(a_root), big = signature;
-		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
+		struct Found
+		{
+			RE::BSGeometry* geom;
+			std::size_t     nth;
+			std::uint32_t   id;
+		};
+		std::vector<Found> found;
+		std::uint64_t      signature = 0, big = 0;
+		for (std::size_t nth = 0; nth < a_who.size(); ++nth) {
+		if (!a_who[nth].root) {
+			continue;
+		}
+		const std::uint64_t whose = reinterpret_cast<std::uintptr_t>(a_who[nth].root) * (2 * nth + 1) + a_who[nth].id;
+		signature += whose;
+		big += whose;
+		RE::BSVisit::TraverseScenegraphGeometries(a_who[nth].root, [&](RE::BSGeometry* a_geom) {
 			if (a_geom && Counts(a_geom, a_ours)) {
-				found.push_back(a_geom);
+				found.push_back({ a_geom, nth, a_who[nth].id });
 				// By name and size, not by address: some mods replace the same body many times a minute.
 				const auto count = a_geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount;
 				const auto part = (std::hash<std::string>{}(a_geom->name.c_str() ? a_geom->name.c_str() : "") ^ count) * 1099511628211ull;
@@ -455,6 +490,7 @@ namespace hs::BodyReader
 			}
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
+		}
 		// While the game is putting him together again pieces are missing for a moment: wait until
 		// he looks the same twice.
 		// Small loose bits can come and go all the time in a scene: those get a little longer.
@@ -469,14 +505,14 @@ namespace hs::BodyReader
 		g_signature = signature;
 		g_forget = false;
 		std::string names;
-		for (const auto* geom : found) {
-			names += std::format("{}{} ({})", names.empty() ? "" : ", ", geom->name.c_str() ? geom->name.c_str() : "?", geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount);
+		for (const auto& f : found) {
+			names += std::format("{}{}{} ({})", names.empty() ? "" : ", ", f.nth ? std::format("[person {}] ", f.nth + 1) : "", f.geom->name.c_str() ? f.geom->name.c_str() : "?", f.geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount);
 		}
 		SKSE::log::info("body: reading {}", names);
 
 		auto gathered = std::make_shared<Gathered>();
-		for (auto* geom : found) {
-			Read(geom, *gathered);
+		for (const auto& f : found) {
+			Read(f.geom, *gathered, f.nth, f.id);
 		}
 		const double ms = std::chrono::duration<double, std::milli>(Clock::now() - now).count();
 		if (gathered->source.meshes.empty()) {

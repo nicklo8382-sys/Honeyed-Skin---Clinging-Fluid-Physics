@@ -56,6 +56,9 @@ namespace hs
 		float reach = 0.12f;           // m: a string is never longer than this. Past it, it lets go
 		float tip = 0.5f;              // 0..1: how much of a string stays where it hung from when it lets go
 		float lumpy = 0.0f;            // 0..1: clots in it, that lag behind and stand out
+		float colour[3] = { 236.0f, 230.0f, 214.0f };  // red, green, blue, 0..255: fresh
+		float dried[3] = { 234.0f, 232.0f, 226.0f };   // and when it has dried
+		float changes = 1.0f;          // 0..1: how far it goes from the one to the other as it dries
 	};
 
 	// The same liquid after some time on the skin. a_thick: this piece against the rest, 1 = the same.

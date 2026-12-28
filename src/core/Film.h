@@ -56,13 +56,27 @@ namespace hs
 		{
 			std::vector<std::uint32_t> spots;    // which of those above, in its own order
 			std::vector<std::uint16_t> corners;  // three for each triangle, counted in its own spots
+			std::uint64_t              mark = 0;  // changes when the corners do
 			bool                       operator==(const Piece&) const = default;
 		};
 		std::vector<Piece> pieces;
 		int                use = 1;         // pieces it may fill
 		int                have = kPieces;  // pieces the mesh in use has
 		std::uint32_t      serial = 0;      // goes up when the pieces change
+		std::uint32_t      turns = 0;       // goes up each time they are worked out
+		// What is drawn. Prepare may run beside the game; whoever draws calls Show while it does not, and
+		// from then on reads this, which Prepare never touches.
+		struct Shown
+		{
+			std::vector<Drawn> drawn;
+			std::vector<Piece> pieces;
+			int                use = 1;
+			int                stretched = 0;
+			std::uint32_t      turns = 0;
+		} shown;
+		void Show();
 		float                      dried = 0;   // m3 that is gone
+		float                      ranOff = 0;  // m3 that lay too thick with nowhere lower to go: the caller takes it
 		int                        shed = 0, taken = 0;  // drops that left it and that went into it
 
 		void  Clear();

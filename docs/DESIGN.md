@@ -264,6 +264,25 @@ after the first are culled while empty, so one piece in use costs what it did be
 of one body is about 100,000 spots: four pieces. Later uses of the pool: a partner's layer, a second
 liquid at once, a clear wet sheen, puddles, liquid on clothes.
 
+## Two people, colours, and frames the liquid is late for (0.7.0)
+
+- **A partner is part of the same body.** `BodyReader` reads several people into one `Body`. Each one's
+  skin is moved 10 m aside in its own space, and its bones with it, so it bends exactly as before but
+  seams, hidden layers and face bones are never matched across two people. Everything else (strings
+  between them, squashing, the layer, streaks) works unchanged, because to the core it is one body.
+  Who counts is decided in one place, `game/ChildCheck`, and children never do.
+- **Weight beats stickiness.** In `Film::Flow`, what lies above twice what the skin holds runs on to the
+  spot below, a share each step; nothing stands higher than three times that, and with nowhere lower
+  to go it runs off (`ranOff`, counted with what reached the ground).
+- **Late frames.** `Film::shown` is a copy for drawing that the physics never touches (`Show` swaps it in
+  while the physics is idle). When the physics is late, `DrawAgain` places that copy and the streaks on
+  the body as it is now (`Bodies::Late`, `LatePlaced`, `Jobs::RunAside`). Strands wait one frame.
+- **Pieces.** Each piece carries a mark of its triangles; only pieces whose mark changed are sent again.
+  Every piece the layer may fill stays switched on.
+- **Colours.** `core/Look` makes the three pictures from a liquid's fresh and dried colours; with the
+  starting colours they equal the files on disk byte for byte (`tests/look_test.cpp`). `Recolour` writes
+  them into the game's copies, and leaves those alone if they can't be written.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

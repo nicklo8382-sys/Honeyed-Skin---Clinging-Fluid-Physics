@@ -4,9 +4,11 @@
 
 #include "core/Film.h"
 #include "core/Jobs.h"
+#include "core/Look.h"
 #include "core/StrandTest.h"
 #include "core/TubeMesh.h"
 #include "game/BodyReader.h"
+#include "game/ChildCheck.h"
 #include "ui/Menu.h"
 
 #include <atomic>
@@ -37,9 +39,11 @@ namespace hs::DrawTest
 			double        worst = 0.0;     // all three together
 			std::uint64_t over = 0;        // frames over 0.1 ms
 			std::uint64_t snaps = 0;
+			std::uint64_t again = 0;       // frames the liquid was late for, drawn again on his body as it is now
 
 			void Add(const Stats& a_o)
 			{
+				again += a_o.again;
 				frames += a_o.frames;
 				paused += a_o.paused;
 				still += a_o.still;
@@ -64,7 +68,18 @@ namespace hs::DrawTest
 		std::vector<Vertex> g_filmVerts;
 		std::vector<std::uint16_t> g_filmCorners;
 		std::array<std::uint32_t, Film::kPieces> g_shownFilm{};  // corners the graphics card still shows, for each piece
-		std::uint32_t       g_filmSerial = 0xFFFFFFFF;  // of the triangles it has
+		std::array<std::uint64_t, Film::kPieces> g_sentMark{};   // and the mark of the ones it has
+		// For a frame the liquid is late for: what was drawn last, to draw again where his body is now.
+		std::shared_ptr<BodyReader::Ready>      g_lateBody;     // null: nothing to draw again
+		std::vector<BonePose>                   g_lateBones;
+		std::vector<std::vector<Trails::Held>>  g_lateStreaks;
+		bool                                    g_swapping = false;  // the work beside the game is moving the liquid to another body
+		std::uint32_t                           g_lookKey = 0;       // the colours the pictures were last made for
+		bool                                    g_lookFailed = false;
+		std::vector<BodyReader::Who>            g_who;               // whose skin makes up the body: him, and the partner if there is one
+		RE::ActorHandle                         g_partner;
+		Clock::time_point                       g_partnerLooked{};
+		std::vector<std::uint32_t>              g_leftOut;           // those the search has said it left out, once each
 		std::size_t         g_mostSpots = 0;
 		std::size_t         g_mostStreaks = 0;
 		Stats               g_minute;
@@ -129,11 +144,80 @@ namespace hs::DrawTest
 			return { d.x, d.y, d.z };
 		}
 
+		// The person nearest to him, for the test with a partner. Children never are: see ChildCheck.
+		// Main thread. Looked for twice a second; the one found is kept while they stay close.
+		void FindPartner(RE::Actor* a_player, bool a_wanted, bool a_again)
+		{
+			if (!a_wanted) {
+				if (g_partner) {
+					SKSE::log::info("partner: none (switched off)");
+				}
+				g_partner = {};
+				return;
+			}
+			const auto now = Clock::now();
+			if (!a_again && now - g_partnerLooked < std::chrono::milliseconds(500)) {
+				return;
+			}
+			g_partnerLooked = now;
+			if (a_again) {
+				g_leftOut.clear();  // asked again: everyone is looked at afresh
+				g_partner = {};
+			}
+			const auto here = a_player->GetPosition();
+			const auto usable = [&](RE::Actor* a_actor, float a_within) {
+				return a_actor && a_actor != a_player && a_actor->Is3DLoaded() && a_actor->Get3D(false) && a_actor->GetPosition().GetDistance(here) < a_within;
+			};
+			if (const auto kept = g_partner.get(); usable(kept.get(), 300.0f)) {
+				return;
+			}
+			RE::Actor* best = nullptr;
+			float      nearest = 180.0f;  // game units: a little over two and a half metres
+			if (auto* lists = RE::ProcessLists::GetSingleton()) {
+				for (const auto& handle : lists->highActorHandles) {
+					const auto actor = handle.get();
+					if (!usable(actor.get(), nearest)) {
+						continue;
+					}
+					std::string why;
+					if (ChildCheck::IsChild(actor.get(), why)) {
+						if (std::find(g_leftOut.begin(), g_leftOut.end(), actor->GetFormID()) == g_leftOut.end()) {
+							g_leftOut.push_back(actor->GetFormID());
+							SKSE::log::info("partner: left out {} ({:08X}), a child: {}", actor->GetDisplayFullName(), actor->GetFormID(), why);
+						}
+						continue;
+					}
+					nearest = actor->GetPosition().GetDistance(here);
+					best = actor.get();
+				}
+			}
+			const auto before = g_partner;
+			g_partner = best ? best->GetHandle() : RE::ActorHandle{};
+			if (g_partner != before) {
+				if (best) {
+					SKSE::log::info("partner: {} ({:08X}), {:.0f} cm away", best->GetDisplayFullName(), best->GetFormID(), nearest * 1.42875f);
+				} else {
+					SKSE::log::info("partner: nobody within reach");
+				}
+			}
+		}
+
+		// Whose skin the body is made of this frame.
+		void People(RE::NiAVObject* a_root)
+		{
+			g_who.assign(1, { a_root, 0 });
+			if (const auto partner = g_partner.get()) {
+				if (auto* root = partner->Get3D(false)) {
+					g_who.push_back({ root, partner->GetFormID() });
+				}
+			}
+		}
+
 		// Puts a figure where his bones are now. a_still: it has not come from anywhere.
 		void PoseBody(BodyReader::Ready& a_body, Figure& a_figure, RE::NiAVObject* a_root, bool a_still)
 		{
 			static std::vector<std::uint32_t> changed;
-			BodyReader::Follow(a_body, a_root, g_geom.load(), changed);
+			BodyReader::Follow(a_body, g_who, g_geom.load(), changed);
 			a_figure.before = a_figure.now;
 			for (std::size_t i = 0; i < a_body.nodes.size(); ++i) {
 				const auto& world = a_body.nodes[i]->world;
@@ -159,13 +243,18 @@ namespace hs::DrawTest
 		}
 
 		// His body, where its bones are now. False while there is no body yet.
-		bool PlaceBody(RE::NiAVObject* a_root, bool a_empty, bool& a_fresh)
+		bool PlaceBody(RE::NiAVObject* a_root, bool a_empty, bool& a_fresh, bool a_partner)
 		{
 			// Here and not in his update: that stops during scenes.
-			if (Menu::RereadWanted()) {
+			const bool again = Menu::RereadWanted();
+			if (again) {
 				BodyReader::Forget();
 			}
-			BodyReader::Check(a_root, g_geom.load());
+			if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+				FindPartner(player, a_partner, again);
+			}
+			People(a_root);
+			BodyReader::Check(g_who, g_geom.load());
 			if (g_next) {
 				if (g_test.figure.body == &g_next->body) {  // the last update has moved the liquid over
 					g_body = g_next;
@@ -315,8 +404,8 @@ namespace hs::DrawTest
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
 				line += std::format(", {} strings from skin, {} strings let go, squashed {} times", r.strung, r.parted, r.pressed);
-				if (g_test.film.stretched > 0) {
-					line += std::format(", {} stretched triangles of the layer left out just now", g_test.film.stretched);
+				if (g_test.film.shown.stretched > 0) {
+					line += std::format(", {} stretched triangles of the layer left out just now", g_test.film.shown.stretched);
 				}
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
 				if (r.swapStreaks > 1e-9f || r.swapLayer > 1e-9f) {
@@ -400,7 +489,7 @@ namespace hs::DrawTest
 				fresh = true;
 			}
 			bool other = false;
-			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other)) {
+			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other, a_set.partner)) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return now;
 			}
@@ -426,6 +515,7 @@ namespace hs::DrawTest
 		{
 			g_ahead = true;
 			const auto next = g_next;
+			g_swapping = next != nullptr;
 			Jobs::Start([next, set = a_set.test, place = a_place, dt = a_dt * a_set.speed] {
 				const auto t0 = Clock::now();
 				if (next) {
@@ -451,8 +541,21 @@ namespace hs::DrawTest
 			env->envMapScale = a_set.reflection;
 		}
 
+		// Where a triangle of his skin is now. a_late: the liquid is still being worked out beside the game,
+		// so only what that work leaves alone may be used.
+		Pose SkinNow(int a_tri, bool a_late)
+		{
+			if (!a_late) {
+				return g_test.Skin().Placed(a_tri);
+			}
+			Pose pose{};
+			Bodies::LatePlaced(g_lateBody->body, g_test.figure.rest, a_tri, pose);
+			return pose;
+		}
+		void RunNow(bool a_late, int a_count, const std::function<void(int)>& a_work) { a_late ? Jobs::RunAside(a_count, a_work) : Jobs::Run(a_count, a_work); }
+
 		// The streaks, after the strands. Drawing thread, with g_lock held.
-		void WriteStreaks(const Menu::Settings& a_set, bool a_visible, REX::W32::ID3D11DeviceContext* a_context, double& a_upload)
+		void WriteStreaks(const Menu::Settings& a_set, bool a_visible, REX::W32::ID3D11DeviceContext* a_context, double& a_upload, bool a_late = false)
 		{
 			auto* geom = g_streaks.load();
 			auto* tri = geom ? geom->GetGeometryRuntimeData().rendererData : nullptr;
@@ -462,23 +565,35 @@ namespace hs::DrawTest
 			SetSurface(geom, a_set);
 			std::uint32_t used = 0;
 			if (a_visible && a_set.showLayer) {  // the streaks go with the layer
-				const auto& lines = g_test.trails.lines;
 				const auto& world = geom->world;
 				const auto  turn = world.rotate.Transpose();
 				const float shrink = 1.0f / world.scale;
-				used = (std::min)(static_cast<std::uint32_t>(lines.size()), StreakKind::streaks);
-				g_mostStreaks = (std::max)(g_mostStreaks, lines.size());
-				Jobs::Run(static_cast<int>(used), [&](int a_index) {
+				if (!a_late) {
+					const auto& lines = g_test.trails.lines;
+					used = (std::min)(static_cast<std::uint32_t>(lines.size()), StreakKind::streaks);
+					g_mostStreaks = (std::max)(g_mostStreaks, lines.size());
+					g_lateStreaks.resize(used);
+					Jobs::Run(static_cast<int>(used), [&](int a_index) {  // kept, in case the next frame is one the liquid is late for
+						g_lateStreaks[static_cast<std::size_t>(a_index)] = lines[static_cast<std::size_t>(a_index)].ready;
+					});
+				} else {
+					used = (std::min)(static_cast<std::uint32_t>(g_lateStreaks.size()), g_shownStreaks);
+				}
+				RunNow(a_late, static_cast<int>(used), [&](int a_index) {
 					static thread_local std::vector<Rib> ribs;
-					Trails::Shown(lines[static_cast<std::size_t>(a_index)], g_test.Skin(), ribs);
-					for (auto& r : ribs) {
+					ribs.clear();
+					for (const auto& h : g_lateStreaks[static_cast<std::size_t>(a_index)]) {
+						const Pose here = SkinNow(h.tri, a_late);
+						Rib        r = h.rib;
 						for (auto& p : r.at) {
-							const auto l = turn * (ToWorld(p) - world.translate) * shrink;
+							const auto l = turn * (ToWorld(here.ToWorld(p)) - world.translate) * shrink;
 							p = { l.x, l.y, l.z };
 						}
-						const auto n = turn * RE::NiPoint3{ r.out.x, r.out.y, r.out.z };
+						const Vec3 out = here.ToWorld(r.out) - here.a;
+						const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
 						r.out = { n.x, n.y, n.z };
 						r.high *= kMetre * shrink;
+						ribs.push_back(r);
 					}
 					BuildStreak(g_streakVerts.data() + static_cast<std::size_t>(a_index) * StreakKind::kEach, ribs);
 				});
@@ -498,11 +613,10 @@ namespace hs::DrawTest
 
 		// The layer on the skin. Its triangles change as it spreads, so they are sent too, but only then.
 		// Drawing thread, with g_lock held.
-		void WriteFilm(const Menu::Settings& a_set, bool a_visible, REX::W32::ID3D11DeviceContext* a_context, double& a_upload)
+		void WriteFilm(const Menu::Settings& a_set, bool a_visible, REX::W32::ID3D11DeviceContext* a_context, double& a_upload, bool a_late = false)
 		{
-			const auto& film = g_test.film;
+			const auto& film = g_test.film.shown;  // never touched by the work beside the game
 			const bool  shown = a_visible && a_set.showLayer;
-			const bool  changed = film.serial != g_filmSerial;
 			const int   have = g_filmPieces.load();
 			g_mostSpots = (std::max)(g_mostSpots, shown ? film.drawn.size() : std::size_t{ 0 });
 			for (int p = 0; p < have; ++p) {
@@ -515,8 +629,11 @@ namespace hs::DrawTest
 				const auto  spots = piece ? (std::min)(piece->spots.size(), static_cast<std::size_t>(Film::kSpots)) : 0;
 				const auto  corners = spots > 0 ? static_cast<std::uint32_t>((std::min)(piece->corners.size(), static_cast<std::size_t>(Film::kTriangles) * 3)) : 0;
 				auto&       before = g_shownFilm[static_cast<std::size_t>(p)];
-				if (p > 0 && (corners > 0) != (before > 0)) {
-					geom->SetAppCulled(corners == 0);  // a piece with nothing in it is not drawn at all. The first always is.
+				// A piece the layer may not fill is not drawn at all. One it may fill always is, even with
+				// nothing in it: switching it on only shows a frame later. The first always is.
+				const bool hide = p > 0 && p >= film.use && corners == 0;
+				if (p > 0 && geom->GetAppCulled() != hide) {
+					geom->SetAppCulled(hide);
 				}
 				if (corners == 0 && before == 0) {
 					continue;
@@ -527,13 +644,13 @@ namespace hs::DrawTest
 					const auto    turn = world.rotate.Transpose();
 					const float   shrink = 1.0f / world.scale;
 					constexpr int each = 256;
-					Jobs::Run((static_cast<int>(spots) + each - 1) / each, [&](int a_index) {
+					RunNow(a_late, (static_cast<int>(spots) + each - 1) / each, [&](int a_index) {
 						int  last = -1;
 						Pose pose;
 						for (auto k = static_cast<std::size_t>(a_index) * each; k < (std::min)(spots, static_cast<std::size_t>(a_index + 1) * each); ++k) {
 							const auto& d = film.drawn[piece->spots[k]];
 							if (d.tri != last) {
-								pose = g_test.Skin().Placed(d.tri);
+								pose = SkinNow(d.tri, a_late);
 								last = d.tri;
 							}
 							const auto l = turn * (ToWorld(pose.ToWorld(d.at)) - world.translate) * shrink;
@@ -551,7 +668,10 @@ namespace hs::DrawTest
 				if (corners > 0) {
 					send(tri->vertexBuffer, g_filmVerts.data(), spots * sizeof(Vertex));
 				}
-				if (corners != before || (corners > 0 && changed)) {
+				// Its triangles only when they have changed: that is told by their mark.
+				auto&      sent = g_sentMark[static_cast<std::size_t>(p)];
+				const auto mark = corners > 0 ? piece->mark : 0;
+				if (corners != before || mark != sent) {
 					if (corners > 0) {
 						std::copy_n(piece->corners.begin(), corners, g_filmCorners.begin());
 					}
@@ -559,10 +679,91 @@ namespace hs::DrawTest
 					std::fill(g_filmCorners.begin() + corners, g_filmCorners.begin() + most, std::uint16_t{ 0 });  // the rest are no triangles at all
 					send(tri->indexBuffer, g_filmCorners.data(), most * sizeof(std::uint16_t));
 					before = corners;
+					sent = mark;
 				}
 				a_upload += std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
 			}
-			g_filmSerial = film.serial;
+		}
+
+		// A frame the liquid is late for: the layer and the streaks of the frame before are drawn again
+		// where his body is now, so they do not trail behind him. Strands and loose drops stay as they
+		// were for this one frame. Drawing thread, with g_lock held, while the work beside the game goes on.
+		void DrawAgain(const Menu::Settings& a_set)
+		{
+			auto* context = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().context;
+			if (!g_lateBody || g_swapping || !context) {
+				return;
+			}
+			const auto& nodes = g_lateBody->nodes;
+			g_lateBones.resize(nodes.size());
+			for (std::size_t i = 0; i < nodes.size(); ++i) {
+				const auto& world = nodes[i]->world;
+				auto&       bone = g_lateBones[i];
+				bone.at = FromWorld(world.translate);
+				bone.scale = world.scale;
+				for (int j = 0; j < 3; ++j) {
+					for (int k = 0; k < 3; ++k) {
+						bone.turn.m[j][k] = world.rotate.entry[j][k];
+					}
+				}
+			}
+			HoldFace(g_lateBody->body, g_lateBones);
+			Bodies::Late(g_lateBody->body, g_lateBones);
+			double upload = 0;
+			WriteStreaks(a_set, true, context, upload, true);
+			WriteFilm(a_set, true, context, upload, true);
+			++g_minute.again;
+		}
+
+		// The pictures the liquid is drawn with, made again when its colours change. If the game's copy
+		// can't be written to, the ones on disk stay in use.
+		void Recolour(const Fluid& a_f, REX::W32::ID3D11DeviceContext* a_context)
+		{
+			const auto key = Look::Key(a_f);
+			if (key == g_lookKey || g_lookFailed) {
+				return;
+			}
+			g_lookKey = key;
+			static std::vector<std::uint8_t> pixels;
+			const auto                       put = [&](RE::BSGeometry* a_geom, int a_wide, void (*a_make)(const Fluid&, std::vector<std::uint8_t>&), const char* a_name) {
+				auto* prop = a_geom ? netimmerse_cast<RE::BSLightingShaderProperty*>(a_geom->GetGeometryRuntimeData().shaderProperty.get()) : nullptr;
+				auto* material = prop ? static_cast<RE::BSLightingShaderMaterialBase*>(prop->material) : nullptr;
+				auto* source = material ? material->diffuseTexture.get() : nullptr;
+				auto* texture = source && source->rendererTexture ? reinterpret_cast<REX::W32::ID3D11Texture2D*>(source->rendererTexture->texture) : nullptr;
+				if (!texture) {
+					SKSE::log::warn("colours: {} has no picture to write to", a_name);
+					return false;
+				}
+				REX::W32::D3D11_TEXTURE2D_DESC desc{};
+				texture->GetDesc(&desc);
+				const bool blueFirst = desc.format == REX::W32::DXGI_FORMAT_B8G8R8A8_UNORM || desc.format == REX::W32::DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+				const bool redFirst = desc.format == REX::W32::DXGI_FORMAT_R8G8B8A8_UNORM || desc.format == REX::W32::DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+				if (desc.width != static_cast<std::uint32_t>(a_wide) || desc.height != static_cast<std::uint32_t>(Look::kHigh) || desc.mipLevels != 1 || (!blueFirst && !redFirst) ||
+					desc.usage != REX::W32::D3D11_USAGE_DEFAULT) {
+					SKSE::log::warn("colours: the picture of {} is {} x {} with {} sizes, kind {}, use {}: it can't be changed while the game runs", a_name, desc.width, desc.height, desc.mipLevels, static_cast<int>(desc.format), static_cast<int>(desc.usage));
+					return false;
+				}
+				a_make(a_f, pixels);
+				if (redFirst) {
+					for (std::size_t i = 0; i + 3 < pixels.size(); i += 4) {
+						std::swap(pixels[i], pixels[i + 2]);
+					}
+				}
+				a_context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(texture), 0, nullptr, pixels.data(), static_cast<std::uint32_t>(a_wide) * 4, 0);
+				return true;
+			};
+			// All pieces of the layer share one picture.
+			const bool ok = put(g_film[0].load(), Look::kLayerWide, Look::Layer, "the layer") && put(g_streaks.load(), Look::kStringWide, Look::Streak, "the streaks") &&
+							put(g_geom.load(), Look::kStringWide, Look::String, "the strands");
+			if (!ok) {
+				g_lookFailed = true;
+				SKSE::log::warn("colours: the liquid keeps the colours of the pictures on disk");
+				return;
+			}
+			static int said = 0;
+			if (++said <= 20) {
+				SKSE::log::info("colours: fresh {:.0f} {:.0f} {:.0f}, dried {:.0f} {:.0f} {:.0f}, changes {:.2f}", a_f.colour[0], a_f.colour[1], a_f.colour[2], a_f.dried[0], a_f.dried[1], a_f.dried[2], a_f.changes);
+			}
 		}
 
 		// Drawing thread, with g_lock held.
@@ -577,9 +778,11 @@ namespace hs::DrawTest
 				++late;
 				++g_runLate;
 				owed += a_dt;
+				DrawAgain(a_set);
 				return;
 			}
 			Jobs::Wait();
+			g_swapping = false;
 			late = 0;
 			a_dt += std::exchange(owed, 0.0f);
 			auto* tri = a_geom->GetGeometryRuntimeData().rendererData;
@@ -654,8 +857,11 @@ namespace hs::DrawTest
 				HideTube(kShort, g_verts.data() + kLong.Verts() + n * kShort.TubeVerts());
 			}
 			double streakUpload = 0;
+			g_test.film.Show();  // the work beside the game is done, and not yet started again
+			Recolour(a_set.test.fluid, context);
 			WriteStreaks(a_set, visible, context, streakUpload);
 			WriteFilm(a_set, visible, context, streakUpload);
+			g_lateBody = visible && UsesBody(a_set.test.kind) && g_body && g_test.figure.body == &g_body->body ? g_body : nullptr;
 			const auto t2 = Clock::now();
 			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
 				if (a_count > 0) {
@@ -695,8 +901,8 @@ namespace hs::DrawTest
 			const double n = static_cast<double>((std::max<std::uint64_t>)(1, a_s.writes));
 			SKSE::log::info("{}: cost a frame {:.0f} us = place {:.0f} + shape {:.0f} + upload {:.0f} + waiting {:.0f} | worst {:.0f} us, {} of {} frames over 100 us | beside the game {:.0f} us | {} snaps",
 				a_label, (a_s.solveUs + a_s.buildUs + a_s.uploadUs + a_s.waitUs) / n, a_s.solveUs / n, a_s.buildUs / n, a_s.uploadUs / n, a_s.waitUs / n, a_s.worst, a_s.over, a_s.writes, a_s.besideUs / n, a_s.snaps);
-			SKSE::log::info("{}: drawn {} frames ({} paused), stood still {}, changed mid-frame {} | player updates {}",
-				a_label, a_s.frames, a_s.paused, a_s.still, a_s.midFrame, a_s.updates);
+			SKSE::log::info("{}: drawn {} frames ({} paused), stood still {}, changed mid-frame {}, drawn again on a late frame {} | player updates {}",
+				a_label, a_s.frames, a_s.paused, a_s.still, a_s.midFrame, a_s.again, a_s.updates);
 		}
 
 		// With g_lock held.
@@ -889,7 +1095,7 @@ namespace hs::DrawTest
 			SKSE::log::info("the test mesh has {} piece{} for the layer on skin, {} spots each", layers, layers == 1 ? "" : "s", Film::kSpots);
 
 			for (auto* shape : shapes) {
-				shape->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 260.0f };
+				shape->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 600.0f };  // wide enough for a partner beside him
 				if (auto* prop = shape->GetGeometryRuntimeData().shaderProperty.get()) {
 					prop->fadeNode = root->AsFadeNode();
 				}
@@ -910,7 +1116,10 @@ namespace hs::DrawTest
 				g_filmVerts.resize(Film::kSpots);
 				g_filmCorners.assign(Film::kTriangles * 3, 0);
 				g_shownFilm.fill(Film::kTriangles * 3);
-				g_filmSerial = 0xFFFFFFFF;
+				g_sentMark.fill(0);
+				g_lateBody.reset();
+				g_lookKey = 0;  // a new copy of the mesh: its pictures are made again
+				g_lookFailed = false;
 				g_test.film.have = layers;
 				g_test.Restart();
 				g_bones.clear();
@@ -994,10 +1203,8 @@ namespace hs::DrawTest
 					SKSE::log::info("the strand is still on the player after the load: kept, not attached again");
 					g_sinceAttach = 0;
 				}
-				if (Menu::RereadWanted()) {
-					BodyReader::Forget();
-				}
-				BodyReader::Check(root, g_geom.load());
+				People(root);  // the same people as PlaceBody reads, or the two would keep reading him anew in turn
+				BodyReader::Check(g_who, g_geom.load());
 				return;
 			}
 			Attach(a_from);

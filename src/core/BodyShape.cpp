@@ -192,17 +192,28 @@ namespace hs
 				}
 				return n;
 			};
-			int head = -1;
+			// One head for each person in it: the last bone of that name within reach of the one before
+			// is the same head again.
+			std::vector<int> heads;
 			for (std::size_t i = 0; i < out.bones.size(); ++i) {
 				const auto n = lower(out.bones[i].name);
-				head = n == "head" || n.find("[head]") != std::string::npos ? static_cast<int>(i) : head;
+				if (n == "head" || n.find("[head]") != std::string::npos) {
+					auto same = std::find_if(heads.begin(), heads.end(), [&](int h) { return Length(out.bones[static_cast<std::size_t>(h)].rest.at - out.bones[i].rest.at) < 1.0f; });
+					if (same != heads.end()) {
+						*same = static_cast<int>(i);
+					} else {
+						heads.push_back(static_cast<int>(i));
+					}
+				}
 			}
-			for (std::size_t i = 0; head >= 0 && i < out.bones.size(); ++i) {
-				const auto n = lower(out.bones[i].name);
-				const auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
-				const bool body_ = has("[neck]") || has("spine") || has("[spn") || has("clavicle") || has("arm") || has("breast");
-				if (static_cast<int>(i) != head && !body_ && Length(out.bones[i].rest.at - out.bones[static_cast<std::size_t>(head)].rest.at) < 0.2f) {
-					out.heldBy[i] = head;
+			for (const int head : heads) {
+				for (std::size_t i = 0; i < out.bones.size(); ++i) {
+					const auto n = lower(out.bones[i].name);
+					const auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
+					const bool body_ = has("[neck]") || has("spine") || has("[spn") || has("clavicle") || has("arm") || has("breast");
+					if (static_cast<int>(i) != head && !body_ && Length(out.bones[i].rest.at - out.bones[static_cast<std::size_t>(head)].rest.at) < 0.2f) {
+						out.heldBy[i] = head;
+					}
 				}
 			}
 		}

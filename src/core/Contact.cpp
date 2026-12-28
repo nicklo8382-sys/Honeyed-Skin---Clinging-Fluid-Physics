@@ -433,6 +433,36 @@ namespace hs
 		return Make(p[0], p[1], p[2]);
 	}
 
+	void Bodies::Late(const Body& a_body, const std::vector<BonePose>& now)
+	{
+		poseLinks.clear();
+		for (const auto& l : a_body.links) {
+			if (l.bone >= now.size()) {
+				poseLinks.clear();
+				return;
+			}
+			poseLinks.push_back(From(now[l.bone], l.toBone));
+		}
+	}
+
+	bool Bodies::LatePlaced(const Body& a_body, const std::vector<Vec3>& rest, int tri, Pose& out_)
+	{
+		if (poseLinks.size() != a_body.links.size() || tri < 0 || static_cast<std::size_t>(tri) >= a_body.tris.size()) {
+			return false;
+		}
+		const auto& t = a_body.tris[static_cast<std::size_t>(tri)];
+		Vec3        p[3];
+		for (int k = 0; k < 3; ++k) {
+			if (t.p[k] >= rest.size()) {
+				return false;
+			}
+			const auto m = Mix(a_body.points[t.p[k]], poseLinks);
+			p[k] = Get(_mm_add_ps(Turn(m, rest[t.p[k]]), m.at));
+		}
+		out_ = Make(p[0], p[1], p[2]);
+		return true;
+	}
+
 	Pose Bodies::Placed(int tri) const
 	{
 		if (poseLinks.empty()) {

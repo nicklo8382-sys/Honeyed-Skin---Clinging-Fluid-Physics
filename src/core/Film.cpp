@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 
 namespace hs
@@ -269,6 +270,8 @@ namespace hs
 		wet.clear();
 		drawn.clear();
 		pieces.clear();
+		++turns;
+		ranOff = 0;
 		pairs.clear();
 		look = 0;
 		strung = 0;
@@ -337,6 +340,7 @@ namespace hs
 			drawn.clear();
 			pieces.clear();
 			++serial;
+			++turns;
 		}
 	}
 
@@ -672,6 +676,43 @@ namespace hs
 				if (still > 0) {
 					runs[m.to] = (std::max)(runs[m.to], 1.0f);  // it takes what lies in front of it along
 				}
+			}
+		}
+		// Its own weight beats any stickiness once it lies thick: what is above twice what the skin
+		// holds runs on to the spot below, a share each step, and nothing stands higher than three times
+		// that. With nowhere lower to go it runs off him.
+		const float top = 2 * full, most_ = 3 * full, pull = (std::max)(1e-3f, Length(g));
+		for (std::size_t k = 0, n = wet.size(); k < n; ++k) {
+			const auto i = wet[k];
+			if (deep[i] <= top || Dot(out[i], g) > 0.3f * pull) {
+				continue;  // what hangs under him drips instead
+			}
+			std::uint32_t down = 0xFFFFFFFF, thin = 0xFFFFFFFF;
+			float         steepest = 0.05f * pull, thinnest = top;
+			for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
+				const auto j = fine.sides[s].to;
+				if (known[j] != step || (deep[j] < kNothing && crowd >= kFull)) {
+					continue;
+				}
+				const Vec3  way = at[j] - at[i];
+				const float slope = Dot(g, way) / (std::max)(3e-4f, Length(way));
+				if (slope > steepest) {
+					steepest = slope;
+					down = j;
+				}
+				if (deep[j] < thinnest) {
+					thinnest = deep[j];
+					thin = j;
+				}
+			}
+			const auto to = down != 0xFFFFFFFF ? down : thin;
+			if (to != 0xFFFFFFFF) {
+				const float goes = (deep[i] > most_ ? deep[i] - most_ : 0.0f) + 0.35f * ((std::min)(deep[i], most_) - top);
+				deep[i] -= goes;
+				Pour(to, goes * fine.area[i], age[i]);
+			} else if (deep[i] > most_) {
+				ranOff += (deep[i] - most_) * fine.area[i];
+				deep[i] = most_;
 			}
 		}
 	}
@@ -1208,6 +1249,17 @@ namespace hs
 		return n;
 	}
 
+	void Film::Show()
+	{
+		if (shown.turns != turns) {
+			drawn.swap(shown.drawn);
+			pieces.swap(shown.pieces);
+			shown.turns = turns;
+		}
+		shown.use = use;
+		shown.stretched = stretched;
+	}
+
 	void Film::Keep(std::size_t n)
 	{
 		while (built.size() > n) {
@@ -1442,9 +1494,24 @@ namespace hs
 			stretched += static_cast<int>((c.size() - keep) / 3);
 			c.resize(keep);
 		}
+		for (auto& p : built) {  // a quick sum of its corners, to tell when they have changed
+			std::uint64_t h = 1469598103934665603ull ^ p.corners.size();
+			std::size_t   k = 0;
+			for (; k + 4 <= p.corners.size(); k += 4) {
+				std::uint64_t four;
+				std::memcpy(&four, p.corners.data() + k, 8);
+				h = (h ^ four) * 1099511628211ull;
+				h ^= h >> 29;
+			}
+			for (; k < p.corners.size(); ++k) {
+				h = (h ^ p.corners[k]) * 1099511628211ull;
+			}
+			p.mark = h;
+		}
 		if (built != pieces || had != drawn.size()) {
-			pieces.swap(built);
 			++serial;
 		}
+		pieces.swap(built);  // always: Show may have taken the last ones away
+		++turns;
 	}
 }

@@ -49,9 +49,9 @@ namespace hs::Jobs
 					--inside;
 				}
 			}
-			Pool()
+			explicit Pool(int a_most)
 			{
-				helpers = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2 - 1, 0, 7);
+				helpers = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2 - 1, 0, a_most);
 				for (int i = 0; i < helpers; ++i) {
 					std::thread([this] { Loop(); }).detach();
 				}
@@ -60,9 +60,15 @@ namespace hs::Jobs
 
 		Pool& Get()
 		{
-			static Pool* pool = new Pool;  // never deleted: the helpers live as long as the game
+			static Pool* pool = new Pool(7);  // never deleted: the helpers live as long as the game
 			return *pool;
 		}
+		Pool& Spare()
+		{
+			static Pool* pool = new Pool(3);
+			return *pool;
+		}
+		void RunOn(Pool& p, int a_count, const std::function<void(int)>& a_work);
 	}
 
 	namespace
@@ -124,9 +130,13 @@ namespace hs::Jobs
 
 	int Helpers() { return Get().helpers; }
 
-	void Run(int a_count, const std::function<void(int)>& a_work)
+	void Run(int a_count, const std::function<void(int)>& a_work) { RunOn(Get(), a_count, a_work); }
+	void RunAside(int a_count, const std::function<void(int)>& a_work) { RunOn(Spare(), a_count, a_work); }
+
+	namespace
 	{
-		auto& p = Get();
+	void RunOn(Pool& p, int a_count, const std::function<void(int)>& a_work)
+	{
 		if (a_count < 8 || p.helpers == 0) {
 			for (int i = 0; i < a_count; ++i) {
 				a_work(i);
@@ -155,5 +165,6 @@ namespace hs::Jobs
 			}
 			std::this_thread::yield();
 		}
+	}
 	}
 }

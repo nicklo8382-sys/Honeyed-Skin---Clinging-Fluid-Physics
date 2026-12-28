@@ -107,6 +107,10 @@ namespace hs
 		void Repose(const Figure& a_figure);
 		Pose Settled(int a_tri) const;
 		Pose Placed(int a_tri) const;
+		// The same while the liquid is still being worked out beside the game: these touch nothing that
+		// work uses. Late first, with the bones as they are now; then LatePlaced, from one thread or many.
+		static void Late(const Body& a_body, const std::vector<BonePose>& a_now);
+		static bool LatePlaced(const Body& a_body, const std::vector<Vec3>& a_rest, int a_tri, Pose& a_out);
 
 		// Which skin is wet: until when, for each triangle, on the clock given. Liquid runs more easily there.
 		void Wet(const std::vector<float>* a_until, float a_now) { wetUntil = a_until, wetNow = a_now; }

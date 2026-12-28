@@ -907,6 +907,7 @@ namespace hs
 			}
 			trails.Age(set.fluid, dt);
 			film.Update(pieces, kMaxPieces - 16, pieces.size() > kMaxPieces * 8 / 10, set.fluid, bodies, kGravity, dt);
+			drained += std::exchange(film.ranOff, 0.0f);  // what lay too thick with nowhere lower to go
 			for (auto& t : pieces) {  // a drop left lying about dries as well
 				if (t.bead && t.warm > set.fluid.stay) {
 					float all = 0;
