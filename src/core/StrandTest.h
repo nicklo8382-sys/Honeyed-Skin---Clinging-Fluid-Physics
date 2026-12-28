@@ -58,7 +58,8 @@ namespace hs
 		float    seep = 15.0f;        // ml inside, for the two tests where it runs out of him
 		float    seepOpen = 0.4f;     // 0..1: how open he is. Sets how fast it runs
 		float    streamRate = 3.0f;   // ml a second, for the steady stream
-		float    streamWidth = 3.0f;  // mm across as it leaves him. How fast it leaves follows from this and the rate
+		float    streamSpeed = 1.5f;  // m/s as it leaves him
+		float    streamWidth = 3.0f;  // mm across as it is drawn in the air. Only a look: how much and how fast are their own
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
@@ -98,6 +99,8 @@ namespace hs
 		float    onSkin = 0;       // share of it on skin at the end
 		float    onFloor = 0;      // share that reached the ground
 		float    removed = 0;      // share taken away because there were too many pieces
+		int      upward = 0;       // times a piece was not drawn up into one above it
+		int      noTrail[6] = {};  // drops moving on skin with no streak, by what stopped it: see Trails::why
 		float    shaken = 0;       // the most that moving added to what runs out of him (1 = twice as fast)
 		int      merged = 0;
 		float    streaks = 0;      // share left behind in streaks
@@ -116,8 +119,6 @@ namespace hs
 	};
 
 	bool  UsesBody(TestKind a_kind);
-	// How fast a steady stream leaves him: so much a second through an opening so wide.
-	inline float StreamSpeed(const TestSettings& a_set) { return (std::min)(8.0f, a_set.streamRate * 1e-6f / (3.1416f * 0.25e-6f * a_set.streamWidth * a_set.streamWidth)); }
 	inline bool Seeps(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kMouth || a_kind == TestKind::kInBottom || a_kind == TestKind::kInMouth; }
 	inline bool FromShaft(TestKind a_kind) { return a_kind == TestKind::kShaft || a_kind == TestKind::kStream; }
 	inline bool AtBottom(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kInBottom; }
@@ -188,6 +189,7 @@ namespace hs
 		float            seepLeft = 0;  // m3 still inside
 		Vec3             seepOn[5];     // where on his skin it comes out
 		std::size_t      seepTurn = 0;
+		std::vector<int> seepTongue;            // triangles of his tongue, when it was read
 		std::vector<int> seepRim, seepPassage;  // triangles of his skin: around the opening, and of the passage behind it
 		Vec3             seepWas, seepSpeed;    // the opening of his bottom a frame ago, and how fast it moved
 		float            seepFrom = 0;          // when it began to come out

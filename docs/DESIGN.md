@@ -458,6 +458,22 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
 - **Trail under a drop**: the streak starts from whichever of the drop's three points is on the
   skin, not only the middle one. A guess at why a bead ran a moment without one; not confirmed.
 
+## Puddles end at what stands on the ground (0.8.8)
+
+- **Walls between cells.** When a cell's height is found, two more rays go 3 cm up from it to the
+  next cell each way; `Ground::wall` keeps bit 0 (+x) and bit 1 (+y). `Update` does not flow through
+  (`Shut`), `Prepare` leaves out squares that cross one, and a cell beside one, or beside a step of
+  more than 10 cm, shows at 15% so the puddle's edge ends before it and is rounded, not cut along
+  the cells. Liquid in the air does not know walls yet.
+- **Stream.** Rate and speed are their own again. `StreamWidth` is only a look: `Thread::wide`
+  multiplies the drawn radius (1 to 12 times), so a wide stream holds and pools as a thin one.
+- **Never drawn upwards.** In `Zip`, a piece that hangs wholly below another is not taken into it.
+- **Tongue.** For the two mouth tests the reader takes meshes named `tongue` (`inner` 4); the two
+  places that start late are on it, a third and two thirds along its triangles.
+- **Why a drop has no streak**: `Trails::why[6]`, counted each frame a drop is on skin without one
+  and written in the run's log line. 0 the liquid leaves none, 1 it hangs, 2 no part of it counted
+  as on skin, 3 it moves but does not slide, 4 it jumped over 2 cm, 5 no way across.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

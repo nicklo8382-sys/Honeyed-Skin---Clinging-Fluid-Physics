@@ -40,6 +40,7 @@ namespace hs
 		const std::size_t n = static_cast<std::size_t>(wide) * wide;
 		if (deep.size() != n) {
 			high.assign(n, kUnknown);
+			wall.assign(n, 0);
 			deep.assign(n, 0.0f);
 			age.assign(n, 0.0f);
 			// These are only ever touched where there is liquid, and put back after: the square can be
@@ -76,6 +77,7 @@ namespace hs
 		firstX = x;
 		firstY = y;
 		std::vector<float> h(high.size(), kUnknown), d(deep.size(), 0.0f), a(age.size(), 0.0f);
+		std::vector<std::uint8_t> w(wall.size(), 0);
 		wet.clear();
 		known = 0;
 		for (int cy = 0; cy < wide; ++cy) {
@@ -86,6 +88,7 @@ namespace hs
 				}
 				const auto to = Cell(cx, cy), from = Cell(ox, oy);
 				h[to] = high[from];
+				w[to] = wall[from];
 				d[to] = deep[from];
 				a[to] = age[from];
 				known += h[to] > 0.5f * kUnknown;
@@ -95,14 +98,15 @@ namespace hs
 			}
 		}
 		high.swap(h);
+		wall.swap(w);
 		deep.swap(d);
 		age.swap(a);
 	}
 
-	void Ground::Take(int a_firstX, int a_firstY, const std::vector<float>& a_high)
+	void Ground::Take(int a_firstX, int a_firstY, const std::vector<float>& a_high, const std::vector<std::uint8_t>& a_wall)
 	{
 		Size();
-		if (a_high.size() != high.size()) {
+		if (a_high.size() != high.size() || a_wall.size() != wall.size()) {
 			return;
 		}
 		known = 0;
@@ -112,6 +116,7 @@ namespace hs
 				const auto to = Cell(cx, cy);
 				if (ox >= 0 && oy >= 0 && ox < wide && oy < wide && a_high[Cell(ox, oy)] > 0.5f * kUnknown) {
 					high[to] = a_high[Cell(ox, oy)];
+					wall[to] = a_wall[Cell(ox, oy)];
 				}
 				known += high[to] > 0.5f * kUnknown;
 			}
@@ -147,6 +152,20 @@ namespace hs
 		}
 		known += high[Cell(cx, cy)] <= 0.5f * kUnknown;
 		high[Cell(cx, cy)] = height;
+	}
+
+	void Ground::SetWall(float x, float y, std::uint8_t sides)
+	{
+		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
+		if (!deep.empty() && cx >= 0 && cy >= 0 && cx < wide && cy < wide) {
+			wall[Cell(cx, cy)] = sides;
+		}
+	}
+
+	bool Ground::Shut(std::size_t from, std::size_t to) const
+	{
+		const std::size_t low = (std::min)(from, to), high_ = (std::max)(from, to);
+		return (wall[low] & (high_ - low == 1 ? 1 : 2)) != 0;
 	}
 
 	std::size_t Ground::WetPlace(std::size_t nth, float& x, float& y) const
@@ -230,6 +249,9 @@ namespace hs
 			}
 			float       left = deep[i] - kRim;
 			for (const auto j : { i - 1, i + 1, i - wide, i + wide }) {
+				if (Shut(i, j)) {
+					continue;  // something stands between
+				}
 				const float there = Height(j), other = there + deep[j];
 				if (other >= top || left <= 0 || (known > 0 && high[j] <= 0.5f * kUnknown)) {  // nor into a cell nobody has looked at yet
 					continue;
@@ -349,6 +371,14 @@ namespace hs
 			const float sides = cover[i - 1] + cover[i + 1] + cover[i - wide] + cover[i + wide];
 			const float diagonals = cover[i - 1 - wide] + cover[i + 1 - wide] + cover[i - 1 + wide] + cover[i + 1 + wide];
 			smooth[i] = 0.25f * cover[i] + 0.125f * sides + 0.0625f * diagonals;
+			// Where it meets something that stands on the surface, or a step, it ends before it: or its edge
+			// there is cut along the cells, in squares.
+			for (const auto j : { i - 1, i + 1, i - wide, i + wide }) {
+				if (Shut(i, j) || (high[i] > 0.5f * kUnknown && high[j] > 0.5f * kUnknown && std::abs(high[i] - high[j]) > kFar)) {
+					smooth[i] *= 0.15f;
+					break;
+				}
+			}
 		}
 		// The height of a cell nobody has looked at is that of the wet cell beside it, not of his feet.
 		const auto height = [&](std::size_t i, std::size_t beside) { return high[i] > 0.5f * kUnknown ? high[i] : Height(beside); };
@@ -439,7 +469,7 @@ namespace hs
 				tall = (std::max)(tall, height(i, beside));
 				listed = listed && number[i] != 0xFFFFFFFF && !Pit(i);  // nor a rim hanging down a gap
 			}
-			if (!listed || tall - low > kFar) {
+			if (!listed || tall - low > kFar || Shut(q[0], q[1]) || Shut(q[3], q[2]) || Shut(q[0], q[3]) || Shut(q[1], q[2])) {
 				cut += listed ? 1 : 0;
 				continue;
 			}

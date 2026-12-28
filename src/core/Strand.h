@@ -116,6 +116,7 @@ namespace hs
 		float              warm = 0;       // s spent on skin
 		float              lain = 0;       // s spent lying on the ground
 		float              thick = 1;      // thicker or thinner than the rest of its kind
+		float              wide = 1;       // drawn this many times as thick as it is: a stream that looks wide without holding more
 		float              zipped = 0;     // m that another strand may still take from its end, see StrandTest::Zip
 		bool               spent = false;  // broke off a string at the tip: it falls as it is, without drawing itself up
 		float              blocked = 0;    // s that skin has been in the way between its two ends

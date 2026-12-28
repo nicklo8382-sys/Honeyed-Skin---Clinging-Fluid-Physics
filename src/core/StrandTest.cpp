@@ -332,6 +332,9 @@ namespace hs
 		// hole it leaves in his skin.
 		Vec3 opening = place.seepAt[0], within = opening;
 		bool known = false;
+		if (!AtBottom(set.kind) && figure.body && seepBody != figure.body) {
+			FindOpening(place.seepAt[0]);  // for his tongue
+		}
 		if (AtBottom(set.kind) && figure.body) {
 			if (seepBody != figure.body) {
 				FindOpening(place.seepAt[0]);
@@ -416,7 +419,10 @@ namespace hs
 			j.dirBefore = j.dir;
 			j.dir = out;
 			Vec3 at = place.seepAt[i];
-			if (inside) {
+			if (i >= 3 && !seepTongue.empty() && !AtBottom(set.kind)) {
+				// The two that start later are on his tongue, a third and two thirds of the way along it.
+				at = bodies.Placed(seepTongue[seepTongue.size() * (i == 3 ? 1 : 2) / 3]).a;
+			} else if (inside) {
 				at = at - out * 0.015f;  // a centimetre and a half behind his lips
 			} else if (known) {
 				at = opening;  // the rim: liquid starts just outside it
@@ -449,6 +455,7 @@ namespace hs
 		seepBody = figure.body;
 		seepRim.clear();
 		seepPassage.clear();
+		seepTongue.clear();
 		seepFound = 0;
 		const Body& b = *figure.body;
 		const auto  some = [](std::vector<int>& a_tris) {  // a few are enough for a middle
@@ -463,7 +470,9 @@ namespace hs
 		for (std::size_t t = 0; t < b.tris.size(); ++t) {
 			const auto& p = b.tris[t].p;
 			const int   part = (std::max)({ b.points[p[0]].inner, b.points[p[1]].inner, b.points[p[2]].inner });
-			if (part == 1) {
+			if (part == 4) {
+				seepTongue.push_back(static_cast<int>(t));
+			} else if (part == 1) {
 				seepRim.push_back(static_cast<int>(t));
 			} else if (part == 2) {
 				seepPassage.push_back(static_cast<int>(t));
@@ -615,7 +624,7 @@ namespace hs
 			if (stream) {
 				// A steady stream is one short spurt after another with nothing between and nothing that
 				// swells or fades: so much a second at one speed.
-				j.speed = StreamSpeed(set);
+				j.speed = set.streamSpeed;
 				j.lasts = 0.25f;
 				amount = set.streamRate * 1e-6f * j.lasts;
 				j.next = time + j.lasts;
@@ -652,6 +661,11 @@ namespace hs
 			t.held[0] = t.held[1] = false;
 			t.source = static_cast<int>(i);
 			t.feeding = true;
+			if (stream) {
+				// As wide as asked for, to look at: so many times what this much liquid at this speed is.
+				const float real = std::sqrt(set.streamRate * 1e-6f / (3.1416f * (std::max)(0.05f, j.speed)));
+				t.wide = std::clamp(0.0005f * set.streamWidth / (std::max)(1e-5f, real), 1.0f, 12.0f);
+			}
 			t.thick = by(0.5f);
 			poured += first;
 			Add(std::move(t));
@@ -748,6 +762,11 @@ namespace hs
 			bool        near_ = false;
 			for (std::size_t k = 0; k < pieces.size() && !a.volume.empty(); ++k) {
 				auto& b = pieces[k];
+				if (k != i && boxes[i].hi.z < boxes[k].lo.z + 0.002f && !a.volume.empty() && !b.volume.empty() && boxes[i].lo.x <= boxes[k].hi.x + reach && boxes[k].lo.x <= boxes[i].hi.x + reach &&
+					boxes[i].lo.y <= boxes[k].hi.y + reach && boxes[k].lo.y <= boxes[i].hi.y + reach && boxes[k].lo.z - boxes[i].hi.z <= reach && (b.held[0] || b.held[1] || b.Touching() > 0)) {
+					++run.upward;  // it hangs below one that sits on skin: it is never drawn up into it. (Two parts of one falling stream still join.)
+					continue;
+				}
 				if (k == i || b.lain > 0 || b.volume.empty() || b.bead || b.Segments() < 3 || boxes[i].lo.x > boxes[k].hi.x + reach || boxes[k].lo.x > boxes[i].hi.x + reach ||
 					boxes[i].lo.y > boxes[k].hi.y + reach || boxes[k].lo.y > boxes[i].hi.y + reach || boxes[i].lo.z > boxes[k].hi.z + reach || boxes[k].lo.z > boxes[i].hi.z + reach) {
 					continue;
@@ -1209,6 +1228,7 @@ namespace hs
 				trails.Follow(t, Warmed(set.fluid, t.warm, t.thick), bodies, dt);
 			}
 			trails.Age(set.fluid, dt);
+			std::copy(std::begin(trails.why), std::end(trails.why), std::begin(run.noTrail));
 			if (seepSkin > 0 && Seeps(set.kind) && !jets.empty()) {
 				// On to the skin at one of the places in turn.
 				// The places after the third start a second later: by then the skin below is wet.

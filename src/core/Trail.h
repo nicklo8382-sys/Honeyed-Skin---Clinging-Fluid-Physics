@@ -15,6 +15,9 @@ namespace hs
 		// is torn there, so it is not drawn as a blade between them.
 		void Tear(const Bodies& a_bodies, bool a_all);
 
+		// Frames a drop was on skin with no streak, by what stopped it: 0 the liquid leaves none, 1 it hangs,
+		// 2 no part of it counted as on skin, 3 it moves but does not slide, 4 it jumped over 2 cm, 5 no way across.
+		int why[6] = {};
 		static constexpr std::size_t kMost = StreakKind::streaks;  // streaks, as many as can be drawn
 		static constexpr std::size_t kMarks = 32;  // in each; a longer one goes on in the next
 

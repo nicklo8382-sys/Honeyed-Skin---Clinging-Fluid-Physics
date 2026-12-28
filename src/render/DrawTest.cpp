@@ -91,6 +91,7 @@ namespace hs::DrawTest
 		bool                                    g_ownEyes = false;  // first person, with the mesh hung beside his body
 		bool                                    g_inner = false;  // the test in use starts inside him: his body is read with what is inside
 		std::uint64_t                           g_rays = 0, g_rayHits = 0, g_rayBodies = 0, g_rayNothing = 0;
+		std::uint64_t                           g_walls = 0;  // cells with something standing beside them
 		std::array<std::uint64_t, 64>           g_rayLayers{};  // what the rays down stopped on, by the game's kind of thing
 		std::size_t                             g_lookTurn = 0;
 		std::uint64_t                           g_puddleMark = 0;
@@ -283,6 +284,20 @@ namespace hs::DrawTest
 			return false;  // someone or something in the way all the way down: asked again later
 		}
 
+		// Whether something of the world stands between two places on the ground, three centimetres up.
+		bool Between(RE::bhkWorld* a_world, const Vec3& a_from, const Vec3& a_to)
+		{
+			const float     scale = RE::bhkWorld::GetWorldScale();
+			const auto      from = ToWorld(a_from), to = ToWorld(a_to);
+			RE::bhkPickData pick;
+			pick.rayInput.from = RE::hkVector4(from.x * scale, from.y * scale, from.z * scale, 0.0f);
+			pick.rayInput.to = RE::hkVector4(to.x * scale, to.y * scale, to.z * scale, 0.0f);
+			pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
+			a_world->PickObject(pick);
+			++g_rays;
+			return pick.rayOutput.HasHit() && pick.rayOutput.hitFraction < 1.0f && IsWorld(pick.rayOutput.rootCollidable->GetCollisionLayer());
+		}
+
 		// Finds the heights liquid is about to need: under drops that are falling, and beside puddles.
 		// Main thread, while nothing else uses g_test.
 		void LookAtGround(RE::Actor* a_player, const TestPlace& a_place, float a_size)
@@ -308,6 +323,14 @@ namespace hs::DrawTest
 					if (LookDown(world, a_x, a_y, a_place.floor, height)) {
 						g_look.Set(a_x, a_y, height);
 						g_test.ground.Set(a_x, a_y, height);
+						// And what stands between it and the next cell each way: a wall, a table leg, a candle.
+						if (height > a_place.floor - 1.5f) {
+							const Vec3         here{ a_x, a_y, height + 0.03f };
+							const std::uint8_t sides = static_cast<std::uint8_t>((Between(world, here, { a_x + Ground::kCell, a_y, here.z }) ? 1 : 0) | (Between(world, here, { a_x, a_y + Ground::kCell, here.z }) ? 2 : 0));
+							g_walls += sides != 0;
+							g_look.SetWall(a_x, a_y, sides);
+							g_test.ground.SetWall(a_x, a_y, sides);
+						}
 					} else {
 						g_lookLater[Spot(a_x, a_y)] = g_lookNow + 60;  // something in the way all the way down: not asked again for a second
 					}
@@ -345,7 +368,7 @@ namespace hs::DrawTest
 			// Each height found went to both. All of them again only when the test's own has fewer: it was
 			// started again, or the two squares were not in the same place for a frame.
 			if (g_test.ground.known < g_look.known) {
-				g_test.ground.Take(g_look.firstX, g_look.firstY, g_look.Heights());
+				g_test.ground.Take(g_look.firstX, g_look.firstY, g_look.Heights(), g_look.Walls());
 			}
 			if (g_lookLater.size() > 20000) {
 				g_lookLater.clear();
@@ -622,6 +645,8 @@ namespace hs::DrawTest
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
 				line += std::format(", {} strings from skin, {} strings let go, squashed {} times", r.strung, r.parted, r.pressed);
+				line += std::format(", {} times a piece was not drawn up into one above it, drops on skin with no streak so far (frames, by cause 0-5): {} {} {} {} {} {}", r.upward, r.noTrail[0], r.noTrail[1], r.noTrail[2],
+					r.noTrail[3], r.noTrail[4], r.noTrail[5]);
 				if (AtBottom(r.kind)) {
 					line += std::format(", moving added up to {:.0f}% to what ran out", r.shaken * 100);
 				}
@@ -631,6 +656,7 @@ namespace hs::DrawTest
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
 				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} stopped on the world, {} went through something else, {} found nothing below; by kind:",
 					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
+				line += std::format(" {} cells have something standing beside them;", g_walls);
 				for (std::size_t k = 0; k < g_rayLayers.size(); ++k) {
 					if (g_rayLayers[k] > 0) {
 						line += std::format(" {}x{}", k, g_rayLayers[k]);
@@ -735,7 +761,7 @@ namespace hs::DrawTest
 				fresh = true;
 			}
 			bool other = false;
-			g_inner = false;  // nothing starts as pieces inside him any more: it is carried as an amount to the opening
+			g_inner = a_set.test.kind == TestKind::kMouth || a_set.test.kind == TestKind::kInMouth;  // his tongue is read for these: two of the places are on it
 			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other, a_set.partner)) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return now;
@@ -1234,6 +1260,9 @@ namespace hs::DrawTest
 						p = { n.x, n.y, n.z };
 					}
 					PointRadii(*job.piece, radii);
+					for (float& r : radii) {
+						r *= job.piece->wide;  // a stream drawn wider than it is
+					}
 					solid.clear();
 					for (float& r : radii) {
 						solid.push_back(r / kSolid);

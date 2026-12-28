@@ -296,7 +296,11 @@ namespace hs
 				}
 			}
 		}
+		const bool drop = t.bead && t.Segments() == 2 && (t.touch[0].shape >= 0 || t.touch[1].shape >= 0 || t.touch[2].shape >= 0);
 		if (i < 0) {
+			if (drop) {
+				++why[coat_(f) <= 0 ? 0 : t.hangs ? 1 : 2];
+			}
 			return leave();
 		}
 		const auto        on_ = static_cast<std::size_t>(i);
@@ -312,6 +316,9 @@ namespace hs
 			line->seen = true;
 		}
 		if (quick < 0.0005f && !line) {
+			if (drop && Length(t.vel[1]) > 0.01f) {
+				++why[3];  // it moves, but the skin under it says it does not slide
+			}
 			return;  // it has not set off yet
 		}
 
@@ -329,6 +336,7 @@ namespace hs
 				return;  // nothing worth drawing
 			}
 			if (gone > 0.02f) {  // it let go in between, or another end leads now
+				why[4] += drop;
 				return leave();
 			}
 		}
@@ -345,6 +353,7 @@ namespace hs
 		Vec3        across = Cross(out, way);
 		const float l = Length(across);
 		if (l < 1e-7f) {
+			why[5] += drop;
 			return;
 		}
 		across = across * (1 / l);

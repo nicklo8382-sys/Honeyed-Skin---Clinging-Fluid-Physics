@@ -35,7 +35,7 @@ namespace hs
 		void Centre(const Vec3& a_middle, float a_flat);
 		// Heights from a square of the same size that may lie a little differently. Only while nothing
 		// else uses this.
-		void Take(int a_firstX, int a_firstY, const std::vector<float>& a_high);
+		void Take(int a_firstX, int a_firstY, const std::vector<float>& a_high, const std::vector<std::uint8_t>& a_wall);
 
 		float At(float a_x, float a_y) const;
 		float Deep(float a_x, float a_y) const;  // m of liquid lying there
@@ -43,6 +43,10 @@ namespace hs
 		bool                      Knows(float a_x, float a_y) const;
 		void                      Set(float a_x, float a_y, float a_height);
 		const std::vector<float>& Heights() const { return high; }
+		// Something stands between this cell and the next: bit 0 towards +x, bit 1 towards +y. A wall, a
+		// table leg, a candle. Liquid does not run through, and a puddle ends there.
+		void                             SetWall(float a_x, float a_y, std::uint8_t a_sides);
+		const std::vector<std::uint8_t>& Walls() const { return wall; }
 		// The cells with liquid on them, as places.
 		std::size_t WetPlace(std::size_t a_nth, float& a_x, float& a_y) const;
 		void  Land(float a_x, float a_y, float a_volume);
@@ -78,6 +82,7 @@ namespace hs
 
 	private:
 		std::vector<float>         high, deep, age;
+		std::vector<std::uint8_t>  wall;
 		std::vector<std::uint32_t> wet, number;
 		std::vector<float>         moved, cover, smooth;
 		std::vector<std::uint32_t> near_, fine, fineUsed;
@@ -90,6 +95,7 @@ namespace hs
 		bool  Pit(std::size_t a_cell) const { return Height(a_cell) < flat - 1.5f; }
 		void  Size();
 		void  ClearDrawn();
+		bool  Shut(std::size_t a_from, std::size_t a_to) const;  // between two cells side by side
 		std::size_t Cell(int a_x, int a_y) const { return static_cast<std::size_t>(a_y) * static_cast<std::size_t>(wide) + static_cast<std::size_t>(a_x); }
 	};
 }

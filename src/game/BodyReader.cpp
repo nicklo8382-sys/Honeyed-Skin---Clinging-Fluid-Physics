@@ -44,9 +44,12 @@ namespace hs::BodyReader
 		// Skin and clothes that can be seen. Not hair, painted-on layers or hidden helper shapes.
 		bool g_inner = false;
 
-		// 1 the rim of his bottom, 2 the passage behind it, 3 the lining of his mouth, 0 none of them.
+		// 1 the rim of his bottom, 2 the passage behind it, 3 the lining of his mouth, 4 his tongue, 0 none of them.
 		std::uint8_t Inside(const std::string& a_lower)
 		{
+			if (a_lower.find("tongue") != std::string::npos) {
+				return 4;
+			}
 			if (a_lower.find("anus") != std::string::npos) {
 				return a_lower.find("rim") != std::string::npos ? 1 : 2;
 			}
@@ -77,13 +80,13 @@ namespace hs::BodyReader
 			if (name == "strand") {
 				return false;  // liquid of another mod
 			}
-			for (const char* word : { "ovl", "collision", "virtual", "hdt", "hair", "brow", "lash", "teeth", "tongue", "sheen", "fluid" }) {
+			for (const char* word : { "ovl", "collision", "virtual", "hdt", "hair", "brow", "lash", "teeth", "sheen", "fluid" }) {
 				if (name.find(word) != std::string::npos) {
 					return false;
 				}
 			}
 			// What is inside him: only for the tests that start there.
-			if (Inside(name) != 0 && !g_inner) {
+			if (const auto in = Inside(name); in != 0 && !(g_inner && in == 4)) {  // only his tongue, and only when asked
 				return false;
 			}
 			for (const RE::NiAVObject* up = a_geom->parent; up; up = up->parent) {
