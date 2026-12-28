@@ -515,7 +515,9 @@ namespace hs
 				const float under = Under(t.touch[1].shape);
 				if (t.leaving) {
 					// Once it is off the thick part it is a drop like any other.
-					t.leaving = under > 0.3f * full || t.age < 0.5f;
+					// It is helped to run off (see Bodies). One that still has not got away in five seconds
+					// lies where there is no slope, and runs back in.
+					t.leaving = (under > 0.3f * full && t.age < 5.0f) || t.age < 0.5f;
 				} else if (under > 0.15f * full) {
 					rate = 5 * (std::min)(1.0f, under / full);  // it runs into a puddle and is part of it
 				}
@@ -684,8 +686,15 @@ namespace hs
 		const float top = 2 * full, most_ = 3 * full, pull = (std::max)(1e-3f, Length(g));
 		for (std::size_t k = 0, n = wet.size(); k < n; ++k) {
 			const auto i = wet[k];
-			if (deep[i] <= top || Dot(out[i], g) > 0.3f * pull) {
-				continue;  // what hangs under him drips instead
+			if (deep[i] <= top) {
+				continue;
+			}
+			if (Dot(out[i], g) > 0.3f * pull) {  // what hangs under him drips instead, but no thicker than this
+				if (deep[i] > most_) {
+					ranOff += (deep[i] - most_) * fine.area[i];
+					deep[i] = most_;
+				}
+				continue;
 			}
 			std::uint32_t down = 0xFFFFFFFF, thin = 0xFFFFFFFF;
 			float         steepest = 0.05f * pull, thinnest = top;

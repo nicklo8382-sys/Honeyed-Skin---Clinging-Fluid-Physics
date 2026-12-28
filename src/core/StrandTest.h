@@ -92,6 +92,7 @@ namespace hs
 		int      strung = 0, pressed = 0;  // strings begun from skin, and times skin squashed the layer
 		int      parted = 0;       // strings that grew too long, or had skin come between their ends
 		float    hardest = 0;      // m/s
+		int      jumps = 0;        // times skin under liquid jumped
 		int      roll = 0;         // which throw of the dice this was, see TestSettings
 		float    reach = 0;        // m: furthest it got from where it was thrown, along the ground
 	};

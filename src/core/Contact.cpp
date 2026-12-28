@@ -15,6 +15,7 @@ namespace hs
 		constexpr float kSit = 0.2f;      // a point rests this much of its radius above the skin
 		constexpr float kSitBead = 0.05f;  // a drop is a dome: its middle is at the skin
 		constexpr float kFastest = 1.0f;  // m/s over skin
+		constexpr float kJump = 6.0f;     // m/s: skin faster than this has jumped, not moved
 		constexpr float kLump = 4e-6f;    // m3: more than this does not hang from a single point
 		constexpr float kWetEase = 1.7f;  // how much quicker it runs over wet skin
 		constexpr int   kPatience = 12;   // steps before liquid that let go may stick again
@@ -1053,7 +1054,16 @@ namespace hs
 		Vec3 want = (force - out * weight) * (big / (3 * f.skin * area));
 		want = want * (1 - 0.5f * f.coating);
 		if (f.hold > 0 && Length(force - out * weight) + 0.5f * m * Length(jolt) < 3 * f.hold * area * (Length(c.slide) > 0.002f ? 0.3f : 1.0f)) {
-			want = {};  // it lies still until it is heavy enough or shaken
+			want = t.leaving ? want : Vec3{};  // it lies still until it is heavy enough or shaken
+		}
+		if (t.leaving) {
+			// A drop the layer has just let go is helped on its way: twice the pull, and where there is any
+			// slope at all, no slower than two centimetres a second. So it runs off and does not sit there.
+			want = want * 2.0f;
+			const Vec3 along = force - out * weight;
+			if (const float steep = Length(along), w = Length(want); steep > 0.05f * Length(force) && w < 0.02f) {
+				want = along * (0.02f / steep);
+			}
 		}
 		if (IsWet(c.shape)) {
 			want = want * kWetEase;  // it goes on over what is there already
@@ -1449,7 +1459,13 @@ namespace hs
 				best = found;
 			}
 			const Vec3  moving = p - At(best, step).ToWorld(At(best, step + 1).ToLocal(p));
-			const Vec3  under = moving * (1 / h);
+			Vec3        under = moving * (1 / h);
+			// Skin does not really move this fast: it is a bone that jumped, as cloth on a cloak's own
+			// physics can. Liquid is not thrown by it.
+			if (const float quick = Length(under); quick > kJump) {
+				under = under * (kJump / quick);
+				++stats.jumps;
+			}
 			const Vec3  relative = t.vel[i] - under;
 			const float into = -Dot(relative, normal);
 			t.pos[i] = p;

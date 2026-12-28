@@ -877,6 +877,7 @@ namespace hs
 			run.splashes += r.contact.splashes;
 			run.letGo += r.contact.letGo;
 			run.hardest = (std::max)(run.hardest, r.contact.hardest);
+			run.jumps += r.contact.jumps;
 			run.biggestDrop = (std::max)(run.biggestDrop, r.biggest / (std::max)(1e-12f, poured));
 			if (r.snapAt >= 0 && run.snapTime < 0) {
 				run.snapTime = r.snapAt;

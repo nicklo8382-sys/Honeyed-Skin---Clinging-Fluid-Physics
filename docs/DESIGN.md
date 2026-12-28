@@ -283,6 +283,16 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
   starting colours they equal the files on disk byte for byte (`tests/look_test.cpp`). `Recolour` writes
   them into the game's copies, and leaves those alone if they can't be written.
 
+## After the first run of 0.7.0 (0.7.1)
+
+- The weight rule skipped skin that faces down, so liquid funnelled there stood up to 40 cm deep in
+  the log. It is now capped there too; what is over runs off.
+- Skin moving faster than 6 m/s under liquid has jumped (a cloak on its own physics does): liquid no
+  longer takes that speed. The run's log line counts the jumps.
+- A drop shed by the layer is helped to run off (Nick's idea): twice the pull along the skin, never held
+  still, and at least 2 cm/s wherever there is a slope. Only one still there after five seconds, on
+  level skin, runs back in.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

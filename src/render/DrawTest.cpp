@@ -395,8 +395,8 @@ namespace hs::DrawTest
 			bool                         full = false;  // the layer was at the most that can be drawn
 			std::size_t                  room = Film::kSpots;
 			if (UsesBody(r.kind)) {
-				line = std::format("{}: {:.1f} ml, on skin {:.0f}%, on the ground {:.0f}%, up to {} pieces, {} joined, {} splashed, {} let go, hardest hit {:.1f} m/s",
-					names[static_cast<int>(r.kind)], r.poured, r.onSkin * 100.0f, r.onFloor * 100.0f, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest);
+				line = std::format("{}: {:.1f} ml, on skin {:.0f}%, on the ground {:.0f}%, up to {} pieces, {} joined, {} splashed, {} let go, hardest hit {:.1f} m/s, skin jumped {} times",
+					names[static_cast<int>(r.kind)], r.poured, r.onSkin * 100.0f, r.onFloor * 100.0f, r.mostPieces, r.merged, r.splashes, r.letGo, r.hardest, r.jumps);
 				if (r.kind == TestKind::kShaft) {
 					line += std::format(", reached {:.2f} m", r.reach);
 				}

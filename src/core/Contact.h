@@ -55,6 +55,7 @@ namespace hs
 		int   splashes = 0;
 		int   letGo = 0;
 		float hardest = 0;  // m/s
+		int   jumps = 0;    // times skin under liquid moved faster than skin can
 	};
 
 	// The skin near the liquid for one frame, cut into equal steps.
