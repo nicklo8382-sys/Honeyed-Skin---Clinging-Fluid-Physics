@@ -88,6 +88,7 @@ namespace hs::DrawTest
 		RE::NiAVObject*                         g_hungRoot = nullptr;  // his body when the mesh was hung up: only ever compared
 		bool                                    g_inner = false;  // the test in use starts inside him: his body is read with what is inside
 		std::uint64_t                           g_rays = 0, g_rayHits = 0, g_rayBodies = 0, g_rayNothing = 0;
+		std::array<std::uint64_t, 64>           g_rayLayers{};  // what the rays down stopped on, by the game's kind of thing
 		std::size_t                             g_lookTurn = 0;
 		std::uint64_t                           g_puddleMark = 0;
 		std::uint32_t                           g_puddleShown = Film::kTriangles * 3;
@@ -230,32 +231,49 @@ namespace hs::DrawTest
 
 		// What is under a place: the ground, a floor, a bed, a table. One ray straight down through the
 		// game's own collision world. Main thread. False when the ray could not be cast.
+		// What a ray down may stop on: the world that stays where it is. Not people, nor what other mods
+		// hang around them to hit or be hit, nor loose things, nor the invisible ramps laid over stairs:
+		// liquid that came to lie on those hung in the air.
+		bool IsWorld(RE::COL_LAYER a_layer)
+		{
+			using L = RE::COL_LAYER;
+			return a_layer == L::kStatic || a_layer == L::kAnimStatic || a_layer == L::kTransparent || a_layer == L::kTrees || a_layer == L::kTerrain || a_layer == L::kGround;
+		}
+
 		bool LookDown(RE::bhkWorld* a_world, float a_x, float a_y, float a_flat, float& a_height)
 		{
-			const auto  top = ToWorld({ a_x, a_y, a_flat + 1.4f }), bottom = ToWorld({ a_x, a_y, a_flat - 2.0f });
 			const float scale = RE::bhkWorld::GetWorldScale();
-			RE::bhkPickData pick;
-			pick.rayInput.from = RE::hkVector4(top.x * scale, top.y * scale, top.z * scale, 0.0f);
-			pick.rayInput.to = RE::hkVector4(bottom.x * scale, bottom.y * scale, bottom.z * scale, 0.0f);
-			pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
-			a_world->PickObject(pick);
-			++g_rays;
+			float       from = a_flat + 1.4f;
+			const float to = a_flat - 2.0f;
 			a_height = a_flat;
-			if (!pick.rayOutput.HasHit() || !(pick.rayOutput.hitFraction < 1.0f)) {
-				// Nothing for two metres down: a drop, a gap between planks. Liquid falls out of sight
-				// there and no puddle hangs in the air at the height of his feet.
-				++g_rayNothing;
-				a_height = a_flat - 2.0f;
-				return true;
+			// Through whatever is not the world, a few times over.
+			for (int pass = 0; pass < 4 && from > to + 0.05f; ++pass) {
+				const auto      top = ToWorld({ a_x, a_y, from }), bottom = ToWorld({ a_x, a_y, to });
+				RE::bhkPickData pick;
+				pick.rayInput.from = RE::hkVector4(top.x * scale, top.y * scale, top.z * scale, 0.0f);
+				pick.rayInput.to = RE::hkVector4(bottom.x * scale, bottom.y * scale, bottom.z * scale, 0.0f);
+				pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
+				a_world->PickObject(pick);
+				++g_rays;
+				if (!pick.rayOutput.HasHit() || !(pick.rayOutput.hitFraction < 1.0f)) {
+					// Nothing for two metres down: a drop, a gap between planks. Liquid falls out of sight
+					// there and no puddle hangs in the air at the height of his feet.
+					++g_rayNothing;
+					a_height = to;
+					return true;
+				}
+				const auto  layer = pick.rayOutput.rootCollidable->GetCollisionLayer();
+				const float hit = from - (from - to) * pick.rayOutput.hitFraction;
+				++g_rayLayers[static_cast<std::size_t>(layer) & 63];
+				if (IsWorld(layer)) {
+					++g_rayHits;
+					a_height = hit;
+					return true;
+				}
+				++g_rayBodies;
+				from = hit - 0.02f;
 			}
-			const auto layer = pick.rayOutput.rootCollidable->GetCollisionLayer();
-			if (layer == RE::COL_LAYER::kBiped || layer == RE::COL_LAYER::kCharController || layer == RE::COL_LAYER::kDeadBip || layer == RE::COL_LAYER::kBipedNoCC) {
-				++g_rayBodies;  // someone stands there: not known yet. Asked again once they have moved
-				return false;
-			}
-			++g_rayHits;
-			a_height = a_flat + 1.4f - 3.4f * pick.rayOutput.hitFraction;
-			return true;
+			return false;  // someone or something in the way all the way down: asked again later
 		}
 
 		// Finds the heights liquid is about to need: under drops that are falling, and beside puddles.
@@ -474,7 +492,8 @@ namespace hs::DrawTest
 				const auto find = [&](const char* a_name) -> RE::NiAVObject* {
 					if (g_body) {
 						for (std::size_t i = 0; i < g_body->body.bones.size() && i < g_body->nodes.size(); ++i) {
-							if (g_body->body.bones[i].name == a_name) {
+							// Other mods rename the bones of a face: the name wanted is then the end of a longer one.
+							if (g_body->body.bones[i].name == a_name || g_body->body.bones[i].name.ends_with(std::string(" ") + a_name)) {
 								return g_body->nodes[i].get();
 							}
 						}
@@ -556,7 +575,8 @@ namespace hs::DrawTest
 		// One line for each finished run, in the menu and the log.
 		void Report(const Menu::Settings& a_set)
 		{
-			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth" };
+			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth" };
+			static_assert(std::size(names) == static_cast<std::size_t>(TestKind::kTotal));  // 0.8.3 crashed here: two tests more than names
 			const auto&                  r = g_test.last;
 			const auto&                  t = a_set.test;
 			std::string                  line;
@@ -576,8 +596,14 @@ namespace hs::DrawTest
 					line += std::format(", {} stretched triangles of the layer left out just now", g_test.film.shown.stretched);
 				}
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
-				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} hit the world, {} hit a body, {} found nothing below)",
+				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} stopped on the world, {} went through something else, {} found nothing below; by kind:",
 					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
+				for (std::size_t k = 0; k < g_rayLayers.size(); ++k) {
+					if (g_rayLayers[k] > 0) {
+						line += std::format(" {}x{}", k, g_rayLayers[k]);
+					}
+				}
+				line += ")";
 				if (g_test.ground.Wet() > 0) {
 					line += std::format(", puddles now on {} cells from {:.0f} cm below his feet to {:.0f} cm above, {} squares left out at a step, {} corners with a height borrowed from beside",
 						g_test.ground.Wet(), (g_test.ground.flat - g_test.ground.lowest) * 100, (g_test.ground.highest - g_test.ground.flat) * 100, g_test.ground.cut, g_test.ground.lent);

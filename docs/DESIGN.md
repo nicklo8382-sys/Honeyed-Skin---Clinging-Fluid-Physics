@@ -377,6 +377,22 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
   On a late frame an end on skin goes with the skin, an end in the air stays where it was in the
   world, shared out along the strand (`WriteTubesAgain`).
 
+## What 0.8.3 showed in game (0.8.4)
+
+- **Crash.** The run report had a name for 11 tests and there were 13: the first finished run of a
+  new test read past the list. Now 13, with a `static_assert` beside it.
+- **Liquid in the air.** Rays down stopped on anything a line of sight stops on, and other mods hang
+  shapes around people for hits. Strings came to lie on those and puddles formed on them. A ray now
+  stops only on the fixed world (static, animated static, transparent, trees, terrain, ground) and
+  goes on through anything else, up to four times. The run line lists what was hit by kind.
+- **Lip bones.** A physics mod renames the bones of the face (`hdtSSEPhysics_AutoRename_Head_... Bottom
+  Lip Center`). A bone is now also found when the name wanted is the end of a longer one.
+- **Puddle edges.** With the heights right they still looked like shards: the outline ran straight
+  from cell to cell, in 4 cm pieces. The mesh is now made at half cells, with the cover rounded off
+  between cells (a four-point curve each way). Four times the corners; the limits are unchanged.
+- First person: the game hides his body (flag bit 0) and leaves its fade at 1. Not yet seen in game.
+- Clothed read: 955 ms in all, 663 of it the finer skin (was 2642 and 2250).
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

@@ -298,25 +298,52 @@ namespace hs
 		}
 		// The height of a cell nobody has looked at is that of the wet cell beside it, not of his feet.
 		const auto height = [&](std::size_t i, std::size_t beside) { return high[i] > 0.5f * kUnknown ? high[i] : Height(beside); };
-		const auto corner = [&](std::size_t i, std::size_t beside) -> std::uint32_t {
-			if (number[i] >= 0xFFFFFFFE) {
+		// Drawn twice as fine as the cells, with the cover rounded off between them: straight from cell to
+		// cell, a puddle's edge is made of 4 cm pieces and looks like shards from close by. A fine place
+		// is counted in half cells: even = the middle of a cell, odd = half way to the next.
+		const auto curve = [](float a, float b, float c, float d) { return std::clamp((9.0f * (b + c) - a - d) * (1.0f / 16.0f), 0.0f, 1.0f); };
+		const auto shows = [&](int fx, int fy) {
+			const int  cx = fx >> 1, cy = fy >> 1;
+			const auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= kWide || y >= kWide ? 0.0f : smooth[Cell(x, y)]; };
+			const auto down = [&](int x) { return (fy & 1) ? curve(at(x, cy - 1), at(x, cy), at(x, cy + 1), at(x, cy + 2)) : at(x, cy); };
+			return (fx & 1) ? curve(down(cx - 1), down(cx), down(cx + 1), down(cx + 2)) : down(cx);
+		};
+		fine.assign(static_cast<std::size_t>(4) * kWide * kWide, 0xFFFFFFFF);
+		const auto corner = [&](int fx, int fy, std::size_t beside) -> std::uint32_t {
+			auto& n = fine[static_cast<std::size_t>(fy) * 2 * kWide + static_cast<std::size_t>(fx)];
+			if (n == 0xFFFFFFFF) {
 				if (spots.size() >= kMost) {
 					return 0xFFFFFFFF;
 				}
-				number[i] = static_cast<std::uint32_t>(spots.size());
-				const int cx = static_cast<int>(i % kWide), cy = static_cast<int>(i / kWide);
-				Spot      s;
-				s.at = { (static_cast<float>(cx + firstX) + 0.5f) * kCell, (static_cast<float>(cy + firstY) + 0.5f) * kCell, height(i, beside) + kLift + (std::min)(deep[i], 0.002f) };
-				lent += high[i] > 0.5f * kUnknown ? 0 : 1;
-				lowest = (std::min)(lowest, s.at.z);
-				highest = (std::max)(highest, s.at.z);
+				n = static_cast<std::uint32_t>(spots.size());
+				// Its height, and how deep and old the liquid is: from the one, two or four cells it lies between.
+				float tall = 0, lies = 0, old = 0;
+				int   of = 0, wetOf = 0;
+				for (int y = fy >> 1; y <= (fy >> 1) + (fy & 1); ++y) {
+					for (int x = fx >> 1; x <= (fx >> 1) + (fx & 1); ++x) {
+						const auto i = Cell(x, y);
+						tall += height(i, beside);
+						lies += deep[i];
+						lent += high[i] > 0.5f * kUnknown ? 0 : 1;
+						++of;
+						if (deep[i] > 0) {
+							old += age[i];
+							++wetOf;
+						}
+					}
+				}
+				Spot s;
+				s.at = { (static_cast<float>(fx) * 0.5f + static_cast<float>(firstX) + 0.5f) * kCell, (static_cast<float>(fy) * 0.5f + static_cast<float>(firstY) + 0.5f) * kCell,
+					tall / static_cast<float>(of) + kLift + (std::min)(lies / static_cast<float>(of), 0.002f) };
 				// The layer's picture shows liquid from a third of the way across: twice the smoothed
 				// cover puts the rim where the cover is a quarter.
-				s.deep = 0.001f * std::clamp(2.0f * smooth[i], 0.0f, 1.0f);
-				s.dry = DryLook(f, deep[i] > 0 ? age[i] : age[beside]);
+				s.deep = 0.001f * std::clamp(2.0f * shows(fx, fy), 0.0f, 1.0f);
+				s.dry = DryLook(f, wetOf ? old / static_cast<float>(wetOf) : age[beside]);
+				lowest = (std::min)(lowest, s.at.z);
+				highest = (std::max)(highest, s.at.z);
 				spots.push_back(s);
 			}
-			return number[i];
+			return n;
 		};
 		// A square between four cells is drawn when one of them is wet and they are one surface.
 		for (const auto w : near_) {
@@ -326,12 +353,12 @@ namespace hs
 			}
 			const std::size_t q[4] = { Cell(qx, qy), Cell(qx + 1, qy), Cell(qx + 1, qy + 1), Cell(qx, qy + 1) };
 			std::size_t       beside = deep.size();
-			float             shows = 0;
+			float             most = 0;
 			for (const auto i : q) {
 				beside = beside == deep.size() && deep[i] > 0 ? i : beside;
-				shows = (std::max)(shows, number[i] == 0xFFFFFFFF ? 0.0f : smooth[i]);
+				most = (std::max)(most, number[i] == 0xFFFFFFFF ? 0.0f : smooth[i]);
 			}
-			if (shows <= 0.01f || corners.size() + 6 > 65000 * 3) {
+			if (most <= 0.01f || corners.size() + 24 > 65000 * 3) {
 				continue;
 			}
 			if (beside == deep.size()) {  // none of the four is wet itself: the nearest that is
@@ -355,16 +382,16 @@ namespace hs
 				cut += listed ? 1 : 0;
 				continue;
 			}
-			std::uint32_t c[4];
+			std::uint32_t c[9];
 			bool          fits = true;
-			for (std::size_t k = 0; k < 4; ++k) {
-				c[k] = corner(q[k], beside);
+			for (int k = 0; k < 9; ++k) {
+				c[k] = corner(2 * qx + k % 3, 2 * qy + k / 3, beside);
 				fits = fits && c[k] != 0xFFFFFFFF;
 			}
 			if (!fits) {
 				continue;
 			}
-			for (const int k : { 0, 1, 2, 0, 2, 3 }) {
+			for (const int k : { 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7 }) {
 				corners.push_back(static_cast<std::uint16_t>(c[k]));
 				mark = (mark ^ c[k]) * 1099511628211ull;
 			}

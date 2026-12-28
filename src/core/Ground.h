@@ -75,7 +75,7 @@ namespace hs
 		std::vector<float>         high, deep, age;
 		std::vector<std::uint32_t> wet, number;
 		std::vector<float>         moved, cover, smooth;
-		std::vector<std::uint32_t> near_;
+		std::vector<std::uint32_t> near_, fine;
 		float                      holds = 0.002f;  // m: how deep the liquid in use stands by itself
 		std::uint64_t              mark = 0;
 		bool                       fresh = false;  // prepared since Show
