@@ -30,6 +30,7 @@ namespace hs
 		kInMouth,   // and behind his lips
 		kStream,    // a steady stream from the shaft: so much a second, at such a speed, for as long as the run
 		kBurst,     // strands thrown outward all ways at once from one point in front of him: at walls, posts, furniture
+		kPour,      // a steady pour straight down from a point in front of him: on to tables, rims, slopes, rocks
 		kTotal
 	};
 
@@ -63,6 +64,7 @@ namespace hs
 		float    burstUp = 1.0f;      // m above the floor
 		float    streamSpeed = 1.5f;  // m/s as it leaves him
 		float    streamWidth = 3.0f;  // mm across as it is drawn in the air. Only a look: how much and how fast are their own
+		float    puddleLift = 0.003f;  // m a puddle is drawn above what it lies on
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
@@ -125,6 +127,7 @@ namespace hs
 
 	bool  UsesBody(TestKind a_kind);
 	inline bool Seeps(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kMouth || a_kind == TestKind::kInBottom || a_kind == TestKind::kInMouth; }
+	inline bool Steady(TestKind a_kind) { return a_kind == TestKind::kStream || a_kind == TestKind::kPour; }  // so much a second, for as long as the run
 	inline bool FromShaft(TestKind a_kind) { return a_kind == TestKind::kShaft || a_kind == TestKind::kStream; }
 	inline bool AtBottom(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kInBottom; }
 	float RunLength(const TestSettings& a_set);

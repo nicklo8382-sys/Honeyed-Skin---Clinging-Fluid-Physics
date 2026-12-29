@@ -64,6 +64,7 @@ namespace hs
 		case TestKind::kInMouth:
 			return 45;
 		case TestKind::kStream:
+		case TestKind::kPour:
 			return 60;
 		default:
 			return kGiveUp;
@@ -256,6 +257,12 @@ namespace hs
 				jets[i].aim = { 0.1f * (Random() - 0.5f), 0.1f * (Random() - 0.5f), -0.3f + 0.9f * Random() };
 				jets[i].delay = jets[i].next = 0.3f + 0.7f * Random();
 			}
+		} else if (set.kind == TestKind::kPour) {
+			// One spout, in the air in front of him, straight down.
+			jets.resize(1);
+			jets[0].offset = place.forward * set.burstAway + Vec3{ 0, 0, place.floor + set.burstUp - place.middle.z };
+			jets[0].aim = jets[0].offset + Vec3{ 0, 0, -1 };
+			jets[0].delay = jets[0].next = 0.5f;
 		} else if (set.kind == TestKind::kBurst) {
 			// All from one point a pace in front of him at hip height, each its own way: evenly over all
 			// directions, the lower ones too, so some go at the floor and some over tables and at walls.
@@ -575,7 +582,7 @@ namespace hs
 				j.dir = Unit(j.dir + a * j.aside[0] + Cross(j.dir, a) * j.aside[1], j.dir);
 			}
 
-			const bool stream = set.kind == TestKind::kStream;
+			const bool stream = Steady(set.kind);
 			const bool one = set.kind == TestKind::kStress || set.kind == TestKind::kBurst || stream;
 			const int  spurts = one ? 1 : (std::max)(1, static_cast<int>(set.spurts + 0.5f));
 			const int  releases = one ? 1 : (std::max)(1, static_cast<int>(set.releases + 0.5f));
@@ -648,7 +655,7 @@ namespace hs
 			if (stream) {
 				// A steady stream is one short spurt after another with nothing between and nothing that
 				// swells or fades: so much a second at one speed.
-				j.speed = set.streamSpeed;
+				j.speed = set.kind == TestKind::kPour ? (std::max)(0.3f, set.streamSpeed) : set.streamSpeed;  // a pour with no speed would pile up at the spout
 				j.lasts = 0.25f;
 				amount = set.streamRate * 1e-6f * j.lasts;
 				j.next = time + j.lasts;
@@ -1194,7 +1201,7 @@ namespace hs
 					const float wave = 1 + 0.75f * std::sin(6.2832f * ((1.5f + jet->surge[0]) * u + jet->surge[1]));
 					// Clots come through in lumps, with thin stretches in between.
 					const float lump = set.fluid.lumpy <= 0 ? 1.0f : std::fmod(std::abs(std::sin(12.9898f * std::floor(u * 16) + 78.233f * static_cast<float>(jet->spurt)) * 43758.5453f), 1.0f) > 0.72f ? 1 + 2.5f * set.fluid.lumpy : 1 - 0.45f * set.fluid.lumpy;
-					const bool  steady = set.kind == TestKind::kStream;
+					const bool  steady = Steady(set.kind);
 					const float some = jet->flow * h * (steady ? 1.0f : (1.5f - u) * wave * lump);
 					t.AddFirst(now[0], carried + dir * (jet->speed * (steady ? 1.0f : 1 - 0.9f * u * u)), some);
 					r.poured += some;
@@ -1357,6 +1364,7 @@ namespace hs
 			}
 		}
 		ground.dryAfter = set.puddleStay;
+		ground.lift = std::clamp(set.puddleLift, 0.001f, 0.03f);
 		ground.spilling = true;
 		ground.Update(set.fluid, dt);
 		// What ran over a rim leaves it as a short strand that falls, the more of it the thicker: it starts
@@ -1369,7 +1377,17 @@ namespace hs
 			}
 			const float long_ = std::clamp(2.5f * std::cbrt(s.volume), 0.012f, 0.05f);
 			const Vec3  top = s.at + s.way * 0.004f + Vec3{ 0, 0, -0.004f };
-			const float holds = std::clamp(0.25f + 0.006f * set.fluid.viscosity, 0.25f, 2.5f);
+			// Not every one the same: each holds on for a different while, and some of what comes over the
+			// rim falls as a drop by itself and never hangs. Runny liquid about half of the time, the
+			// thickest one time in ten.
+			const float holds = std::clamp(0.25f + 0.006f * set.fluid.viscosity, 0.25f, 2.5f) * (0.6f + 0.8f * Random());
+			if (Random() < std::clamp(0.55f - 0.0015f * set.fluid.viscosity, 0.1f, 0.55f)) {
+				Thread drop = MakeDrop(s.at + s.way * 0.006f + Vec3{ 0, 0, -0.006f }, s.way * 0.05f + Vec3{ 0, 0, -0.1f }, s.volume);
+				drained -= s.volume;
+				++run.offRims;
+				Add(std::move(drop));
+				continue;
+			}
 			// More over the same edge goes into the strand that hangs there already: it grows heavy, sags
 			// and draws out into a string, and what snaps off falls while the rest is fed again.
 			bool fed = false;

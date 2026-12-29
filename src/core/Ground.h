@@ -29,6 +29,7 @@ namespace hs
 		float flat = 0;  // the height where no other is known
 		int   known = 0;  // cells with a height of their own
 		float dried = 0;  // m3 that has dried away
+		float lift = 0.003f;  // m the puddles are drawn above what they lie on
 		float dryAfter = 0;  // s a puddle stays wet. 0: as long as the liquid does on skin
 		float landed = 0, missed = 0;  // m3 that came down on it, and that came down outside it or left with a cell
 
@@ -110,8 +111,9 @@ namespace hs
 		std::vector<std::uint32_t> wet, number;
 		std::vector<float>         moved, cover, smooth;
 		std::vector<std::uint32_t> near_, fine, fineUsed;
+		std::vector<std::uint8_t>  thin;            // wet cells too narrow to lie on: what is on them is on its way off, and not drawn
+		std::vector<std::uint8_t>  kind;            // of the square of the mesh that starts at each cell: see Prepare
 		std::vector<std::uint8_t>  rim[2];          // see SetRim: 0..200, 254 asked for, 255 not known
-		std::vector<float>         lowBy, highBy;   // the lowest and highest wet cell within two cells of each
 		struct Pending
 		{
 			float volume = 0, wait = 0;
@@ -129,6 +131,7 @@ namespace hs
 		void  ClearDrawn();
 		bool  Shut(std::size_t a_from, std::size_t a_to) const;  // between two cells side by side
 		bool  Small(std::size_t a_cell, float a_below) const;
+		bool  Narrow(std::size_t a_cell) const;  // less than four cells of its level across: a rail, a step in a leaning face
 		float Level(std::size_t a_cell) const;  // its height, or that of the surface it is a narrow gap in  // what stands there is small enough to run under
 		std::size_t Cell(int a_x, int a_y) const { return static_cast<std::size_t>(a_y) * static_cast<std::size_t>(wide) + static_cast<std::size_t>(a_x); }
 	};

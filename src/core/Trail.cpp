@@ -317,14 +317,27 @@ namespace hs
 		}
 		// How far the drop has gone over the skin itself since the last frame, whatever the skin does:
 		// 0.8.8 counted its speed in the world, and a drop riding on a body that breathes has that too.
-		const float crept = t.trailShape == c.shape ? Length(c.local - t.trailLocal) : 0.0f;
-		t.trailShape = c.shape;
-		t.trailLocal = c.local;
+		// A drop that creeps while the skin under it reports no sliding has no streak started by the rule
+		// below. It gets one from how far it has gone over that piece of skin since it was last still:
+		// once that is a millimetre and a half, which is far enough to tell the way from. (Taken frame by
+		// frame, 0.9.0, the way came from hundredths of a millimetre and was as good as random: streaks
+		// began turned inside out.)
+		const bool same = t.trailShape == c.shape;
+		Vec3       gone_;
+		if (same && drop && !line && quick < 0.0005f) {
+			const Pose under = bodies.Placed(c.shape);
+			gone_ = under.ToWorld(c.local) - under.ToWorld(t.trailLocal);
+		} else {
+			t.trailShape = c.shape;
+			t.trailLocal = c.local;
+		}
+		const bool creeps = Length(gone_) > 0.0015f;
 		if (quick < 0.0005f && !line) {
-			if (drop && crept > 0.002f * dt) {
-				++why[3];  // it creeps over the skin, but the skin under it says it does not slide
+			if (!creeps) {
+				return;  // it has not set off yet
 			}
-			return;  // it has not set off yet
+			++why[3];
+			t.trailLocal = c.local;
 		}
 
 		// Where it is on the skin, and across which way it runs.
@@ -349,6 +362,9 @@ namespace hs
 		Vec3 way = c.slide;
 		if (quick < 0.0005f) {
 			way = t.pos[on_ > 0 ? on_ - 1 : 0] - t.pos[(std::min)(on_ + 1, t.pos.size() - 1)];
+			if (creeps) {
+				way = gone_;  // the way it really went
+			}
 		}
 		if (line) {  // the way it really came, not the way it leans at this moment
 			Vec3 last, unused;

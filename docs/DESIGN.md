@@ -576,6 +576,51 @@ off the rim on to the floor cell and that square was then drawn at floor height.
 - The crash of 29 Dec 10:51 is not this mod's: Dragon's Eye Minimap drawing its map in the worldspace
   of Helgen-That-Was (null in SkyrimSE.exe+01657B7, called from DragonsEyeMinimap.dll).
 
+## After the 0.9.2 test (0.9.3)
+
+- **Squares left out of a very big puddle** (6.5 litres from the burst test): one piece of the mesh
+  holds 30,000 corners, and at half-cell fineness that is about 12 m2. Now `Prepare` first sorts the
+  squares (`kind`): where all four cells are fully covered a square is four triangles round its centre,
+  with the middle of a side only where the square beyond has one (no slits: checked by counting open
+  edges inside a puddle, 0). When even that would not fit, every square is two triangles between cell
+  middles. 6.5 litres over 16 m2: 21,283 corners, none left out. Scattered drops over 19 m2 still
+  overflow (counted in `cut`).
+- **Narrow** is now measured along four lines through the cell (second shortest run under four cells),
+  so a slanting rail counts too. Narrow cells are marked (`thin`) and never drawn: what is on them is
+  on its way down.
+- **Small things**: the surface must be there again within two to four cells on both sides (was at
+  three exactly: a loaf beside the candle kept the candle a wall).
+- **Under what stands higher** the puddle is drawn 2 cm in (was 1): notches along the foot of a rough wall.
+- **Rim strands vary**: each holds on 0.6 to 1.4 times as long, and some of what comes over falls as a
+  free drop (chance 0.55 - 0.0015 x viscosity, at least 0.1).
+
+## Slopes, a pour, and what the blood pool mod showed (0.9.3, second part)
+
+- **Slopes.** "One surface" was judged by absolute height (within 10 cm of the wet cells nearby), so a
+  slope steeper than about thirty degrees counted as several levels and its puddle was cut up. Now a
+  cell is marked only where a known neighbour is more than 10 cm off (a real step), and for a square
+  near one, the cells of a level are those reached from its wet cell by steps of at most 7 cm
+  (`reached`: a flood over the 8 x 8 cells round the square, one bit each). Corners take the height of
+  the cells of their own level. Slopes of 10 to 50 degrees: every corner within 3.2 mm of the slope, no
+  open edges. At 58 degrees nothing lies (`Narrow`).
+- **Clinging.** Down a slope a cell keeps `holds x (1 - steepness / most)`, most = 0.15 + 0.004 x
+  viscosity (at most 1.2), where it kept only a film.
+- **Pour test** (`kPour`): one steady spout straight down from the burst's point, `StreamRate` a second.
+- **Trails, third attempt, in.** A drop with no reported sliding gets its streak once it has gone 1.5 mm
+  over one piece of skin since it was last still, aimed that way. Trail test passes (the first two
+  attempts took the way from one frame's travel: noise). Offline it changes little (the mannequin
+  does not breathe): its use shows only in game, as cause 3 in the log now meaning "started this way".
+- **Dynamic Bloodpool Framework** (Seb263, GPL-3: read for how it works, nothing taken from it). A
+  ready-made skinned decal mesh placed in the world, each node set on the ground by a ray straight
+  down, limits of 5 units step, 8 degrees up, 55 down. Same family as the grid here; no walls, no
+  rims, no joining. Three things learned: it casts with the collision layer for path picking, which
+  ignores actors (now `PathRays`, on by default, a ray that finds nothing is cast again the old way);
+  the hit's normal is there for the taking (for the surface step); it sits 1.5 units above the ground
+  (now `PuddleLift`, 1 to 30 mm).
+- **Decided 29 Dec:** the grid stays for floors and table tops. Walls, posts, rock faces: liquid stored
+  on the surface it hit, as on skin, creeping down and joining a puddle at the foot. Next big step,
+  with several heights per cell for under tables.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

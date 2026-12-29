@@ -239,6 +239,8 @@ namespace hs::DrawTest
 		std::uint64_t                                    g_lookNow = 0;
 		std::unordered_map<std::uint64_t, int>           g_lookTries;       // how often each of those was tried
 		int                                              g_lookGuessed = 0;  // cells given the height of the puddle beside them
+		int                                              g_rayAgain = 0;  // rays of the new kind that found nothing and were cast again the old way
+		bool                                             g_pathRays = true;  // rays stop only on what an actor could walk on: not on actors, nor on what hangs on them
 		int                                              g_rims = 0, g_rimRays = 0;  // edges of surfaces found between cells, and the rays that took
 		std::uint64_t Spot(float a_x, float a_y) { return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(Ground::Number(a_x))) << 32) | static_cast<std::uint32_t>(Ground::Number(a_y)); }
 
@@ -263,15 +265,23 @@ namespace hs::DrawTest
 			// Through whatever is not the world, a few times over.
 			// (Ten: four were not enough under him, with what other mods hang on an actor, and the cells he
 			// stood or knelt over stayed without a height: a dry spot in a puddle, that moved with him.)
+			// With "what he could walk on" asked for, a ray that finds nothing is cast once more the old way
+			// before the place counts as a drop: should that kind of ray miss some ground, the old kind finds it.
+			bool path = g_pathRays;
 			for (int pass = 0; pass < 10 && from > to + 0.05f; ++pass) {
 				const auto      top = ToWorld({ a_x, a_y, from }), bottom = ToWorld({ a_x, a_y, to });
 				RE::bhkPickData pick;
 				pick.rayInput.from = RE::hkVector4(top.x * scale, top.y * scale, top.z * scale, 0.0f);
 				pick.rayInput.to = RE::hkVector4(bottom.x * scale, bottom.y * scale, bottom.z * scale, 0.0f);
-				pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
+				pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(path ? RE::COL_LAYER::kPathPick : RE::COL_LAYER::kLOS);
 				a_world->PickObject(pick);
 				++g_rays;
 				if (!pick.rayOutput.HasHit() || !(pick.rayOutput.hitFraction < 1.0f)) {
+					if (path) {
+						path = false;
+						++g_rayAgain;
+						continue;
+					}
 					// Nothing for two metres down: a drop, a gap between planks. Liquid falls out of sight
 					// there and no puddle hangs in the air at the height of his feet.
 					++g_rayNothing;
@@ -300,7 +310,7 @@ namespace hs::DrawTest
 			RE::bhkPickData pick;
 			pick.rayInput.from = RE::hkVector4(from.x * scale, from.y * scale, from.z * scale, 0.0f);
 			pick.rayInput.to = RE::hkVector4(to.x * scale, to.y * scale, to.z * scale, 0.0f);
-			pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
+			pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(g_pathRays ? RE::COL_LAYER::kPathPick : RE::COL_LAYER::kLOS);
 			a_world->PickObject(pick);
 			++g_rays;
 			return pick.rayOutput.HasHit() && pick.rayOutput.hitFraction < 1.0f && IsWorld(pick.rayOutput.rootCollidable->GetCollisionLayer());
@@ -671,7 +681,7 @@ namespace hs::DrawTest
 		// One line for each finished run, in the menu and the log.
 		void Report(const Menu::Settings& a_set)
 		{
-			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth", "stream", "burst" };
+			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth", "stream", "burst", "pour" };
 			static_assert(std::size(names) == static_cast<std::size_t>(TestKind::kTotal));  // 0.8.3 crashed here: two tests more than names
 			const auto&                  r = g_test.last;
 			const auto&                  t = a_set.test;
@@ -700,7 +710,7 @@ namespace hs::DrawTest
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
 				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} stopped on the world, {} went through something else, {} found nothing below; by kind:",
 					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
-				line += std::format(" {} cells have something standing beside them, {} edges of surfaces found with {} rays, {} cells nobody could look at took the puddle's height;", g_walls, g_rims, g_rimRays, g_lookGuessed);
+				line += std::format(" {} cells have something standing beside them, {} edges of surfaces found with {} rays, {} cells nobody could look at took the puddle's height, rays for {} ({} found nothing and were cast again the old way);", g_walls, g_rims, g_rimRays, g_lookGuessed, g_pathRays ? "what he could walk on" : "line of sight", g_rayAgain);
 				for (std::size_t k = 0; k < g_rayLayers.size(); ++k) {
 					if (g_rayLayers[k] > 0) {
 						line += std::format(" {}x{}", k, g_rayLayers[k]);
@@ -816,6 +826,7 @@ namespace hs::DrawTest
 				return now;
 			}
 			now.visible = true;
+			g_pathRays = a_set.pathRays >= 0.5f;
 			LookAtGround(player, now.place, a_set.groundSize);
 			g_test.slowMotion = a_set.speed;
 			if (other || fresh) {
