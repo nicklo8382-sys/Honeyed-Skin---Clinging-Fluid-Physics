@@ -32,6 +32,15 @@ namespace hs
 			float volume = 0;
 			bool  falls = false;
 		};
+		// What a run leaves behind on the face: a thin wet streak that dries to a mark and then fades.
+		struct Mark
+		{
+			Vec3  a, b, normal;
+			float half = 0, age = 0;
+		};
+		static constexpr std::size_t kMarks = 1400;
+		std::vector<Mark> marks;
+		float             stay = 30;  // s until a streak is a dried mark; as long again until it is gone
 		std::vector<Run> runs;
 		std::vector<Off> off;
 		int              joined = 0, landed = 0, fell = 0;  // so far, for the log

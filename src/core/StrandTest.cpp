@@ -370,15 +370,12 @@ namespace hs
 	// half each way.
 	float StrandTest::Lies(float x, float y, float from) const
 	{
+		// The highest of the middle and four places beside it: a groove between planks, or a seam, that is
+		// narrower than the cell does not make a hole or a step in the puddle.
 		float h = scene->Under(x, y, from);
-		if (h < from - 0.2f) {
-			for (int k = 0; k < 4; ++k) {
-				const float o = 0.015f;
-				const float beside = scene->Under(x + (k == 0 ? o : k == 1 ? -o : 0.0f), y + (k == 2 ? o : k == 3 ? -o : 0.0f), from);
-				if (beside > from - 0.2f) {
-					h = (std::max)(h, beside);
-				}
-			}
+		for (int k = 0; k < 4; ++k) {
+			const float o = 0.015f;
+			h = (std::max)(h, scene->Under(x + (k == 0 ? o : k == 1 ? -o : 0.0f), y + (k == 2 ? o : k == 3 ? -o : 0.0f), from));
 		}
 		return h;
 	}
@@ -496,7 +493,7 @@ namespace hs
 			const float a = g.Own(w.x, w.y), b = g.Own(w.x + step.x, w.y + step.y);
 			const float high = (std::max)(a, b), low = (std::min)(a, b);
 			float       from = 0, to = 1;
-			if (high - low > 0.1f) {
+			if (high - low > 0.1f && low > 0.5f * Scene::kNone) {
 				for (int k = 0; k < 4; ++k) {
 					const float t = 0.5f * (from + to);
 					const float found = scene->Under(w.x + step.x * t, w.y + step.y * t, high + 0.05f);
@@ -1731,6 +1728,7 @@ namespace hs
 		}
 		// What runs down the faces of things: on to what lies at the foot, or off an edge as a drop.
 		if (scene && useFaces) {
+			runs.stay = (std::max)(15.0f, ground.dryAfter);
 			runs.Update(*scene, set.fluid, dt);
 		} else if (!runs.runs.empty()) {
 			runs.Release();

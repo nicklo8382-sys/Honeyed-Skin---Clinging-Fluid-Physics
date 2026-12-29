@@ -47,6 +47,7 @@ namespace hs
 
 	void Runs::Clear()
 	{
+		marks.clear();
 		runs.clear();
 		off.clear();
 	}
@@ -63,6 +64,10 @@ namespace hs
 	void Runs::Update(const Scene& scene, const Fluid& f, float dt)
 	{
 		const float slides = 0.5f * 20.0f / (20.0f + f.viscosity);  // m/s down a wall, as a string stuck to one does
+		for (auto& m : marks) {
+			m.age += dt;
+		}
+		std::erase_if(marks, [&](const Mark& m) { return m.age > 2 * stay; });
 		for (auto& r : runs) {
 			if (r.volume <= 0) {
 				continue;
@@ -115,6 +120,12 @@ namespace hs
 			r.still = 0;
 			// A place it has been, every centimetre and a half
 			if (r.count == 0 || Length(r.tail[0] - r.at) > 0.015f) {
+				if (r.count > 0) {
+					if (marks.size() >= kMarks) {
+						marks.erase(marks.begin(), marks.begin() + kMarks / 8);  // the oldest make room
+					}
+					marks.push_back({ r.tail[0], r.at, r.normal, 0.75f * Wide(r.volume), 0.0f });
+				}
 				for (int k = (std::min)(r.count, kTail - 1); k > 0; --k) {
 					r.tail[k] = r.tail[k - 1];
 					r.tailNormal[k] = r.tailNormal[k - 1];
@@ -158,6 +169,32 @@ namespace hs
 			corners.push_back(out ? b : c);
 			corners.push_back(out ? c : b);
 		};
+		// The streaks first: what is left of them, drier with time
+		for (const auto& m : marks) {
+			if (spots.size() + 4 > most * 6 / 10) {
+				break;
+			}
+			Vec3        along = m.b - m.a;
+			const float l = Length(along);
+			if (l < 1e-5f) {
+				continue;
+			}
+			Vec3 across = Cross(m.normal, along * (1.0f / l));
+			across = across * (m.half / (std::max)(1e-6f, Length(across)));
+			const float gone = m.age > stay ? 1.0f - (m.age - stay) / stay : 1.0f;
+			const auto  put = [&](const Vec3& at) {
+				Ground::Spot s;
+				s.at = at + m.normal * (lift * 0.6f);
+				s.normal = m.normal;
+				s.deep = 0.0006f * (std::max)(0.0f, gone);
+				s.dry = std::clamp(m.age / stay, 0.0f, 1.0f);
+				spots.push_back(s);
+				return static_cast<std::uint16_t>(spots.size() - 1);
+			};
+			const std::uint16_t q[4] = { put(m.a - across), put(m.a + across), put(m.b + across), put(m.b - across) };
+			three(q[0], q[1], q[2], m.normal);
+			three(q[0], q[2], q[3], m.normal);
+		}
 		for (const auto& r : runs) {
 			if (spots.size() + 10 + 3 * static_cast<std::size_t>(r.count) > most) {
 				break;

@@ -76,7 +76,9 @@ namespace hs
 
 	float Scene::Under(float x, float y, float z, Vec3* normal, float down, std::uint32_t* owner) const
 	{
-		if (tris.empty()) {
+		// (A place that is not a number, or far out of the world, made the walk down below run for minutes:
+		// the freeze of 0.9.9.)
+		if (tris.empty() || !(std::abs(x) < 1e6f && std::abs(y) < 1e6f && std::abs(z) < 1e6f) || !(down >= 0 && down < 100.0f)) {
 			return kNone;
 		}
 		const std::int32_t cx = Along(x), cy = Along(y), top = Along(z), last = Along(z - down);
@@ -116,7 +118,7 @@ namespace hs
 
 	bool Scene::Through(const Vec3& from, const Vec3& to, Hit& hit, bool floors, bool backs) const
 	{
-		if (tris.empty()) {
+		if (tris.empty() || !(std::abs(from.x) < 1e6f && std::abs(from.y) < 1e6f && std::abs(from.z) < 1e6f && std::abs(to.x) < 1e6f && std::abs(to.y) < 1e6f && std::abs(to.z) < 1e6f)) {
 			return false;
 		}
 		const Vec3         way = to - from;
@@ -197,7 +199,7 @@ namespace hs
 
 	bool Scene::Beside(const Vec3& at, float within, Hit& hit) const
 	{
-		if (tris.empty() || within > 1.0f) {
+		if (tris.empty() || !(within >= 0 && within <= 1.0f) || !(std::abs(at.x) < 1e6f && std::abs(at.y) < 1e6f && std::abs(at.z) < 1e6f)) {
 			return false;
 		}
 		float best = within * within;
