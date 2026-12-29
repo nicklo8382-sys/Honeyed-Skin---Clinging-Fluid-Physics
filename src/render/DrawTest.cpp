@@ -240,6 +240,8 @@ namespace hs::DrawTest
 		std::unordered_map<std::uint64_t, int>           g_lookTries;       // how often each of those was tried
 		int                                              g_lookGuessed = 0;  // cells given the height of the puddle beside them
 		int                                              g_rayAgain = 0;  // rays of the new kind that found nothing and were cast again the old way
+		bool                                             g_sweep = true;  // pieces in the air are stopped by what lies along their way, as an arrow is
+		std::uint64_t                                    g_sweeps = 0, g_sweepFloors = 0, g_sweepWalls = 0;
 		bool                                             g_pathRays = true;  // rays stop only on what an actor could walk on: not on actors, nor on what hangs on them
 		int                                              g_rims = 0, g_rimRays = 0;  // edges of surfaces found between cells, and the rays that took
 		std::uint64_t Spot(float a_x, float a_y) { return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(Ground::Number(a_x))) << 32) | static_cast<std::uint32_t>(Ground::Number(a_y)); }
@@ -377,12 +379,89 @@ namespace hs::DrawTest
 					a_ahead = a_low + (first ? t.vel[0] : t.vel.back()) * 0.05f;
 					return true;
 				};
-				for (std::size_t k = 0; k < n && left > 0; ++k) {
+				// What waits for a look, because liquid came down there, before anything else.
+				for (const auto& w : g_test.ground.waiting) {
+					look(w.at.x, w.at.y, a_place.floor + 1.4f);
+				}
+				for (std::size_t k = 0; k < n && left > kRays / 3; ++k) {
 					Vec3 low, ahead;
 					if (lowOf(g_test.pieces[(k + g_lookTurn) % n], low, ahead)) {
 						const float top = (std::max)(a_place.floor + 1.4f, low.z + 0.25f);
 						look(low.x, low.y, top);
-						look(ahead.x, ahead.y, top);
+						if (!g_sweep) {
+							look(ahead.x, ahead.y, top);
+						}
+					}
+				}
+				// And what lies along the way of each piece, as the game would ask for an arrow: from its
+				// first, middle and last point to where each will be in a twentieth of a second and a little
+				// further. A floor or a table top found like that gives the ground its height there, in time.
+				// Anything steeper is a face: the piece is told where it is and which way it faces, stops at
+				// it and sticks. A point that lies against a face asks again each frame whether it is still there.
+				if (g_sweep) {
+					int rays = 480;
+					const float scale = RE::bhkWorld::GetWorldScale();
+					for (std::size_t p = 0; p < n && rays > 0; ++p) {
+						auto&             t = g_test.pieces[(p + g_lookTurn) % n];
+						const std::size_t points = t.pos.size();
+						if (points == 0 || t.vel.size() != points || t.touch.size() != points) {
+							continue;
+						}
+						const std::size_t at[3] = { 0, points / 2, points - 1 };
+						for (int s = 0; s < 3 && rays > 0; ++s) {
+							const std::size_t k = at[s];
+							if ((s > 0 && k == at[s - 1]) || t.touch[k].shape >= 0 || (k == 0 && t.held[0]) || (k + 1 == points && t.held[1])) {
+								continue;
+							}
+							auto&       w = t.walls[s];
+							const float speed = Length(t.vel[k]);
+							Vec3        from, to;
+							if (speed > 0.3f) {
+								const Vec3 way = t.vel[k] * (1.0f / speed);
+								from = t.pos[k] - way * 0.01f;
+								to = t.pos[k] + way * (0.06f * speed + 0.04f);
+							} else if (w.left > 0) {
+								from = t.pos[k] + w.normal * 0.03f;
+								to = t.pos[k] - w.normal * 0.05f;
+							} else {
+								continue;
+							}
+							const auto      a = ToWorld(from), b = ToWorld(to);
+							RE::bhkPickData pick;
+							pick.rayInput.from = RE::hkVector4(a.x * scale, a.y * scale, a.z * scale, 0.0f);
+							pick.rayInput.to = RE::hkVector4(b.x * scale, b.y * scale, b.z * scale, 0.0f);
+							pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(g_pathRays ? RE::COL_LAYER::kPathPick : RE::COL_LAYER::kLOS);
+							world->PickObject(pick);
+							--rays;
+							++g_sweeps;
+							if (!pick.rayOutput.HasHit() || !(pick.rayOutput.hitFraction < 1.0f) || !IsWorld(pick.rayOutput.rootCollidable->GetCollisionLayer())) {
+								continue;
+							}
+							float q[4];
+							_mm_storeu_ps(q, pick.rayOutput.normal.quad);
+							Vec3        facing{ q[0], q[1], q[2] };
+							const float l = Length(facing);
+							if (!(l > 1e-4f)) {
+								continue;
+							}
+							facing = facing * (1.0f / l);
+							if (Dot(facing, to - from) > 0) {
+								facing = facing * -1.0f;  // towards where the piece comes from
+							}
+							const Vec3 hit = from + (to - from) * pick.rayOutput.hitFraction;
+							if (facing.z > 0.7f) {
+								++g_sweepFloors;
+								if (!g_look.Knows(hit.x, hit.y)) {
+									g_look.Set(hit.x, hit.y, hit.z);
+									g_test.ground.Set(hit.x, hit.y, hit.z);
+								}
+							} else {
+								++g_sweepWalls;
+								w.at = hit;
+								w.normal = facing;
+								w.left = 0.5f;
+							}
+						}
 					}
 				}
 				for (std::size_t k = 0; k < n && left > kRays / 4; ++k) {
@@ -726,6 +805,7 @@ namespace hs::DrawTest
 				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} stopped on the world, {} went through something else, {} found nothing below; by kind:",
 					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
 				line += std::format(" {} cells have something standing beside them, {} edges of surfaces found with {} rays, {} cells nobody could look at took the puddle's height, rays for {} ({} found nothing and were cast again the old way);", g_walls, g_rims, g_rimRays, g_lookGuessed, g_pathRays ? "what he could walk on" : "line of sight", g_rayAgain);
+				line += std::format(" {} rays along the way of pieces: {} found a floor or a top, {} a face;", g_sweeps, g_sweepFloors, g_sweepWalls);
 				for (std::size_t k = 0; k < g_rayLayers.size(); ++k) {
 					if (g_rayLayers[k] > 0) {
 						line += std::format(" {}x{}", k, g_rayLayers[k]);
@@ -842,6 +922,7 @@ namespace hs::DrawTest
 			}
 			now.visible = true;
 			g_pathRays = a_set.pathRays >= 0.5f;
+			g_sweep = a_set.sweep >= 0.5f;
 			LookAtGround(player, now.place, a_set.groundSize);
 			g_test.slowMotion = a_set.speed;
 			if (other || fresh) {
@@ -1026,6 +1107,177 @@ namespace hs::DrawTest
 					sent = mark;
 				}
 				a_upload += std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+			}
+		}
+
+		// A look at what the game draws around him, to find out whether liquid can be made to lie on that and
+		// not on what rays find of its collision: every shape within three metres, what kind it is, how many
+		// points and triangles, and whether its points can be read here. What could be read is shown in
+		// place of the puddles, half a centimetre off the surface, so it can be seen whether it matches.
+		// Changes nothing else. Same thread and lock as Show.
+		float HalfFloat(std::uint16_t a_h)
+		{
+			const int   e = (a_h >> 10) & 31;
+			const float m = static_cast<float>(a_h & 1023) / 1024.0f;
+			const float v = e == 0 ? std::ldexp(m, -14) : std::ldexp(1.0f + m, e - 15);
+			return (a_h & 0x8000) ? -v : v;
+		}
+
+		void ProbeShapes(bool a_on)
+		{
+			static bool          was = false;
+			static std::uint64_t last = 0;
+			static std::size_t   said = 0;
+			auto&                ground = g_test.ground;
+			if (!a_on) {
+				if (was) {
+					ground.frozen = false;
+					was = false;
+					said = 0;
+				}
+				return;
+			}
+			if (was && g_lookNow - last < 90) {
+				return;  // every second and a half
+			}
+			last = g_lookNow;
+			was = true;
+			ground.frozen = true;
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* cell = player ? player->GetParentCell() : nullptr;
+			auto* data = cell ? cell->GetRuntimeData().loadedData : nullptr;
+			auto* root = data ? data->cell3D.get() : nullptr;
+			if (!root) {
+				return;
+			}
+			const Vec3 here = FromWorld(player->GetPosition()) + Vec3{ 0, 0, 0.8f };
+			struct Seen
+			{
+				std::string name, kind, how;
+				int         points = 0, triangles = 0, shown = 0;
+				bool        read = false;
+				float       away = 0;
+			};
+			struct Triangle
+			{
+				Vec3  a, b, c;
+				float away = 0;
+			};
+			std::vector<Seen>     seen;
+			std::vector<Triangle> triangles;
+			int                   skinned = 0, all = 0;
+			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geom) {
+				++all;
+				const float away = Length(FromWorld(a_geom->worldBound.center) - here) - a_geom->worldBound.radius / kMetre;
+				if (away > 3.0f || a_geom->GetAppCulled()) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				const auto& runtime = a_geom->GetGeometryRuntimeData();
+				if (runtime.skinInstance) {
+					++skinned;  // people, and what moves with bones
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				Seen s;
+				s.name = a_geom->name.c_str() ? a_geom->name.c_str() : "";
+				for (auto* up = a_geom->parent; up && s.name.size() < 90; up = up->parent) {
+					if (up->name.c_str() && *up->name.c_str()) {
+						s.name += " < "s + up->name.c_str();
+					}
+				}
+				s.kind = a_geom->GetRTTI() && a_geom->GetRTTI()->GetName() ? a_geom->GetRTTI()->GetName() : "?";
+				s.away = (std::max)(0.0f, away);
+				auto*       shape = a_geom->AsTriShape();
+				const auto* buffer = runtime.rendererData;
+				s.points = shape ? shape->GetTrishapeRuntimeData().vertexCount : 0;
+				s.triangles = shape ? shape->GetTrishapeRuntimeData().triangleCount : 0;
+				if (!shape) {
+					s.how = "not a triangle shape";
+				} else if (!buffer) {
+					s.how = "nothing to draw it from";
+				} else if (!buffer->rawVertexData || !buffer->rawIndexData) {
+					s.how = !buffer->rawVertexData ? "its points are not kept" : "its triangles are not kept";
+				} else if (s.points <= 0 || s.triangles <= 0) {
+					s.how = "empty";
+				} else {
+					std::uint64_t desc = 0;
+					std::memcpy(&desc, &buffer->vertexDesc, sizeof(desc));
+					const std::uint32_t stride = (desc & 0xF) * 4;
+					const std::uint32_t uv = buffer->vertexDesc.GetAttributeOffset(RE::BSGraphics::Vertex::VA_TEXCOORD0);
+					const bool          whole = uv >= 16 || uv == 0;
+					if (stride < 8) {
+						s.how = "points too short to read";
+					} else {
+						s.read = true;
+						s.how = std::format("{} bytes a point, {} numbers", stride, whole ? "whole" : "half");
+						const auto& world = a_geom->world;
+						const auto  point = [&](std::uint16_t a_index) {
+							const auto*  at = buffer->rawVertexData + static_cast<std::size_t>(a_index) * stride;
+							RE::NiPoint3 p;
+							if (whole) {
+								std::memcpy(&p, at, 12);
+							} else {
+								std::uint16_t h[3];
+								std::memcpy(h, at, 6);
+								p = { HalfFloat(h[0]), HalfFloat(h[1]), HalfFloat(h[2]) };
+							}
+							return FromWorld(world * p);
+						};
+						for (int t = 0; t < s.triangles; ++t) {
+							const std::uint16_t* i = buffer->rawIndexData + static_cast<std::size_t>(t) * 3;
+							if (i[0] >= s.points || i[1] >= s.points || i[2] >= s.points) {
+								continue;
+							}
+							Triangle tri{ point(i[0]), point(i[1]), point(i[2]) };
+							tri.away = Length((tri.a + tri.b + tri.c) * (1.0f / 3.0f) - here);
+							if (tri.away < 3.0f && std::isfinite(tri.away)) {
+								triangles.push_back(tri);
+								++s.shown;
+							}
+						}
+					}
+				}
+				seen.push_back(std::move(s));
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			// The nearest ten thousand, each with corners of its own.
+			std::sort(triangles.begin(), triangles.end(), [](const Triangle& a, const Triangle& b) { return a.away < b.away; });
+			const std::size_t most = (std::min)(triangles.size(), static_cast<std::size_t>(Film::kSpots) / 3 - 1);
+			auto&             shown = ground.shown;
+			shown.spots.clear();
+			shown.corners.clear();
+			for (std::size_t k = 0; k < most; ++k) {
+				const auto& t = triangles[k];
+				Vec3        n = Cross(t.b - t.a, t.c - t.a);
+				const float l = Length(n);
+				n = l > 1e-9f ? n * (1.0f / l) : Vec3{ 0, 0, 1 };
+				for (const Vec3* p : { &t.a, &t.b, &t.c }) {
+					Ground::Spot spot;
+					spot.at = *p + n * 0.005f;
+					spot.normal = n;
+					spot.deep = 0.001f;
+					shown.corners.push_back(static_cast<std::uint16_t>(shown.spots.size()));
+					shown.spots.push_back(spot);
+				}
+			}
+			shown.mark = 0x9E3779B97F4A7C15ull ^ (g_lookNow * 1099511628211ull);
+			if (seen.size() != said) {
+				said = seen.size();
+				std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.away < b.away; });
+				int         read = 0;
+				std::map<std::string, std::array<int, 2>> kinds;
+				for (const auto& s : seen) {
+					read += s.read;
+					++kinds[s.kind][s.read ? 0 : 1];
+				}
+				SKSE::log::info("probe: {} shapes drawn in this cell, {} within 3 m of him that do not move with bones ({} that do were left out): {} could be read, {} could not. {} triangles within 3 m, {} of them shown",
+					all, seen.size(), skinned, read, seen.size() - static_cast<std::size_t>(read), triangles.size(), most);
+				for (const auto& [kind, n] : kinds) {
+					SKSE::log::info("probe:   kind {}: {} read, {} not", kind, n[0], n[1]);
+				}
+				for (std::size_t k = 0; k < seen.size() && k < 80; ++k) {
+					const auto& s = seen[k];
+					SKSE::log::info("probe:   {:.1f} m  {}  {} points, {} triangles ({} near)  {}  {}  |  {}", s.away, s.kind, s.points, s.triangles, s.shown, s.read ? "READ" : "NOT READ", s.how, s.name);
+				}
 			}
 		}
 
@@ -1360,6 +1612,7 @@ namespace hs::DrawTest
 			double streakUpload = 0;
 			g_test.film.Show();  // the work beside the game is done, and not yet started again
 			g_test.ground.Show();
+			ProbeShapes(a_set.probe >= 0.5f);
 			Recolour(a_set.test.fluid, context);
 			WriteStreaks(a_set, visible && !ownEyes, context, streakUpload);
 			WriteFilm(a_set, visible && !ownEyes, context, streakUpload);

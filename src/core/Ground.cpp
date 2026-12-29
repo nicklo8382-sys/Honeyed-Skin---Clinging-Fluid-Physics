@@ -314,8 +314,16 @@ namespace hs
 			missed += (std::max)(0.0f, volume);
 			return;  // outside the square: it is gone, as all of it was before there was a ground
 		}
-		if (Pit(Cell(cx, cy)) || (known > 0 && high[Cell(cx, cy)] <= 0.5f * kUnknown)) {
-			missed += volume;  // nothing there to land on, or nothing known to be: it falls out of sight
+		if (known > 0 && high[Cell(cx, cy)] <= 0.5f * kUnknown) {
+			if (waiting.size() < 4000) {
+				waiting.push_back({ { x, y, 0.0f }, {}, volume });  // until somebody has looked there
+			} else {
+				missed += volume;
+			}
+			return;
+		}
+		if (Pit(Cell(cx, cy))) {
+			missed += volume;  // nothing there to land on: it falls out of sight
 			return;
 		}
 		landed += volume;
@@ -366,6 +374,24 @@ namespace hs
 
 	void Ground::Update(const Fluid& f, float dt)
 	{
+		for (std::size_t k = 0; k < waiting.size();) {
+			auto&     w = waiting[k];
+			const int cx = Number(w.at.x) - firstX, cy = Number(w.at.y) - firstY;
+			const bool in = cx >= 0 && cy >= 0 && cx < wide && cy < wide;
+			w.way.x += dt;
+			if (!in || high[Cell(cx, cy)] > 0.5f * kUnknown || w.way.x > 5.0f) {
+				const auto now = w;
+				waiting[k] = waiting.back();
+				waiting.pop_back();
+				if (in && high[Cell(cx, cy)] > 0.5f * kUnknown) {
+					Land(now.at.x, now.at.y, now.volume);
+				} else {
+					missed += now.volume;
+				}
+				continue;
+			}
+			++k;
+		}
 		if (wet.empty() && over.empty()) {
 			return;
 		}
@@ -534,6 +560,7 @@ namespace hs
 		wet.clear();
 		over.clear();
 		spills.clear();
+		waiting.clear();
 		spots.clear();
 		corners.clear();
 		mark = 0;
@@ -546,11 +573,14 @@ namespace hs
 		for (const auto i : wet) {
 			all += deep[i];
 		}
-		double waiting = 0;
+		double held = 0;
 		for (const auto& [edge, p] : over) {
-			waiting += p.volume;
+			held += p.volume;
 		}
-		return static_cast<float>(all * kCell * kCell + waiting);
+		for (const auto& w : waiting) {
+			held += w.volume;
+		}
+		return static_cast<float>(all * kCell * kCell + held);
 	}
 
 	void Ground::Prepare(const Fluid& f)
@@ -1025,7 +1055,7 @@ namespace hs
 
 	void Ground::Show()
 	{
-		if (fresh) {
+		if (fresh && !frozen) {
 			spots.swap(shown.spots);
 			corners.swap(shown.corners);
 			shown.mark = mark;

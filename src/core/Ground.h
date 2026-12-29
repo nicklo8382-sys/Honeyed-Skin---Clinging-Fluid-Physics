@@ -72,6 +72,9 @@ namespace hs
 			float volume = 0;
 		};
 		std::vector<Spill> spills;
+		// What came down on a place nobody has looked at yet: it waits for the look (at most five seconds).
+		// way.x is how long it has waited. Whoever finds the heights looks at these places first.
+		std::vector<Spill> waiting;
 		bool               spilling = false;
 		// The cells with liquid on them, as places.
 		std::size_t WetPlace(std::size_t a_nth, float& a_x, float& a_y) const;
@@ -100,6 +103,7 @@ namespace hs
 
 		// From the last Prepare, for the log: squares left out because their corners are too far apart in
 		// height, corners whose height is borrowed from the cell beside, and how low and high it lies.
+		bool  frozen = false;  // what is drawn is left as it is: something else is shown in its place
 		int   cut = 0, lent = 0;
 		float lowest = 0, highest = 0;
 

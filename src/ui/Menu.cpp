@@ -22,6 +22,35 @@ namespace hs::Menu
 		std::string               g_saved;
 		std::filesystem::file_time_type g_read{};  // when the file was changed that we last read or wrote
 		std::atomic<bool>         g_restart{ false };
+		bool                      g_choosing = false;   // the next key pressed becomes the key that starts the test again
+		int                       g_chosenSince = 0;
+		bool                      g_keyDown = false;
+
+		// Three calls of Windows that the game library has no name for, looked up by name: no Windows
+		// header is used anywhere here.
+		template <class T>
+		T Windows(const wchar_t* a_dll, const char* a_name)
+		{
+			auto* dll = REX::W32::GetModuleHandleW(a_dll);
+			return dll ? reinterpret_cast<T>(REX::W32::GetProcAddress(dll, a_name)) : nullptr;
+		}
+		bool KeyIsDown(int a_key)
+		{
+			static const auto state = Windows<short(__stdcall*)(int)>(L"user32.dll", "GetAsyncKeyState");
+			return state && (state(a_key) & 0x8000) != 0;
+		}
+		bool GameInFront()
+		{
+			static const auto front = Windows<void*(__stdcall*)()>(L"user32.dll", "GetForegroundWindow");
+			static const auto owner = Windows<unsigned long(__stdcall*)(void*, unsigned long*)>(L"user32.dll", "GetWindowThreadProcessId");
+			static const auto self = Windows<unsigned long(__stdcall*)()>(L"kernel32.dll", "GetCurrentProcessId");
+			if (!front || !owner || !self) {
+				return true;
+			}
+			unsigned long whose = 0;
+			owner(front(), &whose);
+			return whose == self();
+		}
 		std::atomic<bool>         g_reread{ false };
 		std::atomic<std::int64_t> g_drawnMs{ -10000 };
 
@@ -141,7 +170,10 @@ namespace hs::Menu
 				{ "Sharpness", "Highlight sharpness (higher looks wetter)", "%.0f", 10.0f, 600.0f, 32, 1.0f, &s.sharpness, kAll },
 				{ "Reflection", "Reflection strength", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.reflection, kAll },
 				{ "GroundSize", "Ground the puddles can lie on, across (what leaves it is gone; changing it clears the puddles)", "%.0f m", 6.0f, 30.0f, 0, 1.0f, &s.groundSize, kAll },
-				{ "PathRays", "Looking for the ground: 1 = what he could walk on (new), 0 = the way before 0.9.4", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.pathRays, kAll },
+				{ "PathRays", "Looking for the ground: 1 = what he could walk on, 0 = the older way", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.pathRays, kAll },
+				{ "Sweep", "Liquid in the air is stopped by walls, posts and the sides of things, like an arrow: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.sweep, kAll },
+				{ "Probe", "Probe: list what the game draws around him in the log and outline it (1 = on; puddles are not drawn meanwhile)", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.probe, kAll },
+				{ "RepeatKey", "Key that starts the test again, as a number (or use the button below; 0 = none)", "%.0f", 0.0f, 254.0f, 0, 1.0f, &s.repeatKey, kAll },
 				{ "PuddleReflection", "Reflection strength of puddles on the ground", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.puddleReflection, kAll },
 			};
 		}
@@ -242,7 +274,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.4 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.5 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -402,6 +434,25 @@ namespace hs::Menu
 			if (Button("Start again", { 0, 0 })) {
 				g_restart = true;
 			}
+			// A key for that, to press while playing. With "Keep going" ticked the test never starts over
+			// by itself, only when the key or the button says so.
+			if (Button(g_choosing ? "Press the key now (Escape: none)" : "Choose the key that starts the test again", { 0, 0 })) {
+				g_choosing = !g_choosing;
+				g_chosenSince = 0;
+			}
+			if (g_choosing) {
+				// Not the first quarter of a second: the click or Enter that pressed the button is still down.
+				if (++g_chosenSince > 15) {
+					for (int key = 8; key < 255; ++key) {
+						if (key != 0x0D && KeyIsDown(key)) {  // Enter left out: it presses buttons here
+							s.repeatKey = key == 0x1B ? 0.0f : static_cast<float>(key);
+							g_choosing = false;
+							changed = true;
+							break;
+						}
+					}
+				}
+			}
 			if (Button("Read his body again", { 0, 0 })) {
 				g_reread = true;
 				g_restart = true;
@@ -504,7 +555,18 @@ namespace hs::Menu
 		return g_set;
 	}
 
-	bool RestartWanted() { return g_restart.exchange(false); }
+	bool RestartWanted()
+	{
+		// The key, while the game is the window in front and the page is not waiting for a key to be chosen.
+		const int key = static_cast<int>(Get().repeatKey + 0.5f);
+		bool      pressed = false;
+		if (key > 0 && key < 255 && !g_choosing) {
+			const bool down = KeyIsDown(key) && GameInFront();
+			pressed = down && !g_keyDown;
+			g_keyDown = down;
+		}
+		return g_restart.exchange(false) || pressed;
+	}
 	bool RereadWanted() { return g_reread.exchange(false); }
 	bool PageOpen() { return NowMs() - g_drawnMs.load() < 250; }
 

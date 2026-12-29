@@ -115,6 +115,16 @@ namespace hs
 		int                trail = -1;     // the streak it is laying
 		float              warm = 0;       // s spent on skin
 		float              lain = 0;       // s spent lying on the ground
+		// Faces of the world its first, middle and last point are about to run into or lie against: found
+		// by whoever can ask the game what lies along their way, as it would for an arrow. Each counts
+		// for the points near where it was found, for as long as it is kept fresh.
+		struct Wall
+		{
+			Vec3  at, normal;
+			float left = 0;  // s it still counts
+		};
+		Wall               walls[3];
+		bool               sunk = false;   // it turned out to be inside something: it becomes a puddle on top of that
 		Vec3               pin;            // where its first point is held in the world: the rim it hangs from
 		float              pinned = 0;     // s it still is. 0: not held to a place in the world
 		float              thick = 1;      // thicker or thinner than the rest of its kind

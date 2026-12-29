@@ -1158,6 +1158,26 @@ namespace hs
 						if (t.touch[k].shape >= 0 || (k == 0 && t.held[0]) || (k + 1 == t.pos.size() && t.held[1])) {
 							continue;
 						}
+						// A face it has run into, or lies against: it stops at it, loses what it had of speed and
+						// sticks there. From then on it only slides down the face, as fast as this liquid does.
+						for (const auto& w : t.walls) {
+							if (w.left <= 0) {
+								continue;
+							}
+							const Vec3 d = t.pos[k] - w.at;
+							if (Dot(d, d) > 0.15f * 0.15f) {
+								continue;  // the face is only known about where it was found
+							}
+							const float off = Dot(d, w.normal) - 0.6f * t.PointRadius(k);
+							if (off >= 0) {
+								continue;
+							}
+							t.pos[k] = t.pos[k] - w.normal * off;
+							const Vec3  down = Vec3{ 0, 0, -1 } - w.normal * -w.normal.z;  // the way down, along the face
+							const float steep = Length(down);
+							t.vel[k] = steep > 1e-4f ? down * (0.5f * 20.0f / (20.0f + fluid.viscosity)) : Vec3{};
+							++r.onWalls;
+						}
 						const float on = ground.At(t.pos[k].x, t.pos[k].y) + 0.6f * t.PointRadius(k);
 						if (t.pos[k].z < on && k < before.size() && before[k].z < on - 0.03f && ground.At(before[k].x, before[k].y) < on - 0.03f) {
 							// It did not come down on this: it ran into the side of it, a wall or the edge of
@@ -1173,6 +1193,13 @@ namespace hs
 							t.pos[k].z = std::clamp(t.pos[k].z, before[k].z - most * h, before[k].z);
 							t.vel[k] = { 0.0f, 0.0f, std::clamp(t.vel[k].z, -most, 0.0f) };
 							++r.onWalls;
+							continue;
+						}
+						if (t.pos[k].z < on - 0.05f && k < before.size() && before[k].z < on - 0.05f) {
+							// Well under a surface, and it was before this step: it got inside something
+							// while nobody knew that was there. Lifted to the top in one go it threw the rest
+							// of the string into the air (0.9.4, beside a table). It is taken for a puddle on top.
+							t.sunk = true;
 							continue;
 						}
 						if (t.pos[k].z < on) {
@@ -1358,7 +1385,7 @@ namespace hs
 			run.lost = (std::max)(run.lost, std::abs(poured - drained - removed - left) / poured);
 		}
 		std::erase_if(pieces, [&](const Thread& t) {
-			const bool gone = !std::isfinite(t.pos[0].x + t.pos.back().z) || (!t.held[0] && !t.held[1] && !t.feeding && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // fell where there is nothing
+			const bool gone = !std::isfinite(t.pos[0].x + t.pos.back().z) || (t.sunk && !t.held[0] && !t.held[1] && !t.feeding) || (!t.held[0] && !t.held[1] && !t.feeding && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // fell where there is nothing
 			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 &&
 								  ((std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y) || (t.lain > 0 && t.Segments() <= 2 && Sinks(t, set.fluid, crowded))));
 			if (gone && std::isfinite(t.pos[0].x + t.pos[0].y)) {
@@ -1370,6 +1397,9 @@ namespace hs
 		for (auto& t : pieces) {
 			if (t.pinned > 0 && (t.pinned -= dt) <= 0) {
 				t.held[0] = false;
+			}
+			for (auto& w : t.walls) {
+				w.left -= dt;
 			}
 		}
 		ground.dryAfter = set.puddleStay;

@@ -640,6 +640,34 @@ off the rim on to the floor cell and that square was then drawn at floor height.
 - Seen in the recordings of 29 Dec 13:32 to 13:45: path rays find the ground indoors and out (every
   path ray that found nothing found nothing the old way too: 51,286 of 51,286).
 
+## Like an arrow, and a look at what is drawn (0.9.5)
+
+Decided with Nick, 29 Dec: the ground found by rays straight down is the collision seen from above,
+and most of the last builds patched what that cannot know. Two changes of base, started here.
+
+- **Liquid in the air asks what an arrow would** (`Sweep`, on). Each frame, for the first, middle and
+  last point of every piece, one ray from the point to where it will be in 0.06 s and 4 cm further
+  (`LookAtGround`, 480 a frame, path-pick layer). A hit facing up (normal z over 0.7) gives the ground
+  its height there, before the piece arrives. Anything steeper is a face: `Thread::walls[3]` gets where
+  and which way, for half a second. In the step, a point within 15 cm of such a place that is behind
+  the face is put back on it, loses its speed and slides down the face at 0.5 m/s x 20/(20+viscosity).
+  A slow point that lies against a face asks again each frame whether it is still there.
+  Offline (a face only these rays know): nothing past it for runny liquid, 18 mm for the thickest
+  (a point between two that are asked for).
+- **Inside something** (`Thread::sunk`): a point more than 5 cm under a surface that was there before
+  the step is not lifted to the top (0.9.4: that threw the string into the air beside a table). The
+  piece becomes a puddle on top.
+- **Unlooked ground**: what comes down on a cell with no height yet waits (`Ground::waiting`, five
+  seconds at most) and those places are looked at first.
+- **Probe** (`Probe`): every shape the game draws within 3 m that has no bones, its kind, counts and
+  whether `rendererData->rawVertexData` / `rawIndexData` are there; the nearest 10,000 triangles read
+  are shown in place of the puddles, 5 mm off. To learn whether statics, old-format meshes, terrain,
+  rugs and hay can be read. Changes nothing else.
+- **Repeat key** (`RepeatKey`, a Windows key number, chosen with a button): starts the test again.
+  `GetAsyncKeyState` and two more are looked up by name; no Windows header is used.
+- Next, if the probe reads: liquid lies on the drawn triangles (flat ones carry the pooling grid,
+  steep ones patches as on skin), and the ray-height grid goes.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.
