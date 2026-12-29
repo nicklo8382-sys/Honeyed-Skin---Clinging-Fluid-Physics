@@ -207,18 +207,34 @@ namespace hs
 
 	void StrandTest::Begin(const TestSettings& set, const TestPlace& place, const Vec3& a, const Vec3& b, const Vec3& va, const Vec3& vb)
 	{
+		// Set off again on top of what is there: nothing is cleared away, and what still hung on a jet of
+		// the run before is let go.
+		const bool onTop = more && known && UsesBody(set.kind) && set.kind == run.kind;
+		more = false;
 		told = false;
-		pieces.clear();
-		trails.Clear();
-		film.Clear();
-		ground.Clear();
+		if (onTop) {
+			for (auto& t : pieces) {
+				if (t.source >= 0 || t.feeding) {
+					t.source = -1;
+					t.feeding = false;
+					t.held[0] = t.Rooted(0);
+				}
+			}
+		} else {
+			pieces.clear();
+			trails.Clear();
+			film.Clear();
+			ground.Clear();
+			poured = drained = removed = 0;
+			run = {};
+		}
+		const std::size_t had = pieces.size();
 		jets.clear();
 		time = 0;
-		poured = drained = removed = 0;
 		nextDrop = 0.2f;
 		dropped = 0;
-		seed = 88172645u;  // the same every run, so two runs can be compared
-		run = {};
+		seed = onTop ? seed * 1664525u + 1013904223u : 88172645u;  // the same every run, so two runs can be compared: but not the same burst twice on top of itself
+		seed = seed ? seed : 88172645u;
 		run.kind = set.kind;
 		ends[0] = ends[1] = a;
 		if (set.kind == TestKind::kBlob) {
@@ -278,8 +294,8 @@ namespace hs
 				jets[i].delay = jets[i].next = 0.5f;
 			}
 		}
-		for (const auto& t : pieces) {
-			poured += t.TotalVolume();
+		for (std::size_t k = had; k < pieces.size(); ++k) {
+			poured += pieces[k].TotalVolume();  // what this start itself put there
 		}
 	}
 
@@ -1028,7 +1044,7 @@ namespace hs
 			last = run;
 			event = kRunEnded;
 		}
-		if (!known || again || jumped || (finished && !set.keepGoing) || set.kind != run.kind) {
+		if (!known || again || more || jumped || (finished && !set.keepGoing) || set.kind != run.kind) {
 			Begin(set, place, a, b, va, vb);
 		}
 		known = true;
@@ -1178,7 +1194,7 @@ namespace hs
 							t.vel[k] = steep > 1e-4f ? down * (0.5f * 20.0f / (20.0f + fluid.viscosity)) : Vec3{};
 							++r.onWalls;
 						}
-						const float on = ground.At(t.pos[k].x, t.pos[k].y) + 0.6f * t.PointRadius(k);
+						const float on = ground.At(t.pos[k].x, t.pos[k].y, t.pos[k].z) + 0.6f * t.PointRadius(k);
 						if (t.pos[k].z < on && k < before.size() && before[k].z < on - 0.03f && ground.At(before[k].x, before[k].y) < on - 0.03f) {
 							// It did not come down on this: it ran into the side of it, a wall or the edge of
 							// a table. Lifted to the top it shot upwards. It loses its motion and sticks to

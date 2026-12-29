@@ -668,6 +668,24 @@ and most of the last builds patched what that cannot know. Two changes of base, 
 - Next, if the probe reads: liquid lies on the drawn triangles (flat ones carry the pooling grid,
   steep ones patches as on skin), and the ray-height grid goes.
 
+## What the probe found, and 0.9.6
+
+- **The probe reads everything** (29 Dec, The Stockade and outside it): 218 lists, every shape a
+  `BSTriShape` (old-format meshes are that too once loaded), every one readable: floors and walls as
+  quads of 2 triangles, tables, benches, rugs (`Rug11`), scattered hay (`HayScatter06`), blankets,
+  pillows, shrubs, cliffs. 28 or 32 bytes a point, whole numbers. Not readable: three
+  `NiParticleSystem`. Counts: clutter is dense (a loaf 10,000 triangles, a shrub 16,000), buildings
+  are sparse. In the stills what was shown lay on the bench and the chest where they are drawn.
+  It also listed lights and glow (`EnbParticleLight`, big bright planes by the candles), fire, markers
+  and this mod's own three shapes (190,000 triangles): now left out by shader kind (effect, particle,
+  sky, water) and by name.
+- **Once more on top** (`StrandTest::More`): with "Keep going", the key sets the test off again
+  without clearing: jets are made anew, what hung on the old ones is let go, the seed moves on.
+- **Strings through a table top** (0.9.5): only the low end of each piece was looked under, and a
+  point over a place not looked at fell on. `At(x, y, z)` lets it land on what is known within two
+  cells at or under its height; each piece is looked under at both ends and its middle.
+- The small six-cornered holes in table puddles are left as they are: the ground of rays goes.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

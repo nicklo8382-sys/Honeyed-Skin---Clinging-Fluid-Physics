@@ -33,6 +33,7 @@ namespace hs::Menu
 	void          ReadIniIfChanged();  // on every save load, so the ini can be edited while playing
 	Settings      Get();             // a copy, from any thread
 	bool          RestartWanted();   // once per press of the button
+	bool          KeyPressed();      // once per press of the key chosen for the test: again on top with "Keep going", or from the start
 	bool          RereadWanted();    // read his body again, once per press
 	bool          PageOpen();        // the page was drawn in the last quarter of a second
 	void          SetStatus(std::string a_line);

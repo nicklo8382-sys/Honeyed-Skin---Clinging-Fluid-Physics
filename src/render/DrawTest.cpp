@@ -385,11 +385,17 @@ namespace hs::DrawTest
 				}
 				for (std::size_t k = 0; k < n && left > kRays / 3; ++k) {
 					Vec3 low, ahead;
-					if (lowOf(g_test.pieces[(k + g_lookTurn) % n], low, ahead)) {
+					const auto& piece = g_test.pieces[(k + g_lookTurn) % n];
+					if (lowOf(piece, low, ahead)) {
 						const float top = (std::max)(a_place.floor + 1.4f, low.z + 0.25f);
 						look(low.x, low.y, top);
 						if (!g_sweep) {
 							look(ahead.x, ahead.y, top);
+						}
+						// And under its other end and its middle: a long string comes down along its length.
+						for (const std::size_t at : { piece.pos.size() / 2, low.z == piece.pos[0].z ? piece.pos.size() - 1 : std::size_t{ 0 } }) {
+							const Vec3& p = piece.pos[at];
+							look(p.x, p.y, (std::max)(a_place.floor + 1.4f, p.z + 0.25f));
 						}
 					}
 				}
@@ -902,6 +908,14 @@ namespace hs::DrawTest
 				g_test.Restart();
 				fresh = true;
 			}
+			if (Menu::KeyPressed()) {
+				if (a_set.test.keepGoing && UsesBody(a_set.test.kind)) {
+					g_test.More();
+				} else {
+					g_test.Restart();
+					fresh = true;
+				}
+			}
 			// Positions far from the world's middle are coarse, so everything counts from where he stands.
 			if (root->world.translate.GetDistance(g_origin) > 2000.0f) {
 				g_test.Restart();
@@ -1165,7 +1179,7 @@ namespace hs::DrawTest
 			};
 			std::vector<Seen>     seen;
 			std::vector<Triangle> triangles;
-			int                   skinned = 0, all = 0;
+			int                   skinned = 0, all = 0, effects = 0;
 			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geom) {
 				++all;
 				const float away = Length(FromWorld(a_geom->worldBound.center) - here) - a_geom->worldBound.radius / kMetre;
@@ -1175,6 +1189,18 @@ namespace hs::DrawTest
 				const auto& runtime = a_geom->GetGeometryRuntimeData();
 				if (runtime.skinInstance) {
 					++skinned;  // people, and what moves with bones
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				// Not what nothing can lie on: light and glow, haze and fog, fire (they are drawn with the
+				// effect shader), markers, and this mod's own liquid.
+				const char* shader = runtime.shaderProperty && runtime.shaderProperty->GetRTTI() ? runtime.shaderProperty->GetRTTI()->GetName() : "";
+				bool        out = !shader || std::strstr(shader, "Effect") || std::strstr(shader, "Particle") || std::strstr(shader, "Sky") || std::strstr(shader, "Water");
+				for (const RE::NiAVObject* up = a_geom; up && !out; up = up->parent) {
+					const char* name = up->name.c_str();
+					out = name && (std::strstr(name, "HoneyedSkin") || std::strstr(name, "Marker") || std::strstr(name, "ParticleLight") || std::strstr(name, "EditorMarker"));
+				}
+				if (out) {
+					++effects;
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
 				Seen s;
@@ -1269,8 +1295,8 @@ namespace hs::DrawTest
 					read += s.read;
 					++kinds[s.kind][s.read ? 0 : 1];
 				}
-				SKSE::log::info("probe: {} shapes drawn in this cell, {} within 3 m of him that do not move with bones ({} that do were left out): {} could be read, {} could not. {} triangles within 3 m, {} of them shown",
-					all, seen.size(), skinned, read, seen.size() - static_cast<std::size_t>(read), triangles.size(), most);
+				SKSE::log::info("probe: {} shapes drawn in this cell, {} within 3 m of him to lie on ({} that move with bones and {} lights, effects, markers and this mod's own were left out): {} could be read, {} could not. {} triangles within 3 m, {} of them shown",
+					all, seen.size(), skinned, effects, read, seen.size() - static_cast<std::size_t>(read), triangles.size(), most);
 				for (const auto& [kind, n] : kinds) {
 					SKSE::log::info("probe:   kind {}: {} read, {} not", kind, n[0], n[1]);
 				}

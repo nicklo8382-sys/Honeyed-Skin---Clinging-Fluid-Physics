@@ -43,6 +43,9 @@ namespace hs
 		// The height liquid in the air comes down on there: sloped between the cells of one surface, and a
 		// narrow gap in a surface (between two planks) counts as the surface.
 		float At(float a_x, float a_y) const;
+		// The same, for a point at this height. Over a place nobody has looked at yet it lands on what is
+		// known right beside it at or under its own height: the table it came down on beside known table.
+		float At(float a_x, float a_y, float a_z) const;
 		float Own(float a_x, float a_y) const;  // the height of that cell as it was found
 		float Deep(float a_x, float a_y) const;  // m of liquid lying there
 		// For whoever finds the heights: is this place's known, and setting it. And its own store of them.

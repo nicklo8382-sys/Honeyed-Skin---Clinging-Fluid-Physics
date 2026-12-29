@@ -164,6 +164,8 @@ namespace hs
 			bodies.Clear();  // the next body may be another one
 			again = true;
 		}
+		// Once more, without clearing anything away: a second burst on top of the first.
+		void More() { more = true; }
 		// The body was read again: liquid stays where the same skin is still there.
 		void NewBody(const Body& a_from, const Body& a_to);
 
@@ -210,6 +212,7 @@ namespace hs
 		Vec3             handBefore, handSpeed, handStart;
 		bool             known = false;
 		bool             again = false;  // start over at the next update
+		bool             more = false;   // the test is set off once more at the next update, on top of what is there
 		float            poured = 0;   // m3 so far
 		float            drained = 0;  // reached the ground
 		float            removed = 0;

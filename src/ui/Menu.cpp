@@ -274,7 +274,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.5 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.6 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -422,7 +422,7 @@ namespace hs::Menu
 			Separator();
 			Text(("Liquid: " + s.liquid + " (see the Liquids page)").c_str(), nullptr);
 			if (UsesBody(s.test.kind)) {
-				changed = Checkbox("Keep going: does not start over at the end, to watch it dry", &s.test.keepGoing) || changed;
+				changed = Checkbox("Keep going: does not start over at the end or clear anything (the key adds another go on top)", &s.test.keepGoing) || changed;
 				// To find out which part draws something odd. They go back on when the game restarts.
 				changed = Checkbox("Show strings", &s.showStrings) || changed;
 				changed = Checkbox("Show the layer and the streaks on the skin", &s.showLayer) || changed;
@@ -434,9 +434,9 @@ namespace hs::Menu
 			if (Button("Start again", { 0, 0 })) {
 				g_restart = true;
 			}
-			// A key for that, to press while playing. With "Keep going" ticked the test never starts over
-			// by itself, only when the key or the button says so.
-			if (Button(g_choosing ? "Press the key now (Escape: none)" : "Choose the key that starts the test again", { 0, 0 })) {
+			// A key to press while playing. With "Keep going" ticked it sets the test off once more on top of
+			// what is there (a second burst, a third); without, it starts the test again from nothing.
+			if (Button(g_choosing ? "Press the key now (Escape: none)" : "Choose the key that sets the test off again (with Keep going: on top of what is there)", { 0, 0 })) {
 				g_choosing = !g_choosing;
 				g_chosenSince = 0;
 			}
@@ -555,7 +555,9 @@ namespace hs::Menu
 		return g_set;
 	}
 
-	bool RestartWanted()
+	bool RestartWanted() { return g_restart.exchange(false); }
+
+	bool KeyPressed()
 	{
 		// The key, while the game is the window in front and the page is not waiting for a key to be chosen.
 		const int key = static_cast<int>(Get().repeatKey + 0.5f);
@@ -565,7 +567,7 @@ namespace hs::Menu
 			pressed = down && !g_keyDown;
 			g_keyDown = down;
 		}
-		return g_restart.exchange(false) || pressed;
+		return pressed;
 	}
 	bool RereadWanted() { return g_reread.exchange(false); }
 	bool PageOpen() { return NowMs() - g_drawnMs.load() < 250; }

@@ -194,6 +194,25 @@ namespace hs
 		return (of(x0, y0) * (1 - ax) + of(x0 + 1, y0) * ax) * (1 - ay) + (of(x0, y0 + 1) * (1 - ax) + of(x0 + 1, y0 + 1) * ax) * ay;
 	}
 
+	float Ground::At(float x, float y, float z) const
+	{
+		const float here = At(x, y);
+		const int   cx = Number(x) - firstX, cy = Number(y) - firstY;
+		if (here > 0.5f * kNone || deep.empty() || cx < 2 || cy < 2 || cx >= wide - 2 || cy >= wide - 2 || high[Cell(cx, cy)] > 0.5f * kUnknown) {
+			return here;
+		}
+		// Not looked at yet. (Falling on through it until somebody had, the long strings of 0.9.5 went
+		// through a table top wherever only their lower end had been looked under.)
+		float best = kNone;
+		for (int k = 0; k < 25; ++k) {
+			const float h = high[Cell(cx + k % 5 - 2, cy + k / 5 - 2)];
+			if (h > 0.5f * kNone && h <= z + 0.08f && h > best) {
+				best = h;
+			}
+		}
+		return best;
+	}
+
 	float Ground::Deep(float x, float y) const
 	{
 		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
