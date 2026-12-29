@@ -360,6 +360,8 @@ namespace hs::DrawTest
 			double        readMs = 0, worstMs = 0, makeMs = 0;
 			int           byKind[6] = {};
 			int           notReadable = 0;
+			std::uint64_t met = 0;
+			int           cells = 0;
 		} g_shapeStats;
 		std::atomic<double> g_sceneMakeMs = 0;
 
@@ -492,21 +494,21 @@ namespace hs::DrawTest
 			return true;
 		}
 
+		// Every shape in a cell, as the probe walked them (0.9.7 left out whole branches by how far off they
+		// were, and the cell itself counted as far off: nothing was read at all). Only a shape's own size
+		// and place are gone by.
 		void WalkShapes(RE::NiAVObject* a_object, const Vec3& a_middle, float a_reach, const std::function<void(RE::BSGeometry*)>& a_do)
 		{
-			if (!a_object || a_object->GetAppCulled()) {
+			if (!a_object) {
 				return;
 			}
-			if (a_object->worldBound.radius > 0 && Length(FromWorld(a_object->worldBound.center) - a_middle) - a_object->worldBound.radius / kMetre > a_reach) {
-				return;  // all of it is too far off
-			}
-			if (auto* node = a_object->AsNode()) {
-				for (auto& child : node->GetChildren()) {
-					WalkShapes(child.get(), a_middle, a_reach, a_do);
+			RE::BSVisit::TraverseScenegraphGeometries(a_object, [&](RE::BSGeometry* a_geom) {
+				++g_shapeStats.met;
+				if (!a_geom->GetAppCulled() && Length(FromWorld(a_geom->worldBound.center) - a_middle) - a_geom->worldBound.radius / kMetre <= a_reach) {
+					a_do(a_geom);
 				}
-			} else if (auto* geom = a_object->AsGeometry()) {
-				a_do(geom);
-			}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
 		}
 
 		void ReadScenery(RE::Actor* a_player, const TestPlace& a_place, const Menu::Settings& a_set)
@@ -515,6 +517,10 @@ namespace hs::DrawTest
 			if (g_sceneMaking.valid() && g_sceneMaking.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 				g_scene = g_sceneMaking.get();
 				++g_shapeStats.made;
+				if (g_shapeStats.made <= 3 || g_shapeStats.made % 50 == 0) {
+					SKSE::log::info("shapes: scene {} made in {:.0f} ms: {} triangles of {} shapes (fixed {}, plants {}, books {}, food {}, clutter {}, arms {})", g_shapeStats.made, g_sceneMakeMs.load(), g_scene ? g_scene->Count() : 0, g_shapeStats.kept,
+						g_shapeStats.byKind[0], g_shapeStats.byKind[1], g_shapeStats.byKind[2], g_shapeStats.byKind[3], g_shapeStats.byKind[4], g_shapeStats.byKind[5]);
+				}
 			}
 			if (a_set.shapes < 0.5f) {
 				if (!g_shapes.empty() || g_scene) {
@@ -598,6 +604,7 @@ namespace hs::DrawTest
 			const auto cellOf = [&](RE::TESObjectCELL* a_cell) {
 				auto* data = a_cell && a_cell->IsAttached() ? a_cell->GetRuntimeData().loadedData : nullptr;
 				if (data && data->cell3D) {
+					++g_shapeStats.cells;
 					WalkShapes(data->cell3D.get(), middle, reach, each);
 				}
 			};
@@ -623,6 +630,10 @@ namespace hs::DrawTest
 				}
 			}
 			g_shapeNext = g_shapePass + (more ? 2 : 20);
+			if (g_shapeStats.passes <= 2 || (g_shapes.empty() && g_shapeStats.passes % 200 == 0)) {
+				SKSE::log::info("shapes: pass {}: {} cells walked, {} shapes met so far, {} kept now, {} read so far ({} could not be), {}", g_shapeStats.passes, g_shapeStats.cells, g_shapeStats.met, g_shapes.size(), g_shapeStats.read, g_shapeStats.notReadable,
+					cell ? (cell->IsInteriorCell() ? "inside" : "outside") : "no cell");
+			}
 			// A new Scene from all of them, beside the game. One at a time.
 			if (g_shapesChanged && !g_sceneMaking.valid()) {
 				g_shapesChanged = false;
