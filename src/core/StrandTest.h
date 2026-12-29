@@ -3,10 +3,13 @@
 #include "core/Contact.h"
 #include "core/Film.h"
 #include "core/Ground.h"
+#include "core/Runs.h"
+#include "core/Scene.h"
 #include "core/Strand.h"
 #include "core/Trail.h"
 
 #include <array>
+#include <memory>
 #include <vector>
 
 // The test bench: the same tests, run over and over, with numbers to compare.
@@ -69,6 +72,10 @@ namespace hs
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
 		bool     keepGoing = false;   // do not start over at the end
+		// With what stands around him read from the game (StrandTest::scene), each part by itself:
+		bool     realStrands = true;  // liquid in the air is stopped by the shapes themselves
+		bool     realPuddles = true;  // puddles lie on them
+		bool     realFaces = true;    // liquid stopped against a face runs down it
 		float    roll = 0.0f;         // 0: another one each run. Otherwise this one again and again
 	};
 
@@ -141,6 +148,17 @@ namespace hs
 		Trails              trails;  // what they left on the skin
 		Film                film;    // what lies on it in a layer
 		Ground              ground;  // what falls off him lands on this, and the puddles there
+		// What stands around him, as the game draws it. Given between updates; none: the ground is only
+		// what the game's rays find.
+		std::shared_ptr<const Scene> scene;
+		// With it, a second level of puddles: on what has something else to lie on under it within two
+		// metres (a table, a shelf, a chest), so that the floor under a table can be wet as well.
+		Ground upper;
+		Runs   runs;  // what runs down the faces of things
+		struct Shapes
+		{
+			int learned = 0, handed = 0, letGo = 0, toFaces = 0, none = 0;  // cells looked up, moved from the upper level to the lower, let go because what they lay on moved, strings that became runs
+		} shapes;
 		Figure              figure;  // the body, filled in by the caller before each update
 		float               time = 0;
 		float               slowMotion = 1;  // how fast time runs for the liquid: his body does not slow down
@@ -161,6 +179,8 @@ namespace hs
 			trails.Clear();
 			film.Clear();
 			ground.Clear();
+			upper.Clear();
+			runs.Clear();
 			bodies.Clear();  // the next body may be another one
 			again = true;
 		}
@@ -243,5 +263,16 @@ namespace hs
 		void  Combine();
 		void  Zip(const Fluid& a_f, float a_dt);
 		void  Add(Thread a_t);
+		// With the scene:
+		bool          useHeights = false, usePuddles = false, useStrands = false, useFaces = false;
+		std::uint64_t sceneMoved = 0;
+		std::size_t   recheck[2] = {}, surveyTurn[2] = {}, handTurn = 0;
+		float   Floor(const Vec3& a_at) const;  // what a point there comes down on
+		float   Depth(const Vec3& a_at) const;  // m of liquid lying there
+		void    Put(const Vec3& a_at, float a_volume);  // liquid that has come down
+		Ground& Ruled(float a_x, float a_y, float a_surface);
+		void    Know(Ground& a_g, float a_x, float a_y, float a_from);
+		void    Survey(Ground& a_g, int a_which);
+		void    HandOver();
 	};
 }

@@ -22,6 +22,15 @@ namespace hs::Menu
 		float        probe = 0.0f;     // 1: what the game draws around him is listed in the log and outlined, to see whether it can be read
 		float        repeatKey = 0.0f;  // the key that starts the test again: its Windows key number. 0: none
 		float        pathRays = 1.0f;  // 1: the ground is looked for as what an actor could walk on. 0: as before 0.9.3, through whatever is not the world
+		// What stands around him is read from the shapes the game draws, and each part that uses it:
+		float        shapes = 1.0f;         // 1: read
+		float        shapesStrands = 1.0f;  // liquid in the air is stopped by them
+		float        shapesPuddles = 1.0f;  // puddles lie on them
+		float        shapesFaces = 1.0f;    // liquid against a face runs down it
+		float        shapesLoose = 1.0f;    // loose things count, by kind:
+		float        looseBooks = 1.0f, looseFood = 0.0f, looseClutter = 1.0f, looseArms = 1.0f;
+		float        shapesPlants = 1.0f;   // trees, bushes, plants
+		float        shapesReach = 10.0f;   // m around him
 		float        puddleReflection = 0.15f;  // puddles face the sky, so the same strength shows all of it
 		bool         showStrings = true, showLayer = true, showDrops = true;  // to tell which of them draws something. Not kept
 		bool         firstPerson = true;  // the liquid stays drawn when the game hides his body for first person

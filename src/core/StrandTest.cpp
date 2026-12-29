@@ -339,6 +339,168 @@ namespace hs
 	}
 
 	// Whether something lying on the ground is ready to run into a puddle.
+	float StrandTest::Floor(const Vec3& at) const
+	{
+		if (!useHeights) {
+			return ground.At(at.x, at.y);
+		}
+		const float on = scene->Under(at.x, at.y, at.z + 0.02f);
+		// Nothing among the shapes (ground that could not be read): what the game's rays have found there.
+		return on > 0.5f * Scene::kNone ? on : (std::min)(ground.At(at.x, at.y), at.z + 0.02f);
+	}
+
+	float StrandTest::Depth(const Vec3& at) const
+	{
+		if (!usePuddles) {
+			return ground.Deep(at.x, at.y);
+		}
+		const float on = scene->Under(at.x, at.y, at.z + 0.05f);
+		return (std::abs(ground.Own(at.x, at.y) - on) < 0.03f ? ground.Deep(at.x, at.y) : 0.0f) + (std::abs(upper.Own(at.x, at.y) - on) < 0.03f ? upper.Deep(at.x, at.y) : 0.0f);
+	}
+
+	// Which level a surface belongs to: the upper one when there is something else to lie on under it
+	// within two metres (what is less than 12 cm under it is the same thing: a rug on a floor).
+	Ground& StrandTest::Ruled(float x, float y, float surface)
+	{
+		return scene->Under(x, y, surface - 0.12f, nullptr, 2.0f) > 0.5f * Scene::kNone ? upper : ground;
+	}
+
+	// Looks one cell up in the shapes: the highest thing to lie on at or under a_from, and whether
+	// something stands between it and the next cell each way.
+	void StrandTest::Know(Ground& g, float x, float y, float from)
+	{
+		const float c = Ground::kCell;
+		const float mx = (static_cast<float>(Ground::Number(x)) + 0.5f) * c, my = (static_cast<float>(Ground::Number(y)) + 0.5f) * c;
+		const float h = scene->Under(mx, my, from);
+		g.Set(mx, my, h);
+		++shapes.learned;
+		if (h <= 0.5f * Scene::kNone) {
+			return;
+		}
+		std::uint8_t sides = 0;
+		for (int side = 0; side < 2; ++side) {
+			const float nx = mx + (side == 0 ? c : 0.0f), ny = my + (side == 1 ? c : 0.0f);
+			const float h2 = scene->Under(nx, ny, h + 0.07f);
+			if (h2 <= 0.5f * Scene::kNone || h2 < h - 0.07f) {
+				continue;  // a drop: an edge, not a wall
+			}
+			Scene::Hit hit;
+			if (scene->Through({ mx, my, h + 0.03f }, { nx, ny, h2 + 0.03f }, hit, false)) {
+				sides |= static_cast<std::uint8_t>(1 << side);
+			}
+		}
+		g.SetWall(mx, my, sides);
+	}
+
+	void StrandTest::Put(const Vec3& at, float volume)
+	{
+		if (!(volume > 0) || !std::isfinite(at.x + at.y + at.z)) {
+			return;
+		}
+		if (!usePuddles) {
+			ground.Land(at.x, at.y, volume);
+			return;
+		}
+		const float on = scene->Under(at.x, at.y, at.z + 0.05f);
+		if (on <= 0.5f * Scene::kNone) {
+			++shapes.none;
+			ground.Land(at.x, at.y, volume);  // nothing among the shapes: it waits for one of the game's rays to find what is there
+			return;
+		}
+		Ground*    g = &Ruled(at.x, at.y, on);
+		Ground*    other = g == &ground ? &upper : &ground;
+		const auto fits = [&](const Ground& a) { return !a.Knows(at.x, at.y) || std::abs(a.Own(at.x, at.y) - on) < 0.03f; };
+		if (!fits(*g) && fits(*other)) {
+			g = other;
+		}
+		if (!fits(*g)) {
+			g->Forget(at.x, at.y);  // both have something else there: the newest counts
+		}
+		for (int k = 0; k < 25; ++k) {
+			const float x = at.x + static_cast<float>(k % 5 - 2) * Ground::kCell, y = at.y + static_cast<float>(k / 5 - 2) * Ground::kCell;
+			if (!g->Knows(x, y)) {
+				Know(*g, x, y, on + (k == 12 ? 0.02f : 0.07f));
+			}
+		}
+		g->Land(at.x, at.y, volume);
+	}
+
+	// Keeps what is known two cells ahead of every puddle, and finds where a surface ends between two
+	// cells (the rim of a table), as the game's rays did.
+	void StrandTest::Survey(Ground& g, int which)
+	{
+		const std::size_t wet = g.Wet();
+		int               learn = 1500;
+		for (std::size_t i = 0; i < (std::min<std::size_t>)(wet, 3000) && learn > 0; ++i) {
+			float x = 0, y = 0;
+			g.WetPlace(surveyTurn[which]++, x, y);
+			const float own = g.Own(x, y);
+			if (own <= 0.5f * Scene::kNone) {
+				continue;
+			}
+			if (recheck[which] > 0) {
+				--recheck[which];
+				if (std::abs(scene->Under(x, y, own + 0.05f) - own) > 0.015f) {
+					// What it lay on is gone, or stands elsewhere: it comes down on what is under it now.
+					const float volume = g.Lift(x, y);
+					for (int k = 0; k < 25; ++k) {
+						g.Forget(x + static_cast<float>(k % 5 - 2) * Ground::kCell, y + static_cast<float>(k / 5 - 2) * Ground::kCell);
+					}
+					++shapes.letGo;
+					Put({ x, y, own + 0.02f }, volume);
+					continue;
+				}
+			}
+			for (int k = 0; k < 25; ++k) {
+				const float qx = x + static_cast<float>(k % 5 - 2) * Ground::kCell, qy = y + static_cast<float>(k / 5 - 2) * Ground::kCell;
+				if (!g.Knows(qx, qy)) {
+					Know(g, qx, qy, own + 0.07f);
+					--learn;
+				}
+			}
+		}
+		auto& wants = g.wants;
+		for (int n = 0; n < 300 && !wants.empty(); ++n) {
+			const auto w = wants.back();
+			wants.pop_back();
+			const Vec3  step{ w.side == 0 ? Ground::kCell : 0.0f, w.side == 1 ? Ground::kCell : 0.0f, 0.0f };
+			const float a = g.Own(w.x, w.y), b = g.Own(w.x + step.x, w.y + step.y);
+			const float high = (std::max)(a, b), low = (std::min)(a, b);
+			float       from = 0, to = 1;
+			if (high - low > 0.1f) {
+				for (int k = 0; k < 4; ++k) {
+					const float t = 0.5f * (from + to);
+					const float found = scene->Under(w.x + step.x * t, w.y + step.y * t, high + 0.05f);
+					const bool  up = found > 0.5f * Scene::kNone && std::abs(found - high) < std::abs(found - low);
+					(up == (a > b) ? from : to) = t;
+				}
+			}
+			g.SetRim(w.x, w.y, w.side, 0.5f * (from + to));
+		}
+	}
+
+	// A puddle of the upper level that has run on to what belongs to the lower one goes over to it, so
+	// that the two are one puddle there.
+	void StrandTest::HandOver()
+	{
+		const std::size_t wet = upper.Wet();
+		for (std::size_t i = 0; i < (std::min<std::size_t>)(wet, 300); ++i) {
+			float x = 0, y = 0;
+			upper.WetPlace(handTurn++, x, y);
+			const float own = upper.Own(x, y);
+			if (own <= 0.5f * Scene::kNone || upper.Deep(x, y) <= 0 || &Ruled(x, y, own) != &ground) {
+				continue;
+			}
+			if (!ground.Knows(x, y)) {
+				Know(ground, x, y, own + 0.02f);
+			}
+			if (std::abs(ground.Own(x, y) - own) < 0.03f) {
+				ground.Land(x, y, upper.Lift(x, y));
+				++shapes.handed;
+			}
+		}
+	}
+
 	bool StrandTest::Sinks(const Thread& t, const Fluid& f, bool a_crowded) const
 	{
 		if (t.Segments() <= 2) {
@@ -351,16 +513,16 @@ namespace hs
 		// this liquid does, and the whole is not taken for a puddle until it has, or for four times as long.
 		if (t.lain < 4 * f.settle) {
 			for (const auto& p : t.pos) {
-				if (p.z > ground.At(p.x, p.y) + 0.03f) {
+				if (p.z > Floor(p) + 0.03f) {
 					return false;
 				}
 			}
 		}
 		const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
-		if (ground.Deep(low.x, low.y) > 0.0005f) {
+		if (Depth(low) > 0.0005f) {
 			return t.lain > 0.15f + 0.002f * f.viscosity;  // on to a puddle: it melts into it, thin liquid at once
 		}
-		const bool  enough = t.TotalVolume() >= f.gathers * 1e-6f || ground.Deep(low.x, low.y) > 0;
+		const bool  enough = t.TotalVolume() >= f.gathers * 1e-6f || Depth(low) > 0;
 		return t.lain > (enough ? 1.0f : 4.0f) * f.settle;
 	}
 
@@ -990,6 +1152,32 @@ namespace hs
 		}
 		placeBefore = place;
 		ground.Centre(place.middle, place.floor);
+		{
+			const bool have = scene && scene->Count() > 0;
+			const bool puddles = have && set.realPuddles;
+			if (puddles != usePuddles) {
+				// The two ways know different heights for the same cell: it starts with none, and dry.
+				ground.Unlearn();
+				upper.Unlearn();
+			}
+			usePuddles = puddles;
+			useStrands = have && set.realStrands;
+			useFaces = useStrands && set.realFaces;
+			useHeights = usePuddles || useStrands;
+			ground.most = usePuddles ? 21000 : 30000;
+			upper.most = 6000;
+			ground.from = upper.from = place.middle;
+			if (usePuddles) {
+				upper.Centre(place.middle, place.floor);
+			}
+			if (have && scene->moved != sceneMoved) {
+				sceneMoved = scene->moved;
+				// Something was taken away or moved: is what each puddle lies on still there. (The runs find out
+				// by themselves: one whose face is gone falls.)
+				recheck[0] = ground.Wet() * 3 / 2 + 16;
+				recheck[1] = upper.Wet() * 3 / 2 + 16;
+			}
+		}
 		film.use = std::clamp(static_cast<int>(set.layerPieces + 0.5f), 1, Film::kPieces);
 		const float real = dt;  // after a hitch the hands have moved for this long, not for the clamped time
 		dt = (std::min)(dt, 0.05f);
@@ -1170,14 +1358,32 @@ namespace hs
 				{
 					// The ground: what comes down on it lies there, as it is.
 					bool lies = false;
+					int  stopped = 0, loose = 0;  // points stopped by a face in this step, of those that nothing holds
 					for (std::size_t k = 0; k < t.pos.size(); ++k) {
 						if (t.touch[k].shape >= 0 || (k == 0 && t.held[0]) || (k + 1 == t.pos.size() && t.held[1])) {
 							continue;
 						}
 						// A face it has run into, or lies against: it stops at it, loses what it had of speed and
 						// sticks there. From then on it only slides down the face, as fast as this liquid does.
+						if (useStrands && k < before.size()) {
+							// What stands around him, as it is drawn: the way this point went in this step, and
+							// its own thickness further. A wall, the side of a table, the underside of a shelf.
+							const float thick = 0.6f * t.PointRadius(k);
+							const Vec3  went = t.pos[k] - before[k];
+							const float l = Length(went);
+							Scene::Hit  hit;
+							if (l > 1e-7f && scene->Through(before[k], t.pos[k] + went * (thick / l), hit, false, false)) {
+								t.pos[k] = hit.at + hit.normal * thick;
+								const Vec3  down = Vec3{ 0, 0, -1 } + hit.normal * hit.normal.z;  // the way down, along the face
+								const float steep = Length(down);
+								const float most = 0.5f * 20.0f / (20.0f + fluid.viscosity);
+								t.vel[k] = steep > 1e-4f ? down * ((1.0f / steep) * std::clamp(Dot(t.vel[k], down) / steep, 0.0f, most * steep)) : Vec3{};
+								++r.onWalls;
+								++stopped;
+							}
+						}
 						for (const auto& w : t.walls) {
-							if (w.left <= 0) {
+							if (useStrands || w.left <= 0) {
 								continue;
 							}
 							const Vec3 d = t.pos[k] - w.at;
@@ -1194,8 +1400,15 @@ namespace hs
 							t.vel[k] = steep > 1e-4f ? down * (0.5f * 20.0f / (20.0f + fluid.viscosity)) : Vec3{};
 							++r.onWalls;
 						}
-						const float on = ground.At(t.pos[k].x, t.pos[k].y, t.pos[k].z) + 0.6f * t.PointRadius(k);
-						if (t.pos[k].z < on && k < before.size() && before[k].z < on - 0.03f && ground.At(before[k].x, before[k].y) < on - 0.03f) {
+						++loose;
+						float on = ground.At(t.pos[k].x, t.pos[k].y, t.pos[k].z);
+						if (useHeights) {
+							const float from = (k < before.size() ? (std::max)(before[k].z, t.pos[k].z) : t.pos[k].z) + 0.02f;
+							const float shaped = scene->Under(t.pos[k].x, t.pos[k].y, from);
+							on = shaped > 0.5f * Scene::kNone ? shaped : (std::min)(on, from);  // nothing among the shapes: what the rays have found, if anything
+						}
+						on += 0.6f * t.PointRadius(k);
+						if (!useHeights && t.pos[k].z < on && k < before.size() && before[k].z < on - 0.03f && ground.At(before[k].x, before[k].y) < on - 0.03f) {
 							// It did not come down on this: it ran into the side of it, a wall or the edge of
 							// a table. Lifted to the top it shot upwards. It loses its motion and sticks to
 							// that face where it met it, and from there only creeps down.
@@ -1211,7 +1424,7 @@ namespace hs
 							++r.onWalls;
 							continue;
 						}
-						if (t.pos[k].z < on - 0.05f && k < before.size() && before[k].z < on - 0.05f) {
+						if (!useHeights && t.pos[k].z < on - 0.05f && k < before.size() && before[k].z < on - 0.05f) {
 							// Well under a surface, and it was before this step: it got inside something
 							// while nobody knew that was there. Lifted to the top in one go it threw the rest
 							// of the string into the air (0.9.4, beside a table). It is taken for a puddle on top.
@@ -1229,7 +1442,8 @@ namespace hs
 								t.vel[k] = {};
 								// On a slope it creeps downhill, slowly, by how thick it is.
 								const float c = Ground::kCell;
-								const Vec3  down{ ground.At(t.pos[k].x - c, t.pos[k].y) - ground.At(t.pos[k].x + c, t.pos[k].y), ground.At(t.pos[k].x, t.pos[k].y - c) - ground.At(t.pos[k].x, t.pos[k].y + c), 0.0f };
+								const auto  at = [&](float a_x, float a_y) { return useHeights ? (std::max)(on - 0.2f, scene->Under(a_x, a_y, t.pos[k].z + 0.05f, nullptr, 0.3f)) : ground.At(a_x, a_y); };
+								const Vec3  down{ at(t.pos[k].x - c, t.pos[k].y) - at(t.pos[k].x + c, t.pos[k].y), at(t.pos[k].x, t.pos[k].y - c) - at(t.pos[k].x, t.pos[k].y + c), 0.0f };
 								const float steep = Length(down) / (2 * c);
 								if (steep > 0.15f && steep < 2.0f) {
 									const Vec3 way = down * (1.0f / Length(down));
@@ -1242,6 +1456,18 @@ namespace hs
 						}
 					}
 					t.lain += lies ? h : 0.0f;
+					if (stopped > 0 && t.faced <= 0) {
+						t.faced = 1e-4f;  // it has met a face: looked at once a frame from here on
+					}
+					if (useFaces && t.faced > 0 && i + 1 == steps) {
+						// Does most of it lie against the face of something now
+						int against = 0;
+						for (std::size_t k = 0; k < t.pos.size(); ++k) {
+							Scene::Hit hit;
+							against += scene->Beside(t.pos[k], 0.6f * t.PointRadius(k) + 0.006f, hit) && std::abs(hit.normal.z) < Scene::kFlat;
+						}
+						t.faced = static_cast<std::size_t>(against) * 2 >= t.pos.size() ? t.faced + dt : (std::max)(0.0f, t.faced - dt);
+					}
 				}
 				if (jet && t.feeding && t.Segments() < kLongestFeed) {
 					// Slows down over the spurt, so it stretches as it flies.
@@ -1266,7 +1492,7 @@ namespace hs
 					// Whatever it has come down on: the ground, or something that stands on it.
 					const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
 					r.landed = low;
-					r.drained += CutBelow(t, ground.At(low.x, low.y) - 0.05f);  // only what has got under it somehow
+					r.drained += CutBelow(t, Floor(low) - 0.05f);  // only what has got under it somehow
 				}
 				// What lies on the ground runs into a puddle after a while, a bit at a time from its ends: a
 				// drop at once, a string once it has settled. A little of it alone on dry ground takes longer.
@@ -1276,7 +1502,7 @@ namespace hs
 						if (n <= 2 || (last ? t.held[1] : t.held[0]) || t.touch[at].shape >= 0) {
 							continue;
 						}
-						const float on = ground.At(t.pos[at].x, t.pos[at].y), on2 = ground.At(t.pos[next].x, t.pos[next].y);
+						const float on = Floor(t.pos[at]), on2 = Floor(t.pos[next]);
 						if (t.pos[at].z < on + 1.5f * t.PointRadius(at) && t.pos[next].z < on2 + 1.5f * t.PointRadius(next)) {
 							r.landed = t.pos[at];
 							r.drained += last ? t.volume.back() : t.volume.front();
@@ -1311,7 +1537,7 @@ namespace hs
 		for (auto& r : results) {
 			poured += r.poured;
 			drained += r.drained;
-			ground.Land(r.landed.x, r.landed.y, r.drained);
+			Put(r.landed, r.drained);
 			run.snaps += r.snaps;
 			run.parted += r.parted;
 			run.splashes += r.contact.splashes;
@@ -1401,11 +1627,21 @@ namespace hs
 			run.lost = (std::max)(run.lost, std::abs(poured - drained - removed - left) / poured);
 		}
 		std::erase_if(pieces, [&](const Thread& t) {
-			const bool gone = !std::isfinite(t.pos[0].x + t.pos.back().z) || (t.sunk && !t.held[0] && !t.held[1] && !t.feeding) || (!t.held[0] && !t.held[1] && !t.feeding && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // fell where there is nothing
+			// Stopped against a face for a while: from here on it runs down that face.
+			const bool onFace = useFaces && t.faced > 0.25f && !t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && std::isfinite(t.pos[0].x + t.pos.back().z);
+			const bool gone = onFace || !std::isfinite(t.pos[0].x + t.pos.back().z) || (t.sunk && !t.held[0] && !t.held[1] && !t.feeding) || (!t.held[0] && !t.held[1] && !t.feeding && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // fell where there is nothing
 			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 &&
-								  ((std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y) || (t.lain > 0 && t.Segments() <= 2 && Sinks(t, set.fluid, crowded))));
-			if (gone && std::isfinite(t.pos[0].x + t.pos[0].y)) {
-				ground.Land(t.pos[0].x, t.pos[0].y, t.TotalVolume());
+								  ((!useHeights && (std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y)) || (t.lain > 0 && t.Segments() <= 2 && Sinks(t, set.fluid, crowded))));
+			if (onFace) {
+				++shapes.toFaces;
+				for (std::size_t k = 0; k + 1 < t.pos.size() && k < t.volume.size(); ++k) {
+					const Vec3 at = (t.pos[k] + t.pos[k + 1]) * 0.5f;
+					if (!runs.Add(*scene, at, t.volume[k])) {
+						Put(at, t.volume[k]);
+					}
+				}
+			} else if (gone && std::isfinite(t.pos[0].x + t.pos[0].y)) {
+				Put(t.pos[0], t.TotalVolume());
 			}
 			drained += gone ? t.TotalVolume() : 0;
 			return gone;
@@ -1422,12 +1658,38 @@ namespace hs
 		ground.lift = std::clamp(set.puddleLift, 0.001f, 0.03f);
 		ground.spilling = true;
 		ground.Update(set.fluid, dt);
+		if (usePuddles) {
+			upper.dryAfter = ground.dryAfter;
+			upper.lift = ground.lift;
+			upper.spilling = true;
+			upper.Update(set.fluid, dt);
+			ground.spills.insert(ground.spills.end(), upper.spills.begin(), upper.spills.end());
+			upper.spills.clear();
+			Survey(ground, 0);
+			Survey(upper, 1);
+			HandOver();
+		}
+		// What runs down the faces of things: on to what lies at the foot, or off an edge as a drop.
+		if (scene && useFaces) {
+			runs.Update(*scene, set.fluid, dt);
+		} else if (!runs.runs.empty()) {
+			runs.Release();
+		}
+		for (const auto& o : runs.off) {
+			if (o.falls && pieces.size() < kMaxPieces / 2) {
+				drained -= o.volume;
+				Add(MakeDrop(o.at, o.way + Vec3{ 0, 0, -0.1f }, o.volume));
+			} else {
+				Put(o.at, o.volume);
+			}
+		}
+		runs.off.clear();
 		// What ran over a rim leaves it as a short strand that falls, the more of it the thicker: it starts
 		// clear of the edge, so it meets nothing on the way but him and the floor. With no room for more
 		// strands it goes straight down on to what lies below.
 		for (const auto& s : ground.spills) {
 			if (pieces.size() >= kMaxPieces / 2 || !(s.volume > 0)) {
-				ground.Land(s.at.x + s.way.x * 0.03f, s.at.y + s.way.y * 0.03f, s.volume);
+				Put(s.at + s.way * 0.03f, s.volume);
 				continue;
 			}
 			const float long_ = std::clamp(2.5f * std::cbrt(s.volume), 0.012f, 0.05f);
@@ -1471,6 +1733,16 @@ namespace hs
 		}
 		ground.spills.clear();
 		ground.Prepare(set.fluid);
+		if (usePuddles) {
+			upper.Prepare(set.fluid);
+			ground.Append(upper.spots, upper.corners);
+		}
+		if (!runs.runs.empty()) {
+			std::vector<Ground::Spot>  spots;
+			std::vector<std::uint16_t> corners;
+			runs.Draw(spots, corners, 4500, ground.lift);
+			ground.Append(spots, corners);
+		}
 		return event;
 	}
 }

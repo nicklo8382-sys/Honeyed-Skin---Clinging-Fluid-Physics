@@ -172,6 +172,17 @@ namespace hs::Menu
 				{ "GroundSize", "Ground the puddles can lie on, across (what leaves it is gone; changing it clears the puddles)", "%.0f m", 6.0f, 30.0f, 0, 1.0f, &s.groundSize, kAll },
 				{ "PathRays", "Looking for the ground: 1 = what he could walk on, 0 = the older way", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.pathRays, kAll },
 				{ "Sweep", "Liquid in the air is stopped by walls, posts and the sides of things, like an arrow: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.sweep, kAll },
+				{ "Shapes", "Step 1 - read what stands around him from the shapes the game draws: 1 = on, 0 = off (the steps below need it)", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapes, kAll },
+				{ "ShapesStrands", "Step 2 - liquid in the air is stopped by those shapes: 1 = on, 0 = by the rays, as before", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesStrands, kAll },
+				{ "ShapesPuddles", "Step 3 - puddles lie on those shapes: 1 = on, 0 = on the heights the rays find, as before (changing it clears the puddles)", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesPuddles, kAll },
+				{ "ShapesFaces", "Step 4 - liquid stopped against a wall or a side runs down it (needs step 2): 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesFaces, kAll },
+				{ "ShapesLoose", "Step 5 - loose things count: 1 = on, 0 = liquid goes through all of them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesLoose, kAll },
+				{ "LooseBooks", "    books, notes and scrolls: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseBooks, kAll },
+				{ "LooseFood", "    food, drink and ingredients: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseFood, kAll },
+				{ "LooseClutter", "    cups, plates, tools and other clutter: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseClutter, kAll },
+				{ "LooseArms", "    weapons, arrows and armour: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseArms, kAll },
+				{ "ShapesPlants", "Trees, bushes and plants count: 1 = on, 0 = liquid goes through them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesPlants, kAll },
+				{ "ShapesReach", "How far around him the shapes are read", "%.0f m", 4.0f, 16.0f, 0, 1.0f, &s.shapesReach, kAll },
 				{ "Probe", "Probe: list what the game draws around him in the log and outline it (1 = on; puddles are not drawn meanwhile)", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.probe, kAll },
 				{ "RepeatKey", "Key that starts the test again, as a number (or use the button below; 0 = none)", "%.0f", 0.0f, 254.0f, 0, 1.0f, &s.repeatKey, kAll },
 				{ "PuddleReflection", "Reflection strength of puddles on the ground", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.puddleReflection, kAll },
@@ -274,7 +285,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.6 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.7 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -552,7 +563,11 @@ namespace hs::Menu
 	Settings Get()
 	{
 		const std::scoped_lock lock(g_lock);
-		return g_set;
+		Settings s = g_set;
+		s.test.realStrands = s.shapesStrands >= 0.5f;
+		s.test.realPuddles = s.shapesPuddles >= 0.5f;
+		s.test.realFaces = s.shapesFaces >= 0.5f;
+		return s;
 	}
 
 	bool RestartWanted() { return g_restart.exchange(false); }

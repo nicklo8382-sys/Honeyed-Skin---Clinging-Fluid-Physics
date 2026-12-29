@@ -1,5 +1,7 @@
 #include "core/Ground.h"
 
+#include <cstring>
+
 #include <algorithm>
 #include <cmath>
 
@@ -12,7 +14,6 @@ namespace hs
 		constexpr float kFar = 0.10f;      // m: cells further apart in height than this are not one surface. Less is a
 		                                   // slope or rough ground, and the puddle lies over it
 		constexpr float kSame = 0.15f;     // m: for what shows of a puddle, a little more: it reaches three cells along a slope
-		constexpr std::size_t kMost = 30000;  // corners one piece of the mesh can draw
 
 	}
 
@@ -251,6 +252,62 @@ namespace hs
 		if (!deep.empty() && cx >= 0 && cy >= 0 && cx < wide && cy < wide) {
 			rim[side & 1][Cell(cx, cy)] = static_cast<std::uint8_t>(std::clamp(along, 0.0f, 1.0f) * 200.0f + 0.5f);
 		}
+	}
+
+	void Ground::Unlearn()
+	{
+		Clear();
+		std::fill(high.begin(), high.end(), kUnknown);
+		std::fill(wall.begin(), wall.end(), static_cast<std::uint8_t>(0));
+		std::fill(rim[0].begin(), rim[0].end(), static_cast<std::uint8_t>(255));
+		std::fill(rim[1].begin(), rim[1].end(), static_cast<std::uint8_t>(255));
+		known = 0;
+		waiting.clear();
+		wants.clear();
+	}
+
+	float Ground::Lift(float x, float y)
+	{
+		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
+		if (deep.empty() || cx < 0 || cy < 0 || cx >= wide || cy >= wide) {
+			return 0;
+		}
+		const float volume = deep[Cell(cx, cy)] * kCell * kCell;
+		deep[Cell(cx, cy)] = 0;  // Update takes it off the list of wet cells
+		landed -= volume;
+		return volume;
+	}
+
+	void Ground::Forget(float x, float y)
+	{
+		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
+		if (deep.empty() || cx < 0 || cy < 0 || cx >= wide || cy >= wide) {
+			return;
+		}
+		const auto c = Cell(cx, cy);
+		known -= high[c] > 0.5f * kUnknown;
+		high[c] = kUnknown;
+		wall[c] = 0;
+		rim[0][c] = rim[1][c] = 255;
+	}
+
+	void Ground::Append(const std::vector<Spot>& a_spots, const std::vector<std::uint16_t>& a_corners)
+	{
+		if (a_spots.empty() || spots.size() + a_spots.size() > 65000) {
+			return;
+		}
+		const auto first = static_cast<std::uint16_t>(spots.size());
+		spots.insert(spots.end(), a_spots.begin(), a_spots.end());
+		for (const auto c : a_corners) {
+			corners.push_back(static_cast<std::uint16_t>(first + c));
+		}
+		for (std::size_t k = 0; k < a_spots.size(); k += 7) {
+			std::uint32_t bits[2];
+			std::memcpy(bits, &a_spots[k].at.x, 8);
+			mark = (mark ^ bits[0] ^ (static_cast<std::uint64_t>(bits[1]) << 32)) * 1099511628211ull;
+		}
+		mark ^= corners.size();
+		fresh = true;
 	}
 
 	bool Ground::Small(std::size_t cell, float below) const
@@ -677,7 +734,7 @@ namespace hs
 		const auto corner = [&](int fx, int fy, std::size_t beside) -> std::uint32_t {
 			auto& n = fine[static_cast<std::size_t>(fy) * 2 * wide + static_cast<std::size_t>(fx)];
 			if (n == 0xFFFFFFFF) {
-				if (spots.size() >= kMost) {
+				if (spots.size() >= most) {
 					return 0xFFFFFFFF;
 				}
 				n = static_cast<std::uint32_t>(spots.size());
@@ -802,7 +859,7 @@ namespace hs
 			if (const auto it = made.find(key); it != made.end()) {
 				return it->second;
 			}
-			if (spots.size() >= kMost) {
+			if (spots.size() >= most) {
 				return 0xFFFFFFFF;
 			}
 			const int x0 = fx >> 1, x1 = x0 + (fx & 1), y0 = fy >> 1, y1 = y0 + (fy & 1);
@@ -883,6 +940,15 @@ namespace hs
 		// triangles round its centre and not eight between nine corners: a puddle of litres ran out of
 		// corners at half-cell fineness everywhere, and squares of it were left out.
 		int kinds[4] = { 0, 0, 0, 0 };
+		// The squares nearest to him first: when there are more than the mesh can draw, the ones left out
+		// are the furthest, and not a straight cut through the middle of the puddle.
+		if (near_.size() * 3 > most) {
+			const int mx = Number(from.x) - firstX, my = Number(from.y) - firstY;
+			std::sort(near_.begin(), near_.end(), [&](std::uint32_t a, std::uint32_t b) {
+				const int ax = static_cast<int>(a % wide) - mx, ay = static_cast<int>(a / wide) - my, bx = static_cast<int>(b % wide) - mx, by = static_cast<int>(b / wide) - my;
+				return ax * ax + ay * ay < bx * bx + by * by;
+			});
+		}
 		for (const auto w : near_) {
 			const int qx = static_cast<int>(w % wide), qy = static_cast<int>(w / wide);
 			if (qx >= wide - 2 || qy >= wide - 2) {
@@ -904,7 +970,7 @@ namespace hs
 		// And when even that is more corners than one piece of the mesh can hold (litres, over many square
 		// metres): every square as two triangles between the middles of its cells. Coarser at the rim,
 		// and all of it drawn.
-		const bool plain = 4 * kinds[1] + 2 * kinds[2] + 6 * kinds[3] > 27000;
+		const bool plain = 4 * kinds[1] + 2 * kinds[2] + 6 * kinds[3] > static_cast<int>(most * 9 / 10);
 		// A square between four cells is drawn when one of them is wet and they are one surface.
 		for (const auto w : near_) {
 			const int qx = static_cast<int>(w % wide), qy = static_cast<int>(w / wide);

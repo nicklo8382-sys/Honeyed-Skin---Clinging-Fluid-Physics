@@ -54,6 +54,10 @@ namespace hs
 		const std::vector<float>& Heights() const { return high; }
 		// Something stands between this cell and the next: bit 0 towards +x, bit 1 towards +y. A wall, a
 		// table leg, a candle. Liquid does not run through, and a puddle ends there.
+		// Takes the liquid off one cell, and says how much it was (m3). And makes a cell one nobody has looked at.
+		float Lift(float a_x, float a_y);
+		void  Forget(float a_x, float a_y);
+		void  Unlearn();  // every cell, and the puddles go
 		void                             SetWall(float a_x, float a_y, std::uint8_t a_sides);
 		const std::vector<std::uint8_t>& Walls() const { return wall; }
 		// Where the higher of two cells side by side ends, between their middles: 0 at this one's, 1 at the
@@ -103,6 +107,10 @@ namespace hs
 			std::uint64_t              mark = 0;
 		} shown;      // what is drawn: nothing here touches it but Show
 		void Show();  // only while nothing else uses this
+		// More to draw with the puddles, after Prepare: another level's, or what runs down the faces of things.
+		void Append(const std::vector<Spot>& a_spots, const std::vector<std::uint16_t>& a_corners);
+		std::size_t most = 30000;  // corners it may make: one piece of the mesh draws 32,000
+		Vec3        from;          // where he is: with more to draw than that, what is nearest is drawn
 
 		// From the last Prepare, for the log: squares left out because their corners are too far apart in
 		// height, corners whose height is borrowed from the cell beside, and how low and high it lies.

@@ -14,6 +14,8 @@
 #include "ui/Menu.h"
 
 #include <atomic>
+#include <future>
+#include <memory>
 #include <chrono>
 #include <mutex>
 
@@ -320,10 +322,350 @@ namespace hs::DrawTest
 
 		// Finds the heights liquid is about to need: under drops that are falling, and beside puddles.
 		// Main thread, while nothing else uses g_test.
+		// ---- What stands around him, read from the shapes the game draws ----
+		// Each shape is read once and kept until it is gone, hidden or stands elsewhere. Whenever the set
+		// changes a new Scene is made from all of them beside the game, and given to the test between two
+		// of its updates.
+		struct ShapeRead
+		{
+			const void*       buffer = nullptr;  // what it was read from
+			RE::NiPoint3      at;
+			RE::NiMatrix3     turn;
+			float             scale = 1;
+			std::uint32_t     owner = 0;
+			int               kind = 0;
+			bool              part = false;  // only what was near him then: read again when he has gone on
+			Vec3              around;
+			std::uint64_t     seen = 0;
+			std::vector<Vec3> corners;  // three for each triangle, in metres
+		};
+		enum ShapeKind
+		{
+			kFixed,
+			kPlant,
+			kBook,
+			kFood,
+			kClutter,
+			kArms,
+			kNotRead = -1
+		};
+		std::unordered_map<const RE::BSGeometry*, std::shared_ptr<const ShapeRead>> g_shapes;
+		std::shared_ptr<const Scene>                                               g_scene;
+		std::future<std::shared_ptr<const Scene>>                                  g_sceneMaking;
+		bool                                                                       g_shapesChanged = false;
+		std::uint64_t                                                              g_shapesMoved = 0, g_shapePass = 0, g_shapeNext = 0;
+		struct ShapeStats
+		{
+			std::uint64_t passes = 0, read = 0, readTriangles = 0, kept = 0, made = 0;
+			double        readMs = 0, worstMs = 0, makeMs = 0;
+			int           byKind[6] = {};
+			int           notReadable = 0;
+		} g_shapeStats;
+		std::atomic<double> g_sceneMakeMs = 0;
+
+		// What kind of thing a shape belongs to, by the reference it hangs on.
+		int KindOf(RE::NiAVObject* a_from, std::uint32_t& a_owner)
+		{
+			RE::TESObjectREFR* ref = nullptr;
+			for (auto* up = a_from; up && !ref; up = up->parent) {
+				ref = up->GetUserData();
+			}
+			a_owner = 0;
+			if (!ref) {
+				return kFixed;  // the land, and what belongs to the cell itself
+			}
+			a_owner = ref->GetFormID();
+			if (ref->Is(RE::FormType::ActorCharacter)) {
+				return kNotRead;
+			}
+			const auto* base = ref->GetBaseObject();
+			if (!base) {
+				return kNotRead;
+			}
+			switch (base->GetFormType()) {
+			case RE::FormType::Static:
+			case RE::FormType::StaticCollection:
+			case RE::FormType::MovableStatic:
+			case RE::FormType::Furniture:
+			case RE::FormType::Container:
+			case RE::FormType::Door:
+			case RE::FormType::Activator:
+				a_owner = base->GetFormType() == RE::FormType::Static || base->GetFormType() == RE::FormType::StaticCollection ? 0 : a_owner;
+				return kFixed;
+			case RE::FormType::Tree:
+			case RE::FormType::Flora:
+			case RE::FormType::Grass:
+				return kPlant;
+			case RE::FormType::Book:
+			case RE::FormType::Scroll:
+			case RE::FormType::Note:
+				return kBook;
+			case RE::FormType::AlchemyItem:
+			case RE::FormType::Ingredient:
+				return kFood;
+			case RE::FormType::Misc:
+			case RE::FormType::SoulGem:
+			case RE::FormType::KeyMaster:
+				return kClutter;
+			case RE::FormType::Light:
+				return static_cast<const RE::TESObjectLIGH*>(base)->CanBeCarried() ? kClutter : kFixed;
+			case RE::FormType::Weapon:
+			case RE::FormType::Ammo:
+			case RE::FormType::Armor:
+				return kArms;
+			default:
+				return kNotRead;  // people, things in flight, hazards
+			}
+		}
+
+		float HalfFloat(std::uint16_t a_h);
+
+		// Reads one shape's triangles into metres. Dense ones (a loaf of ten thousand triangles) are
+		// thinned: corners less than a centimetre or so apart become one.
+		bool ReadShape(RE::BSGeometry* a_geom, const Vec3& a_middle, float a_reach, ShapeRead& a_out)
+		{
+			auto*       shape = a_geom->AsTriShape();
+			const auto& runtime = a_geom->GetGeometryRuntimeData();
+			const auto* buffer = runtime.rendererData;
+			if (!shape || !buffer || !buffer->rawVertexData || !buffer->rawIndexData) {
+				return false;
+			}
+			const int points = shape->GetTrishapeRuntimeData().vertexCount, triangles = shape->GetTrishapeRuntimeData().triangleCount;
+			std::uint64_t desc = 0;
+			std::memcpy(&desc, &buffer->vertexDesc, sizeof(desc));
+			const std::uint32_t stride = (desc & 0xF) * 4;
+			const std::uint32_t uv = buffer->vertexDesc.GetAttributeOffset(RE::BSGraphics::Vertex::VA_TEXCOORD0);
+			const bool          whole = uv >= 16 || uv == 0;
+			if (points <= 0 || triangles <= 0 || stride < 8) {
+				return false;
+			}
+			const auto& world = a_geom->world;
+			std::vector<Vec3> at(static_cast<std::size_t>(points));
+			const float       radius = a_geom->worldBound.radius / kMetre;
+			const float       grain = triangles > 1500 ? std::clamp(radius / 30.0f, 0.008f, 0.03f) : 0.0f;
+			for (int k = 0; k < points; ++k) {
+				const auto*  from = buffer->rawVertexData + static_cast<std::size_t>(k) * stride;
+				RE::NiPoint3 p;
+				if (whole) {
+					std::memcpy(&p, from, 12);
+				} else {
+					std::uint16_t h[3];
+					std::memcpy(h, from, 6);
+					p = { HalfFloat(h[0]), HalfFloat(h[1]), HalfFloat(h[2]) };
+				}
+				Vec3 v = FromWorld(world * p);
+				if (grain > 0) {
+					v = { (std::floor(v.x / grain) + 0.5f) * grain, (std::floor(v.y / grain) + 0.5f) * grain, (std::floor(v.z / grain) + 0.5f) * grain };
+				}
+				at[static_cast<std::size_t>(k)] = v;
+			}
+			a_out.part = false;
+			const float within = a_reach + 3.0f;
+			a_out.corners.reserve(static_cast<std::size_t>(triangles) * 3);
+			for (int t = 0; t < triangles; ++t) {
+				const std::uint16_t* i = buffer->rawIndexData + static_cast<std::size_t>(t) * 3;
+				if (i[0] >= points || i[1] >= points || i[2] >= points) {
+					continue;
+				}
+				const Vec3 &a = at[i[0]], &b = at[i[1]], &c = at[i[2]];
+				if (!std::isfinite(a.x + a.y + a.z + b.x + b.y + b.z + c.x + c.y + c.z)) {
+					continue;
+				}
+				if (grain > 0 && ((a.x == b.x && a.y == b.y && a.z == b.z) || (a.x == c.x && a.y == c.y && a.z == c.z) || (b.x == c.x && b.y == c.y && b.z == c.z))) {
+					continue;  // thinned to nothing
+				}
+				const Vec3  middle = (a + b + c) * (1.0f / 3.0f);
+				const float size = (std::max)({ Length(a - middle), Length(b - middle), Length(c - middle) });
+				if (Length(middle - a_middle) - size > within) {
+					a_out.part = true;  // too far off to matter now
+					continue;
+				}
+				a_out.corners.push_back(a);
+				a_out.corners.push_back(b);
+				a_out.corners.push_back(c);
+			}
+			a_out.buffer = buffer;
+			a_out.at = world.translate;
+			a_out.turn = world.rotate;
+			a_out.scale = world.scale;
+			a_out.around = a_middle;
+			return true;
+		}
+
+		void WalkShapes(RE::NiAVObject* a_object, const Vec3& a_middle, float a_reach, const std::function<void(RE::BSGeometry*)>& a_do)
+		{
+			if (!a_object || a_object->GetAppCulled()) {
+				return;
+			}
+			if (a_object->worldBound.radius > 0 && Length(FromWorld(a_object->worldBound.center) - a_middle) - a_object->worldBound.radius / kMetre > a_reach) {
+				return;  // all of it is too far off
+			}
+			if (auto* node = a_object->AsNode()) {
+				for (auto& child : node->GetChildren()) {
+					WalkShapes(child.get(), a_middle, a_reach, a_do);
+				}
+			} else if (auto* geom = a_object->AsGeometry()) {
+				a_do(geom);
+			}
+		}
+
+		void ReadScenery(RE::Actor* a_player, const TestPlace& a_place, const Menu::Settings& a_set)
+		{
+			// A Scene that was being made is taken when it is done.
+			if (g_sceneMaking.valid() && g_sceneMaking.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+				g_scene = g_sceneMaking.get();
+				++g_shapeStats.made;
+			}
+			if (a_set.shapes < 0.5f) {
+				if (!g_shapes.empty() || g_scene) {
+					g_shapes.clear();
+					g_scene.reset();
+				}
+				return;
+			}
+			if (++g_shapePass < g_shapeNext) {
+				return;
+			}
+			const auto  start = std::chrono::steady_clock::now();
+			const float reach = std::clamp(a_set.shapesReach, 4.0f, 16.0f);
+			const Vec3  middle = a_place.middle;
+			bool        wanted[6] = { true, a_set.shapesPlants >= 0.5f, false, false, false, false };
+			if (a_set.shapesLoose >= 0.5f) {
+				wanted[kBook] = a_set.looseBooks >= 0.5f;
+				wanted[kFood] = a_set.looseFood >= 0.5f;
+				wanted[kClutter] = a_set.looseClutter >= 0.5f;
+				wanted[kArms] = a_set.looseArms >= 0.5f;
+			}
+			int  budget = g_scene ? 60000 : 150000;  // triangles read in one go: more while there is nothing yet
+			bool more = false;
+			++g_shapeStats.passes;
+			const auto each = [&](RE::BSGeometry* a_geom) {
+				const auto& runtime = a_geom->GetGeometryRuntimeData();
+				if (runtime.skinInstance) {
+					return;  // people, and what moves with bones
+				}
+				const auto it = g_shapes.find(a_geom);
+				if (it != g_shapes.end()) {
+					const auto& have = *it->second;
+					const auto& w = a_geom->world;
+					bool        same = have.buffer == runtime.rendererData && have.scale == w.scale && (have.at - w.translate).SqrLength() < 0.25f && wanted[have.kind];
+					for (int r = 0; r < 3 && same; ++r) {
+						for (int c = 0; c < 3 && same; ++c) {
+							same = std::abs(have.turn.entry[r][c] - w.rotate.entry[r][c]) < 0.002f;
+						}
+					}
+					if (same && !(have.part && Length(have.around - middle) > 2.5f)) {
+						const_cast<ShapeRead&>(have).seen = g_shapePass;  // only this thread reads that
+						return;
+					}
+					if (budget <= 0) {
+						const_cast<ShapeRead&>(have).seen = g_shapePass;  // as it was, until there is time to read it again
+						more = true;
+						return;
+					}
+					g_shapesMoved += !same;
+					g_shapes.erase(it);
+					g_shapesChanged = true;
+				}
+				if (budget <= 0) {
+					more = true;
+					return;
+				}
+				// Not what nothing can lie on: light and glow, haze and fog, fire, water, markers, and this
+				// mod's own liquid.
+				const char* shader = runtime.shaderProperty && runtime.shaderProperty->GetRTTI() ? runtime.shaderProperty->GetRTTI()->GetName() : "";
+				bool        out = !shader || std::strstr(shader, "Effect") || std::strstr(shader, "Particle") || std::strstr(shader, "Sky") || std::strstr(shader, "Water") || std::strstr(shader, "Grass") || std::strstr(shader, "DistantTree");
+				for (const RE::NiAVObject* up = a_geom; up && !out; up = up->parent) {
+					const char* name = up->name.c_str();
+					out = name && (std::strstr(name, "HoneyedSkin") || std::strstr(name, "Marker") || std::strstr(name, "ParticleLight") || std::strncmp(name, "FX", 2) == 0);  // FX: mist, cobwebs, beams of light
+				}
+				auto read = std::make_shared<ShapeRead>();
+				read->kind = out ? kNotRead : KindOf(a_geom, read->owner);
+				read->seen = g_shapePass;
+				if (read->kind == kNotRead || !wanted[read->kind]) {
+					return;
+				}
+				if (!ReadShape(a_geom, middle, reach, *read)) {
+					++g_shapeStats.notReadable;
+					return;
+				}
+				budget -= static_cast<int>(a_geom->AsTriShape()->GetTrishapeRuntimeData().triangleCount);
+				++g_shapeStats.read;
+				g_shapeStats.readTriangles += read->corners.size() / 3;
+				g_shapes[a_geom] = std::move(read);
+				g_shapesChanged = true;
+			};
+			const auto cellOf = [&](RE::TESObjectCELL* a_cell) {
+				auto* data = a_cell && a_cell->IsAttached() ? a_cell->GetRuntimeData().loadedData : nullptr;
+				if (data && data->cell3D) {
+					WalkShapes(data->cell3D.get(), middle, reach, each);
+				}
+			};
+			auto* cell = a_player->GetParentCell();
+			auto* tes = RE::TES::GetSingleton();
+			if (cell && cell->IsInteriorCell()) {
+				cellOf(cell);
+			} else if (tes && tes->gridCells) {
+				for (std::uint32_t x = 0; x < tes->gridCells->length; ++x) {
+					for (std::uint32_t y = 0; y < tes->gridCells->length; ++y) {
+						cellOf(tes->gridCells->GetCell(x, y));
+					}
+				}
+			}
+			// What was not met this time is gone: taken, hidden, unloaded, or out of reach now.
+			for (auto it = g_shapes.begin(); it != g_shapes.end();) {
+				if (it->second->seen != g_shapePass) {
+					g_shapesMoved += Length((it->second->corners.empty() ? it->second->around : it->second->corners[0]) - middle) < reach;
+					it = g_shapes.erase(it);
+					g_shapesChanged = true;
+				} else {
+					++it;
+				}
+			}
+			g_shapeNext = g_shapePass + (more ? 2 : 20);
+			// A new Scene from all of them, beside the game. One at a time.
+			if (g_shapesChanged && !g_sceneMaking.valid()) {
+				g_shapesChanged = false;
+				std::vector<std::shared_ptr<const ShapeRead>> all;
+				all.reserve(g_shapes.size());
+				std::fill(std::begin(g_shapeStats.byKind), std::end(g_shapeStats.byKind), 0);
+				for (const auto& [geom, read] : g_shapes) {
+					all.push_back(read);
+					++g_shapeStats.byKind[read->kind];
+				}
+				g_shapeStats.kept = all.size();
+				g_sceneMaking = std::async(std::launch::async, [all = std::move(all), middle, reach, moved = g_shapesMoved]() -> std::shared_ptr<const Scene> {
+					const auto began = std::chrono::steady_clock::now();
+					auto       scene = std::make_shared<Scene>();
+					for (const auto& read : all) {
+						for (std::size_t k = 0; k + 2 < read->corners.size(); k += 3) {
+							scene->Add(read->corners[k], read->corners[k + 1], read->corners[k + 2], read->owner);
+						}
+					}
+					scene->middle = middle;
+					scene->reach = reach + 2.5f;  // a part-read shape is read again before he has gone that far
+					scene->moved = moved;
+					scene->things = static_cast<int>(all.size());
+					scene->Build();
+					g_sceneMakeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+					return scene;
+				});
+			}
+			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+			g_shapeStats.readMs += ms;
+			g_shapeStats.worstMs = (std::max)(g_shapeStats.worstMs, ms);
+		}
+
+		bool g_rayHeights = true;  // the game's rays find the heights for the puddles (not with the shapes read)
+
 		void LookAtGround(RE::Actor* a_player, const TestPlace& a_place, float a_size)
 		{
 			g_look.Wide(a_size);
 			g_test.ground.Wide(a_size);
+			g_test.upper.Wide(a_size);
+			if (!g_rayHeights && !g_sweep && g_test.ground.waiting.empty()) {
+				return;  // all of it comes from the shapes
+			}
 			++g_lookNow;
 			g_look.Centre(a_place.middle, a_place.floor);
 			auto* cell = a_player->GetParentCell();
@@ -332,7 +674,7 @@ namespace hs::DrawTest
 				return;
 			}
 			constexpr int kRays = 384;  // a frame
-			int           left = kRays;
+			int           left = g_rayHeights ? kRays : 64;  // with the shapes read: only where they had nothing under liquid that came down
 			// a_else: the height to take when the place can't be looked at for half a second running: that
 			// of the puddle beside it.
 			const auto look = [&](float a_x, float a_y, float a_top, float a_else = Ground::kUnknown) {
@@ -383,7 +725,7 @@ namespace hs::DrawTest
 				for (const auto& w : g_test.ground.waiting) {
 					look(w.at.x, w.at.y, a_place.floor + 1.4f);
 				}
-				for (std::size_t k = 0; k < n && left > kRays / 3; ++k) {
+				for (std::size_t k = 0; k < n && left > kRays / 3 && g_rayHeights; ++k) {
 					Vec3 low, ahead;
 					const auto& piece = g_test.pieces[(k + g_lookTurn) % n];
 					if (lowOf(piece, low, ahead)) {
@@ -457,7 +799,7 @@ namespace hs::DrawTest
 							const Vec3 hit = from + (to - from) * pick.rayOutput.hitFraction;
 							if (facing.z > 0.7f) {
 								++g_sweepFloors;
-								if (!g_look.Knows(hit.x, hit.y)) {
+								if (g_rayHeights && !g_look.Knows(hit.x, hit.y)) {
 									g_look.Set(hit.x, hit.y, hit.z);
 									g_test.ground.Set(hit.x, hit.y, hit.z);
 								}
@@ -480,7 +822,7 @@ namespace hs::DrawTest
 				}
 				// Two cells out from every puddle: it only spreads on to ground that is known, so what is
 				// known has to stay ahead of it, or its edge follows the squares of what was looked at.
-				for (int k = 0; k < 96 && left > 0; ++k) {
+				for (int k = 0; k < 96 && left > 0 && g_rayHeights; ++k) {
 					float x = 0, y = 0;
 					if (g_test.ground.WetPlace(g_lookTurn++, x, y) == 0) {
 						break;
@@ -495,7 +837,7 @@ namespace hs::DrawTest
 				// Where a surface ends between two cells, for the puddles drawn up to there: the rim of a
 				// table, the foot of a post. Halved four times: to a quarter of a centimetre.
 				auto& wants = g_test.ground.wants;
-				while (!wants.empty() && left >= 4) {
+				while (g_rayHeights && !wants.empty() && left >= 4) {
 					const auto  w = wants.back();
 					wants.pop_back();
 					const Vec3  step{ w.side == 0 ? Ground::kCell : 0.0f, w.side == 1 ? Ground::kCell : 0.0f, 0.0f };
@@ -519,7 +861,7 @@ namespace hs::DrawTest
 			}
 			// Each height found went to both. All of them again only when the test's own has fewer: it was
 			// started again, or the two squares were not in the same place for a frame.
-			if (g_test.ground.known < g_look.known) {
+			if (g_rayHeights && g_test.ground.known < g_look.known) {
 				g_test.ground.Take(g_look.firstX, g_look.firstY, g_look.Heights(), g_look.Walls());
 			}
 			if (g_lookLater.size() > 20000) {
@@ -812,6 +1154,13 @@ namespace hs::DrawTest
 					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
 				line += std::format(" {} cells have something standing beside them, {} edges of surfaces found with {} rays, {} cells nobody could look at took the puddle's height, rays for {} ({} found nothing and were cast again the old way);", g_walls, g_rims, g_rimRays, g_lookGuessed, g_pathRays ? "what he could walk on" : "line of sight", g_rayAgain);
 				line += std::format(" {} rays along the way of pieces: {} found a floor or a top, {} a face;", g_sweeps, g_sweepFloors, g_sweepWalls);
+				if (g_scene) {
+					const auto& st = g_shapeStats;
+					line += std::format(" SHAPES: {} triangles of {} shapes within {:.0f} m in use (fixed {}, plants {}, books {}, food {}, clutter {}, arms {}; {} could not be read), read in {} passes taking {:.1f} ms in all, worst {:.1f} ms, {} shapes read with {} triangles kept, made into a scene {} times, the last in {:.0f} ms, {} times something had moved or gone; strands {} puddles {} faces {}: {} cells looked up, {} handed from the upper level to the lower, {} let go, {} times liquid came down where no shape was, {} strings became runs, {} runs now ({} joined, {} reached something to lie on, {} dripped off), upper level {:.1f} ml on {} cells;",
+						g_scene->Count(), g_scene->things, g_scene->reach, st.byKind[0], st.byKind[1], st.byKind[2], st.byKind[3], st.byKind[4], st.byKind[5], st.notReadable, st.passes, st.readMs, st.worstMs, st.read, st.readTriangles, st.made, g_sceneMakeMs.load(), g_shapesMoved,
+						a_set.test.realStrands ? "on" : "off", a_set.test.realPuddles ? "on" : "off", a_set.test.realFaces ? "on" : "off", g_test.shapes.learned, g_test.shapes.handed, g_test.shapes.letGo, g_test.shapes.none, g_test.shapes.toFaces, g_test.runs.runs.size(), g_test.runs.joined,
+						g_test.runs.landed, g_test.runs.fell, g_test.upper.Volume() * 1e6f, g_test.upper.Wet());
+				}
 				for (std::size_t k = 0; k < g_rayLayers.size(); ++k) {
 					if (g_rayLayers[k] > 0) {
 						line += std::format(" {}x{}", k, g_rayLayers[k]);
@@ -936,7 +1285,13 @@ namespace hs::DrawTest
 			}
 			now.visible = true;
 			g_pathRays = a_set.pathRays >= 0.5f;
-			g_sweep = a_set.sweep >= 0.5f;
+			ReadScenery(player, now.place, a_set);
+			g_test.scene = g_scene;
+			{
+				const bool real = g_scene && g_scene->Count() > 0;
+				g_sweep = a_set.sweep >= 0.5f && !(real && a_set.test.realStrands);
+				g_rayHeights = !(real && a_set.test.realPuddles);
+			}
 			LookAtGround(player, now.place, a_set.groundSize);
 			g_test.slowMotion = a_set.speed;
 			if (other || fresh) {
@@ -1180,6 +1535,16 @@ namespace hs::DrawTest
 			std::vector<Seen>     seen;
 			std::vector<Triangle> triangles;
 			int                   skinned = 0, all = 0, effects = 0;
+			if (g_scene && g_scene->Count() > 0) {
+				// With the shapes read: what was read, as the liquid has it.
+				for (const auto& t : g_scene->Tris()) {
+					Triangle tri{ t.a, t.b, t.c };
+					tri.away = Length((t.a + t.b + t.c) * (1.0f / 3.0f) - here);
+					if (tri.away < 3.0f) {
+						triangles.push_back(tri);
+					}
+				}
+			} else
 			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geom) {
 				++all;
 				const float away = Length(FromWorld(a_geom->worldBound.center) - here) - a_geom->worldBound.radius / kMetre;

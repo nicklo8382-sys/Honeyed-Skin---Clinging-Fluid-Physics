@@ -124,6 +124,7 @@ namespace hs
 			float left = 0;  // s it still counts
 		};
 		Wall               walls[3];
+		float              faced = 0;      // s most of it has been stopped against the face of something
 		bool               sunk = false;   // it turned out to be inside something: it becomes a puddle on top of that
 		Vec3               pin;            // where its first point is held in the world: the rim it hangs from
 		float              pinned = 0;     // s it still is. 0: not held to a place in the world

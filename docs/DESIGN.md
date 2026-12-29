@@ -691,6 +691,57 @@ A release is a row of spurts, each weaker than the one before; there can be seve
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.
 Each run logs its number; entering that number repeats it exactly.
 
+## The world from its drawn shapes (0.9.7)
+
+Until 0.9.6 everything the liquid knew of the world came from the game's rays: a grid of heights
+(one for each 4 cm cell) and, for pieces in the air, three rays along their way. That grid cannot
+hold a floor under a table, has no rugs or hay (they have no collision), and finds rims and the
+feet of things only by halving. The probe showed that every shape the game draws can be read. From
+0.9.7 that is what is used, in five parts that can each be switched off:
+
+1. **Reading** (`Shapes`, game side, `ReadScenery` in DrawTest). Every third of a second the attached
+   cells are walked, leaving out whole branches that are out of reach (`ShapesReach`, 10 m), hidden,
+   skinned, drawn with an effect, water, sky or grass shader, or named Marker / FX. Each shape is read
+   once (its points turned into metres) and kept until it is gone, hidden or stands elsewhere; shapes
+   bigger than the reach are read in part and again when he has gone 2.5 m. Dense shapes (over 1500
+   triangles) are thinned by putting corners on a lattice of 8 to 30 mm. At most 60,000 triangles are
+   read in one go. What a shape belongs to is found from the reference it hangs on: none (the land),
+   static, furniture, container, door, activator = fixed; tree, flora = plants; book, food, clutter,
+   arms = loose things, each kind with its own switch. People and what they carry are never read.
+   Whenever the set changes a `Scene` (core, no Skyrim code) is made from all of it on another
+   thread and handed to the test between two updates.
+2. **Scene** holds the triangles with a grid of 16 cm cells over them (only the cells a triangle's own
+   plane goes through). Three questions: `Under` (the highest face to lie on at or under a height,
+   straight down), `Through` (the first face on the way from one place to another) and `Beside` (the
+   nearest place on any face). A face to lie on points up by 0.5 or more.
+3. **Strands** (`ShapesStrands`): every point of every string is asked `Through` for the way it went in
+   the step, plus its own thickness. Stopped at a face it keeps only its motion down the face, no
+   faster than the liquid slides. What it comes down on is `Under` from where it was. The rays along
+   the way of pieces are not cast then.
+4. **Puddles** (`ShapesPuddles`): the cells of `Ground` get their heights from `Under`, asked from the
+   height of the wet cell beside plus 7 cm, so a cell under a table edge is the floor for the floor's
+   puddle and the table for the table's. There are two levels, each a `Ground`: `upper` for what has
+   something else to lie on under it within 2 m (what is less than 12 cm under is the same thing, a rug
+   on a floor), `ground` for the rest. A puddle of the upper level that runs on to what belongs to the
+   lower is handed over cell by cell. What stands between two cells is `Through` between their
+   middles, 3 cm up. Rims are halved with `Under` as they were with rays. Both levels and the runs
+   share the one piece of mesh: 21,000 + 6,000 + 4,500 corners, the nearest squares first.
+   Where the shapes have nothing under liquid that came down (ground that could not be read) it waits
+   for one of the game's rays, as before.
+5. **Faces** (`ShapesFaces`, core `Runs`): a string that has had most of its points against a steep face
+   for a quarter of a second becomes runs on that face, one for each of its parts. A run slides down
+   as fast as a stuck string does (bigger ones faster), follows the face with `Beside`, leaves a streak
+   of its last 8 places, joins others it meets, goes into the puddle where it reaches something to
+   lie on, and falls as a drop where the face ends over nothing or it gets under something.
+6. **Loose things** (`ShapesLoose` and a switch for each kind): read like the rest. When something that
+   was read is gone or stands elsewhere the Scene says so (`moved`), every wet cell is asked once
+   whether what it lay on is still there, and what lay on something that is not comes down on what
+   is under it now.
+
+Not known until it has run in a real room: what it costs (the log line starting SHAPES gives the
+triangles in use, the time to read and to make a Scene), whether the land outside can be read, and
+how leaves and other thin, steep cards behave.
+
 ## What does not belong here
 A general resource for other modders (spells, world objects, neutral names) will be a mod of its own. Its
 features stay out of this one.
