@@ -14,7 +14,7 @@ namespace hs
 	class Runs
 	{
 	public:
-		static constexpr std::size_t kMost = 260;  // at once
+		static constexpr std::size_t kMost = 500;  // at once
 		static constexpr int         kTail = 8;
 
 		struct Run

@@ -942,7 +942,7 @@ namespace hs
 		int kinds[4] = { 0, 0, 0, 0 };
 		// The squares nearest to him first: when there are more than the mesh can draw, the ones left out
 		// are the furthest, and not a straight cut through the middle of the puddle.
-		if (near_.size() * 3 > most) {
+		if (near_.size() > 1000) {  // (only when nearly full, the newest puddles were the ones left out: 0.9.8)
 			const int mx = Number(from.x) - firstX, my = Number(from.y) - firstY;
 			std::sort(near_.begin(), near_.end(), [&](std::uint32_t a, std::uint32_t b) {
 				const int ax = static_cast<int>(a % wide) - mx, ay = static_cast<int>(a / wide) - my, bx = static_cast<int>(b % wide) - mx, by = static_cast<int>(b / wide) - my;

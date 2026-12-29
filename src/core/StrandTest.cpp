@@ -365,13 +365,31 @@ namespace hs
 		return scene->Under(x, y, surface - 0.12f, nullptr, 2.0f) > 0.5f * Scene::kNone ? upper : ground;
 	}
 
+	// What a cell lies on, asked from a height. The middle of the cell over a gap that is narrower than
+	// the cell (between two planks of a table) is part of the surface around it: a centimetre and a
+	// half each way.
+	float StrandTest::Lies(float x, float y, float from) const
+	{
+		float h = scene->Under(x, y, from);
+		if (h < from - 0.2f) {
+			for (int k = 0; k < 4; ++k) {
+				const float o = 0.015f;
+				const float beside = scene->Under(x + (k == 0 ? o : k == 1 ? -o : 0.0f), y + (k == 2 ? o : k == 3 ? -o : 0.0f), from);
+				if (beside > from - 0.2f) {
+					h = (std::max)(h, beside);
+				}
+			}
+		}
+		return h;
+	}
+
 	// Looks one cell up in the shapes: the highest thing to lie on at or under a_from, and whether
 	// something stands between it and the next cell each way.
 	void StrandTest::Know(Ground& g, float x, float y, float from)
 	{
 		const float c = Ground::kCell;
 		const float mx = (static_cast<float>(Ground::Number(x)) + 0.5f) * c, my = (static_cast<float>(Ground::Number(y)) + 0.5f) * c;
-		const float h = scene->Under(mx, my, from);
+		const float h = Lies(mx, my, from);
 		g.Set(mx, my, h);
 		++shapes.learned;
 		if (h <= 0.5f * Scene::kNone) {
@@ -414,7 +432,8 @@ namespace hs
 			g = other;
 		}
 		if (!fits(*g)) {
-			g->Forget(at.x, at.y);  // both have something else there: the newest counts
+			volume += g->Lift(at.x, at.y);  // both have something else there: the newest counts, and what lay there comes with it
+			g->Forget(at.x, at.y);
 		}
 		for (int k = 0; k < 25; ++k) {
 			const float x = at.x + static_cast<float>(k % 5 - 2) * Ground::kCell, y = at.y + static_cast<float>(k / 5 - 2) * Ground::kCell;
@@ -434,17 +453,27 @@ namespace hs
 		for (std::size_t i = 0; i < (std::min<std::size_t>)(wet, 3000) && learn > 0; ++i) {
 			float x = 0, y = 0;
 			g.WetPlace(surveyTurn[which]++, x, y);
-			const float own = g.Own(x, y);
+			float own = g.Own(x, y);
+			if (own <= 0.5f * Ground::kUnknown) {
+				// Wet, and nobody knows what it lies on: looked up from a little above him.
+				Know(g, x, y, placeBefore.middle.z + 1.0f);
+				own = g.Own(x, y);
+			}
 			if (own <= 0.5f * Scene::kNone) {
 				continue;
 			}
 			if (recheck[which] > 0) {
 				--recheck[which];
-				if (std::abs(scene->Under(x, y, own + 0.05f) - own) > 0.015f) {
+				if (std::abs(Lies(x, y, own + 0.05f) - own) > 0.015f) {
 					// What it lay on is gone, or stands elsewhere: it comes down on what is under it now.
+					// (Only the dry cells around are forgotten: a wet one nobody knows the height of was never
+					// asked about again.)
 					const float volume = g.Lift(x, y);
 					for (int k = 0; k < 25; ++k) {
-						g.Forget(x + static_cast<float>(k % 5 - 2) * Ground::kCell, y + static_cast<float>(k / 5 - 2) * Ground::kCell);
+						const float qx = x + static_cast<float>(k % 5 - 2) * Ground::kCell, qy = y + static_cast<float>(k / 5 - 2) * Ground::kCell;
+						if (k == 12 || g.Deep(qx, qy) <= 0) {
+							g.Forget(qx, qy);
+						}
 					}
 					++shapes.letGo;
 					Put({ x, y, own + 0.02f }, volume);
@@ -1164,8 +1193,7 @@ namespace hs
 			useStrands = have && set.realStrands;
 			useFaces = useStrands && set.realFaces;
 			useHeights = usePuddles || useStrands;
-			ground.most = usePuddles ? 21000 : 30000;
-			upper.most = 6000;
+			upper.most = 8000;
 			ground.from = upper.from = place.middle;
 			if (usePuddles) {
 				upper.Centre(place.middle, place.floor);
@@ -1285,6 +1313,7 @@ namespace hs
 			float               poured = 0, drained = 0, snapAt = -1, snapLength = 0, biggest = 0;
 			Vec3                landed;  // where what it lost to the ground came down
 			int                 snaps = 0, parted = 0, onWalls = 0;
+			std::vector<std::pair<Vec3, float>> toFace;  // ends that lay against a face and go on as drops on it
 		};
 		static std::vector<Result> results;
 		results.assign(pieces.size(), {});
@@ -1466,7 +1495,7 @@ namespace hs
 							Scene::Hit hit;
 							against += scene->Beside(t.pos[k], 0.6f * t.PointRadius(k) + 0.006f, hit) && std::abs(hit.normal.z) < Scene::kFlat;
 						}
-						t.faced = static_cast<std::size_t>(against) * 2 >= t.pos.size() ? t.faced + dt : (std::max)(0.0f, t.faced - dt);
+						t.faced = static_cast<std::size_t>(against) * 3 >= t.pos.size() ? t.faced + dt : (std::max)(1e-4f, t.faced - dt);
 					}
 				}
 				if (jet && t.feeding && t.Segments() < kLongestFeed) {
@@ -1496,6 +1525,22 @@ namespace hs
 				}
 				// What lies on the ground runs into a puddle after a while, a bit at a time from its ends: a
 				// drop at once, a string once it has settled. A little of it alone on dry ground takes longer.
+				// An end that lies against the face of something (a wall, a pillar, the side of a chest) goes
+				// on as a drop that runs down it, a bit of the string at a time, as an end on the ground goes
+				// into a puddle. A face cannot hold a string the way skin does.
+				if (useFaces && i + 1 == steps && t.faced > 0 && !t.feeding) {
+					for (const bool last : { true, false }) {
+						const std::size_t n = t.Segments(), at = last ? n : 0, next = last ? n - 1 : 1;
+						if (n <= 2 || (last ? t.held[1] : t.held[0]) || t.touch[at].shape >= 0) {
+							continue;
+						}
+						Scene::Hit hit;
+						if (scene->Beside(t.pos[at], 0.6f * t.PointRadius(at) + 0.006f, hit) && std::abs(hit.normal.z) < Scene::kFlat) {
+							r.toFace.push_back({ (t.pos[at] + t.pos[next]) * 0.5f, last ? t.volume.back() : t.volume.front() });
+							last ? t.DropLast() : t.DropFirst();
+						}
+					}
+				}
 				if (i + 1 == steps && t.lain > 0 && t.Segments() > 2 && Sinks(t, set.fluid, crowded)) {
 					for (const bool last : { true, false }) {
 						const std::size_t n = t.Segments(), at = last ? n : 0, next = last ? n - 1 : 1;
@@ -1538,6 +1583,12 @@ namespace hs
 			poured += r.poured;
 			drained += r.drained;
 			Put(r.landed, r.drained);
+			for (const auto& [at, volume] : r.toFace) {
+				drained += volume;
+				if (!runs.Add(*scene, at, volume)) {
+					Put(at, volume);
+				}
+			}
 			run.snaps += r.snaps;
 			run.parted += r.parted;
 			run.splashes += r.contact.splashes;
@@ -1626,6 +1677,7 @@ namespace hs
 		if (poured > 0) {
 			run.lost = (std::max)(run.lost, std::abs(poured - drained - removed - left) / poured);
 		}
+		std::vector<std::pair<Vec3, float>> loose;
 		std::erase_if(pieces, [&](const Thread& t) {
 			// Stopped against a face for a while: from here on it runs down that face.
 			const bool onFace = useFaces && t.faced > 0.25f && !t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && std::isfinite(t.pos[0].x + t.pos.back().z);
@@ -1637,7 +1689,7 @@ namespace hs
 				for (std::size_t k = 0; k + 1 < t.pos.size() && k < t.volume.size(); ++k) {
 					const Vec3 at = (t.pos[k] + t.pos[k + 1]) * 0.5f;
 					if (!runs.Add(*scene, at, t.volume[k])) {
-						Put(at, t.volume[k]);
+						loose.push_back({ at, t.volume[k] });  // that part of it hung free: it falls
 					}
 				}
 			} else if (gone && std::isfinite(t.pos[0].x + t.pos[0].y)) {
@@ -1646,6 +1698,14 @@ namespace hs
 			drained += gone ? t.TotalVolume() : 0;
 			return gone;
 		});
+		for (const auto& [at, volume] : loose) {
+			if (pieces.size() < kMaxPieces) {
+				drained -= volume;
+				Add(MakeDrop(at, Vec3{ 0, 0, -0.1f }, volume));
+			} else {
+				Put(at, volume);
+			}
+		}
 		for (auto& t : pieces) {
 			if (t.pinned > 0 && (t.pinned -= dt) <= 0) {
 				t.held[0] = false;
@@ -1732,17 +1792,23 @@ namespace hs
 			Add(std::move(t));
 		}
 		ground.spills.clear();
-		ground.Prepare(set.fluid);
+		// One piece of the mesh draws all of it: 32,000 corners. The upper level and the runs first, and
+		// the lower level gets what they leave, nearest to him first. (With a fixed share each, a room
+		// full of old puddles left none for new ones: 0.9.8.)
+		std::vector<Ground::Spot>  runSpots;
+		std::vector<std::uint16_t> runCorners;
+		if (!runs.runs.empty()) {
+			runs.Draw(runSpots, runCorners, 9000, ground.lift);
+		}
 		if (usePuddles) {
 			upper.Prepare(set.fluid);
+		}
+		ground.most = usePuddles || !runSpots.empty() ? 31500 - runSpots.size() - (usePuddles ? upper.spots.size() : 0) : 30000;
+		ground.Prepare(set.fluid);
+		if (usePuddles) {
 			ground.Append(upper.spots, upper.corners);
 		}
-		if (!runs.runs.empty()) {
-			std::vector<Ground::Spot>  spots;
-			std::vector<std::uint16_t> corners;
-			runs.Draw(spots, corners, 4500, ground.lift);
-			ground.Append(spots, corners);
-		}
+		ground.Append(runSpots, runCorners);
 		return event;
 	}
 }

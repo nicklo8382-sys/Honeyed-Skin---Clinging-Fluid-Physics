@@ -272,6 +272,7 @@ namespace hs
 		void    Put(const Vec3& a_at, float a_volume);  // liquid that has come down
 		Ground& Ruled(float a_x, float a_y, float a_surface);
 		void    Know(Ground& a_g, float a_x, float a_y, float a_from);
+		float   Lies(float a_x, float a_y, float a_from) const;
 		void    Survey(Ground& a_g, int a_which);
 		void    HandOver();
 	};
