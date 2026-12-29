@@ -6,6 +6,7 @@
 #include "core/Strand.h"
 
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace hs
@@ -37,7 +38,10 @@ namespace hs
 		// else uses this.
 		void Take(int a_firstX, int a_firstY, const std::vector<float>& a_high, const std::vector<std::uint8_t>& a_wall);
 
+		// The height liquid in the air comes down on there: sloped between the cells of one surface, and a
+		// narrow gap in a surface (between two planks) counts as the surface.
 		float At(float a_x, float a_y) const;
+		float Own(float a_x, float a_y) const;  // the height of that cell as it was found
 		float Deep(float a_x, float a_y) const;  // m of liquid lying there
 		// For whoever finds the heights: is this place's known, and setting it. And its own store of them.
 		bool                      Knows(float a_x, float a_y) const;
@@ -47,6 +51,26 @@ namespace hs
 		// table leg, a candle. Liquid does not run through, and a puddle ends there.
 		void                             SetWall(float a_x, float a_y, std::uint8_t a_sides);
 		const std::vector<std::uint8_t>& Walls() const { return wall; }
+		// Where the higher of two cells side by side ends, between their middles: 0 at this one's, 1 at the
+		// next one's (a_side 0: towards +x, 1: towards +y). Found by whoever finds the heights, for the edges
+		// listed in wants. A puddle is drawn up to there.
+		void SetRim(float a_x, float a_y, int a_side, float a_along);
+		struct Want
+		{
+			float x = 0, y = 0;
+			int   side = 0;
+		};
+		std::vector<Want> wants;  // only while nothing else uses this
+		// Liquid that ran over an edge with a drop below it: it leaves as a strand that falls, from there,
+		// that way. Whoever owns the strands takes these each frame. Only filled while spilling is set:
+		// without it the liquid is put on what lies below at once.
+		struct Spill
+		{
+			Vec3  at, way;
+			float volume = 0;
+		};
+		std::vector<Spill> spills;
+		bool               spilling = false;
 		// The cells with liquid on them, as places.
 		std::size_t WetPlace(std::size_t a_nth, float& a_x, float& a_y) const;
 		void  Land(float a_x, float a_y, float a_volume);
@@ -86,6 +110,14 @@ namespace hs
 		std::vector<std::uint32_t> wet, number;
 		std::vector<float>         moved, cover, smooth;
 		std::vector<std::uint32_t> near_, fine, fineUsed;
+		std::vector<std::uint8_t>  rim[2];          // see SetRim: 0..200, 254 asked for, 255 not known
+		std::vector<float>         lowBy, highBy;   // the lowest and highest wet cell within two cells of each
+		struct Pending
+		{
+			float volume = 0, wait = 0;
+		};
+		std::unordered_map<std::uint32_t, Pending>       over;  // what has run over each edge and not left yet
+		std::unordered_map<std::uint64_t, std::uint32_t> made;  // corners of the mesh where two levels meet
 		float                      holds = 0.002f;  // m: how deep the liquid in use stands by itself
 		std::uint64_t              mark = 0;
 		bool                       fresh = false;  // prepared since Show
@@ -96,7 +128,8 @@ namespace hs
 		void  Size();
 		void  ClearDrawn();
 		bool  Shut(std::size_t a_from, std::size_t a_to) const;  // between two cells side by side
-		bool  Small(std::size_t a_cell, float a_below) const;  // what stands there is small enough to run under
+		bool  Small(std::size_t a_cell, float a_below) const;
+		float Level(std::size_t a_cell) const;  // its height, or that of the surface it is a narrow gap in  // what stands there is small enough to run under
 		std::size_t Cell(int a_x, int a_y) const { return static_cast<std::size_t>(a_y) * static_cast<std::size_t>(wide) + static_cast<std::size_t>(a_x); }
 	};
 }

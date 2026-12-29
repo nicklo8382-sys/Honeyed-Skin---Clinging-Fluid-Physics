@@ -237,6 +237,7 @@ namespace hs::DrawTest
 		// game's own collision world. Main thread. False when the ray could not be cast.
 		std::unordered_map<std::uint64_t, std::uint64_t> g_lookLater;  // places a ray could not get down to, and the frame to ask again
 		std::uint64_t                                    g_lookNow = 0;
+		int                                              g_rims = 0, g_rimRays = 0;  // edges of surfaces found between cells, and the rays that took
 		std::uint64_t Spot(float a_x, float a_y) { return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(Ground::Number(a_x))) << 32) | static_cast<std::uint32_t>(Ground::Number(a_y)); }
 
 		// What a ray down may stop on: the world that stays where it is. Not people, nor what other mods
@@ -248,11 +249,14 @@ namespace hs::DrawTest
 			return a_layer == L::kStatic || a_layer == L::kAnimStatic || a_layer == L::kTransparent || a_layer == L::kTrees || a_layer == L::kTerrain || a_layer == L::kGround;
 		}
 
-		bool LookDown(RE::bhkWorld* a_world, float a_x, float a_y, float a_flat, float& a_height)
+		// a_top: where to look down from. At least from above the liquid that asks: a ray that starts
+		// inside a rock that is taller than the fixed height above his feet goes out through the bottom of
+		// it and finds the ground underneath, and strings fell through the rock.
+		bool LookDown(RE::bhkWorld* a_world, float a_x, float a_y, float a_flat, float a_top, float& a_height)
 		{
 			const float scale = RE::bhkWorld::GetWorldScale();
-			float       from = a_flat + 1.4f;
-			const float to = a_flat - 2.0f;
+			float       from = a_top;
+			const float to = (std::min)(a_flat - 2.0f, a_top - 2.5f);
 			a_height = a_flat;
 			// Through whatever is not the world, a few times over.
 			for (int pass = 0; pass < 4 && from > to + 0.05f; ++pass) {
@@ -267,7 +271,7 @@ namespace hs::DrawTest
 					// Nothing for two metres down: a drop, a gap between planks. Liquid falls out of sight
 					// there and no puddle hangs in the air at the height of his feet.
 					++g_rayNothing;
-					a_height = to;
+					a_height = a_flat - 2.0f;
 					return true;
 				}
 				const auto  layer = pick.rayOutput.rootCollidable->GetCollisionLayer();
@@ -313,14 +317,14 @@ namespace hs::DrawTest
 			}
 			constexpr int kRays = 192;  // a frame
 			int           left = kRays;
-			const auto look = [&](float a_x, float a_y) {
+			const auto look = [&](float a_x, float a_y, float a_top) {
 				if (left > 0 && !g_look.Knows(a_x, a_y)) {
 					if (const auto it = g_lookLater.find(Spot(a_x, a_y)); it != g_lookLater.end() && it->second > g_lookNow) {
 						return;
 					}
 					float height = a_place.floor;
 					--left;
-					if (LookDown(world, a_x, a_y, a_place.floor, height)) {
+					if (LookDown(world, a_x, a_y, a_place.floor, a_top, height)) {
 						g_look.Set(a_x, a_y, height);
 						g_test.ground.Set(a_x, a_y, height);
 						// And what stands between it and the next cell each way: a wall, a table leg, a candle.
@@ -347,11 +351,11 @@ namespace hs::DrawTest
 						continue;
 					}
 					const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
-					if (low.z > a_place.floor + 1.2f) {
+					if (low.z > a_place.floor + 2.5f) {
 						continue;  // still far up
 					}
 					for (int k = 0; k < 9; ++k) {
-						look(low.x + static_cast<float>(k % 3 - 1) * Ground::kCell, low.y + static_cast<float>(k / 3 - 1) * Ground::kCell);
+						look(low.x + static_cast<float>(k % 3 - 1) * Ground::kCell, low.y + static_cast<float>(k / 3 - 1) * Ground::kCell, (std::max)(a_place.floor + 1.4f, low.z + 0.25f));
 					}
 				}
 				// Two cells out from every puddle: it only spreads on to ground that is known, so what is
@@ -361,9 +365,36 @@ namespace hs::DrawTest
 					if (g_test.ground.WetPlace(g_lookTurn++, x, y) == 0) {
 						break;
 					}
+					// From well above his feet, as before, so that a cell has the same height whoever asks: the
+					// top of a table and not the floor under it. Higher only for a puddle that lies higher.
+					const float top = (std::max)(a_place.floor + 1.4f, g_test.ground.Own(x, y) + 0.5f);
 					for (int side = 0; side < 25; ++side) {
-						look(x + static_cast<float>(side % 5 - 2) * Ground::kCell, y + static_cast<float>(side / 5 - 2) * Ground::kCell);
+						look(x + static_cast<float>(side % 5 - 2) * Ground::kCell, y + static_cast<float>(side / 5 - 2) * Ground::kCell, top);
 					}
+				}
+				// Where a surface ends between two cells, for the puddles drawn up to there: the rim of a
+				// table, the foot of a post. Halved four times: to a quarter of a centimetre.
+				auto& wants = g_test.ground.wants;
+				while (!wants.empty() && left >= 4) {
+					const auto  w = wants.back();
+					wants.pop_back();
+					const Vec3  step{ w.side == 0 ? Ground::kCell : 0.0f, w.side == 1 ? Ground::kCell : 0.0f, 0.0f };
+					const float a = g_test.ground.Own(w.x, w.y), b = g_test.ground.Own(w.x + step.x, w.y + step.y);
+					const float upper = (std::max)(a, b), lower = (std::min)(a, b);
+					float       low = 0, high = 1;
+					if (upper - lower > 0.1f) {
+						for (int k = 0; k < 4; ++k) {
+							const float t = 0.5f * (low + high);
+							float       found = lower;
+							--left;
+							++g_rimRays;
+							const bool hit = LookDown(world, w.x + step.x * t, w.y + step.y * t, a_place.floor, upper + 0.3f, found);
+							const bool up = hit && std::abs(found - upper) < std::abs(found - lower);
+							(up == (a > b) ? low : high) = t;
+						}
+					}
+					g_test.ground.SetRim(w.x, w.y, w.side, 0.5f * (low + high));
+					++g_rims;
 				}
 			}
 			// Each height found went to both. All of them again only when the test's own has fewer: it was
@@ -629,7 +660,7 @@ namespace hs::DrawTest
 		// One line for each finished run, in the menu and the log.
 		void Report(const Menu::Settings& a_set)
 		{
-			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth", "stream" };
+			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth", "stream", "burst" };
 			static_assert(std::size(names) == static_cast<std::size_t>(TestKind::kTotal));  // 0.8.3 crashed here: two tests more than names
 			const auto&                  r = g_test.last;
 			const auto&                  t = a_set.test;
@@ -642,11 +673,11 @@ namespace hs::DrawTest
 				if (FromShaft(r.kind)) {
 					line += std::format(", reached {:.2f} m", r.reach);
 				}
-				if (r.kind == TestKind::kStress) {
+				if (r.kind == TestKind::kStress || r.kind == TestKind::kBurst) {
 					line = std::format("{:.0f} shots, ", t.jets) + line;
 				}
 				line += std::format(", {} strings from skin, {} strings let go, squashed {} times", r.strung, r.parted, r.pressed);
-				line += std::format(", stuck to the side of something {} times", r.onWalls);
+				line += std::format(", stuck to the side of something {} times, {} strands left the rim of something", r.onWalls, r.offRims);
 				line += std::format(", {} times a piece was not drawn up into one above it, drops on skin with no streak so far (frames, by cause 0-5): {} {} {} {} {} {}", r.upward, r.noTrail[0], r.noTrail[1], r.noTrail[2],
 					r.noTrail[3], r.noTrail[4], r.noTrail[5]);
 				if (AtBottom(r.kind)) {
@@ -658,7 +689,7 @@ namespace hs::DrawTest
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
 				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} stopped on the world, {} went through something else, {} found nothing below; by kind:",
 					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
-				line += std::format(" {} cells have something standing beside them;", g_walls);
+				line += std::format(" {} cells have something standing beside them, {} edges of surfaces found with {} rays;", g_walls, g_rims, g_rimRays);
 				for (std::size_t k = 0; k < g_rayLayers.size(); ++k) {
 					if (g_rayLayers[k] > 0) {
 						line += std::format(" {}x{}", k, g_rayLayers[k]);

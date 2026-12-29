@@ -513,6 +513,39 @@ liquid at once, a clear wet sheen, puddles, liquid on clothes.
   `Placed(shape).ToWorld(local)`) still left 7% of faces inward in the trail test. Not in. Next: find
   out what `Touch::local` is measured in before using it for a direction.
 
+## Levels, rims and gaps (0.9.1)
+
+0.9.0 stopped cutting the puddle's mesh where heights differ. Corners are shared between squares, so a
+wet cell on a table and a wet cell on the floor beside it were joined by a sheet (seen as liquid climbing
+tables, posts and walls). The table's own puddle also ended on cell squares, because liquid ran straight
+off the rim on to the floor cell and that square was then drawn at floor height.
+
+- **Level by level** (`Ground::Prepare`). Each cell near liquid knows the lowest and highest wet cell
+  within two cells (`lowBy`, `highBy`). A cell with two levels near it, or that is itself off the level of
+  the liquid beside it, is marked; a square with a marked cell within its reach is drawn once for each
+  level that has liquid in or beside it. For a level, what shows (`showsOn`) and how deep it stands are
+  worked out from that level's cells only (others count neither as wet nor as dry), so the puddle is full
+  up to where its surface ends. Such corners are not shared with other levels (`made`).
+- **Trimmed to the end of the surface.** A corner past the last cell of its level is pulled back to
+  where the surface ends between the two cells (`rim[side][cell]`, 0..1 from the lower-numbered cell's
+  middle; found by DrawTest with four halving rays for each edge `Prepare` lists in `wants`). Past a drop:
+  to the rim plus 2 mm. Under something higher: 1 cm under it. Past the end both ways: across the corner.
+  Not found yet: half way.
+- **Gaps.** A cell lower than the cells on both sides of it, which are level with each other, is the
+  surface for liquid in the air (`Level`, used by `At`); where a puddle meets one it becomes part of the
+  surface for good (wall bit 4).
+- **Slopes.** `At` slopes between the middles of cells that are one surface.
+- **Rays** start at least 25 cm above the piece that asks (and never lower than 1.4 m above his feet, so
+  a cell has the same height whoever asks). Under a rock taller than that the old ray began inside it.
+- **Over a rim** (`edge` in `Update`): only what the rim cell can't hold (half of `holds`) goes over. With
+  `spilling` set it gathers per edge (`over`) and leaves as `Spill`s: when there is a drop's worth
+  ((0.03 + 0.12 x together) ml) and no sooner than 0.10 + 0.004 x viscosity s after the last, all of it
+  up to 4 ml. `StrandTest` makes each a short free strand just clear of the edge (1.2 to 5 cm long by
+  volume, lower end 0.25 m/s faster), or lands it below at once when half the pieces are in use.
+  Not anchored to the rim: a string that hangs from the rim and thins is not built.
+- **Burst test** (`kBurst`): `Jets` strands at once from one point 0.9 m in front of him, 1 m up, evenly
+  over all directions.
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

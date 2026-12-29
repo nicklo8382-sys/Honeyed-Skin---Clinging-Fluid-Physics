@@ -51,7 +51,7 @@ namespace hs::Menu
 		constexpr unsigned kSkin = kAll & ~kFree;
 		constexpr unsigned kSeeps = Bit(TestKind::kBottom) | Bit(TestKind::kMouth) | Bit(TestKind::kInBottom) | Bit(TestKind::kInMouth);
 		constexpr unsigned kDrops = Bit(TestKind::kDrop) | Bit(TestKind::kFive) | Bit(TestKind::kRain);
-		constexpr unsigned kJets = Bit(TestKind::kFace) | Bit(TestKind::kShaft) | Bit(TestKind::kStress);
+		constexpr unsigned kJets = Bit(TestKind::kFace) | Bit(TestKind::kShaft) | Bit(TestKind::kStress) | Bit(TestKind::kBurst);
 
 		// What makes one liquid differ from another. Each liquid is a small file with these in it.
 		std::vector<Slider> LiquidSliders(Settings& s)
@@ -103,7 +103,7 @@ namespace hs::Menu
 			auto&              t = s.test;
 			constexpr unsigned spurts = Bit(TestKind::kFace) | Bit(TestKind::kShaft);
 			return {
-				{ "Jets", "How many shots at once", "%.0f", 1.0f, 100.0f, 0, 1.0f, &t.jets, Bit(TestKind::kStress) },
+				{ "Jets", "How many shots at once", "%.0f", 1.0f, 100.0f, 0, 1.0f, &t.jets, Bit(TestKind::kStress) | Bit(TestKind::kBurst) },
 				{ "Strength", "Strength of a shot", "%.1f m/s", 0.5f, 10.0f, 0, 1.0f, &t.strength, kJets },
 				{ "JetAmount", "Liquid in the first spurt", "%.1f ml", 0.2f, 50.0f, 32, 1.0f, &t.jetAmount, kJets },
 				{ "Spurts", "Spurts in one release", "%.0f", 1.0f, 30.0f, 0, 1.0f, &t.spurts, spurts },
@@ -143,7 +143,7 @@ namespace hs::Menu
 		}
 
 		constexpr const char* kTests[] = { "Pull apart", "Held between both hands", "Blob from above", "One drop on the right hand", "Five drops: head and shoulders",
-			"Rain", "Shot at the face", "Shot from the shaft", "Stress: many shots at once", "Runs out of his bottom", "Runs out of his mouth", "Starts inside his bottom", "Starts inside his mouth", "Stream from the shaft" };
+			"Rain", "Shot at the face", "Shot from the shaft", "Stress: many shots at once", "Runs out of his bottom", "Runs out of his mouth", "Starts inside his bottom", "Starts inside his mouth", "Stream from the shaft", "Burst: strands thrown outward from one point" };
 		static_assert(std::size(kTests) == static_cast<std::size_t>(TestKind::kTotal));
 
 		// Lines of the form "Name = value". Anything else is left alone.
@@ -238,7 +238,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.0 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.1 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

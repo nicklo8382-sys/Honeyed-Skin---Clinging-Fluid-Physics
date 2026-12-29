@@ -56,6 +56,7 @@ namespace hs
 		case TestKind::kShaft:
 			return (std::max)(1.0f, std::floor(set.releases + 0.5f)) * (set.spurts * kBetween + set.releaseGap) - set.releaseGap + 9;
 		case TestKind::kStress:
+		case TestKind::kBurst:
 			return 12;
 		case TestKind::kBottom:
 		case TestKind::kMouth:
@@ -254,6 +255,20 @@ namespace hs
 				jets[i].offset = Vec3{ std::cos(turn), std::sin(turn), 0 } * (0.6f + 0.2f * Random()) + Vec3{ 0, 0, up };
 				jets[i].aim = { 0.1f * (Random() - 0.5f), 0.1f * (Random() - 0.5f), -0.3f + 0.9f * Random() };
 				jets[i].delay = jets[i].next = 0.3f + 0.7f * Random();
+			}
+		} else if (set.kind == TestKind::kBurst) {
+			// All from one point a pace in front of him at hip height, each its own way: evenly over all
+			// directions, the lower ones too, so some go at the floor and some over tables and at walls.
+			jets.resize(static_cast<std::size_t>(std::clamp(set.jets, 1.0f, 100.0f)));
+			const Vec3 from = place.forward * 0.9f + Vec3{ 0, 0, place.floor + 1.0f - place.middle.z };
+			for (std::size_t i = 0; i < jets.size(); ++i) {
+				const float turn = 2 * kPi * static_cast<float>(i) * 0.618034f;
+				const float up = 1 - 2 * (static_cast<float>(i) + 0.5f) / static_cast<float>(jets.size());
+				const float flat_ = std::sqrt((std::max)(0.0f, 1 - up * up));
+				const Vec3  way{ std::cos(turn) * flat_, std::sin(turn) * flat_, up };
+				jets[i].offset = from + way * 0.03f;
+				jets[i].aim = from + way * 1.03f;
+				jets[i].delay = jets[i].next = 0.5f;
 			}
 		}
 		for (const auto& t : pieces) {
@@ -561,7 +576,7 @@ namespace hs
 			}
 
 			const bool stream = set.kind == TestKind::kStream;
-			const bool one = set.kind == TestKind::kStress || stream;
+			const bool one = set.kind == TestKind::kStress || set.kind == TestKind::kBurst || stream;
 			const int  spurts = one ? 1 : (std::max)(1, static_cast<int>(set.spurts + 0.5f));
 			const int  releases = one ? 1 : (std::max)(1, static_cast<int>(set.releases + 0.5f));
 			const auto by = [&](float a_most) { return one ? 1.0f : 1 + set.varied * a_most * (2 * Random() - 1); };
@@ -1328,7 +1343,25 @@ namespace hs
 			return gone;
 		});
 		ground.dryAfter = set.puddleStay;
+		ground.spilling = true;
 		ground.Update(set.fluid, dt);
+		// What ran over a rim leaves it as a short strand that falls, the more of it the thicker: it starts
+		// clear of the edge, so it meets nothing on the way but him and the floor. With no room for more
+		// strands it goes straight down on to what lies below.
+		for (const auto& s : ground.spills) {
+			if (pieces.size() >= kMaxPieces / 2 || !(s.volume > 0)) {
+				ground.Land(s.at.x + s.way.x * 0.03f, s.at.y + s.way.y * 0.03f, s.volume);
+				continue;
+			}
+			const float long_ = std::clamp(2.5f * std::cbrt(s.volume), 0.012f, 0.05f);
+			const Vec3  top = s.at + s.way * 0.004f + Vec3{ 0, 0, -0.004f };
+			Thread      t = MakeThread(top, top + Vec3{ 0, 0, -long_ }, s.volume, static_cast<std::size_t>(std::clamp(long_ / kShortest, 1.0f, 6.0f)), s.way * 0.02f, s.way * 0.02f + Vec3{ 0, 0, -0.25f });
+			t.held[0] = t.held[1] = false;
+			drained -= s.volume;  // back from the ground
+			++run.offRims;
+			Add(std::move(t));
+		}
+		ground.spills.clear();
 		ground.Prepare(set.fluid);
 		return event;
 	}

@@ -12,6 +12,7 @@ namespace hs
 		constexpr float kLift = 0.003f;    // m above what it lies on, so that it does not flicker in it
 		constexpr float kFar = 0.10f;      // m: cells further apart in height than this are not one surface. Less is a
 		                                   // slope or rough ground, and the puddle lies over it
+		constexpr float kSame = 0.15f;     // m: for what shows of a puddle, a little more: it reaches three cells along a slope
 		constexpr std::size_t kMost = 30000;  // corners one piece of the mesh can draw
 
 	}
@@ -50,6 +51,13 @@ namespace hs
 			smooth.assign(n, 0.0f);
 			number.assign(n, 0xFFFFFFFF);
 			fine.assign(4 * n, 0xFFFFFFFF);
+			rim[0].assign(n, 255);
+			rim[1].assign(n, 255);
+			lowBy.assign(n, 0.0f);
+			highBy.assign(n, 0.0f);
+			over.clear();
+			spills.clear();
+			wants.clear();
 			near_.clear();
 			fineUsed.clear();
 			wet.clear();
@@ -77,7 +85,12 @@ namespace hs
 		firstX = x;
 		firstY = y;
 		std::vector<float> h(high.size(), kUnknown), d(deep.size(), 0.0f), a(age.size(), 0.0f);
-		std::vector<std::uint8_t> w(wall.size(), 0);
+		std::vector<std::uint8_t> w(wall.size(), 0), r0(wall.size(), 255), r1(wall.size(), 255);
+		for (const auto& [edge, p] : over) {
+			missed += p.volume;  // what waited at a rim is gone with the move
+		}
+		over.clear();
+		wants.clear();
 		wet.clear();
 		known = 0;
 		for (int cy = 0; cy < wide; ++cy) {
@@ -89,6 +102,8 @@ namespace hs
 				const auto to = Cell(cx, cy), from = Cell(ox, oy);
 				h[to] = high[from];
 				w[to] = wall[from];
+				r0[to] = rim[0][from] == 254 ? 255 : rim[0][from];
+				r1[to] = rim[1][from] == 254 ? 255 : rim[1][from];
 				d[to] = deep[from];
 				a[to] = age[from];
 				known += h[to] > 0.5f * kUnknown;
@@ -99,6 +114,8 @@ namespace hs
 		}
 		high.swap(h);
 		wall.swap(w);
+		rim[0].swap(r0);
+		rim[1].swap(r1);
 		deep.swap(d);
 		age.swap(a);
 	}
@@ -125,13 +142,51 @@ namespace hs
 		}
 	}
 
+	float Ground::Level(std::size_t c) const
+	{
+		const float h = Height(c);
+		const int   cx = static_cast<int>(c % wide), cy = static_cast<int>(c / wide);
+		const auto  known_ = [&](std::size_t i) { return high[i] > 0.5f * kUnknown; };
+		// Lower than the cells on both sides of it, which are level with each other: a gap between planks
+		// that a ray happened to go down. Liquid lies across it.
+		if (cx >= 1 && cx < wide - 1 && known_(c - 1) && known_(c + 1) && high[c - 1] - h > kFar && high[c + 1] - h > kFar && std::abs(high[c - 1] - high[c + 1]) <= kFar) {
+			return 0.5f * (high[c - 1] + high[c + 1]);
+		}
+		if (cy >= 1 && cy < wide - 1 && known_(c - wide) && known_(c + wide) && high[c - wide] - h > kFar && high[c + wide] - h > kFar && std::abs(high[c - wide] - high[c + wide]) <= kFar) {
+			return 0.5f * (high[c - wide] + high[c + wide]);
+		}
+		return h;
+	}
+
+	float Ground::Own(float x, float y) const
+	{
+		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
+		return deep.empty() || cx < 0 || cy < 0 || cx >= wide || cy >= wide ? flat : Height(Cell(cx, cy));
+	}
+
 	float Ground::At(float x, float y) const
 	{
 		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
 		if (deep.empty() || cx < 0 || cy < 0 || cx >= wide || cy >= wide) {
 			return flat;
 		}
-		return Height(Cell(cx, cy));
+		const float here = Level(Cell(cx, cy));
+		if (cx < 1 || cy < 1 || cx >= wide - 1 || cy >= wide - 1) {
+			return here;
+		}
+		// Sloped from the middle of one cell to the next where they are one surface: flat cell by cell, a
+		// string on a slope lay on steps, part of it above the ground and part of it under.
+		const float fx = x / kCell - 0.5f - static_cast<float>(firstX), fy = y / kCell - 0.5f - static_cast<float>(firstY);
+		const int   x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
+		const float ax = fx - static_cast<float>(x0), ay = fy - static_cast<float>(y0);
+		const auto  of = [&](int a_x, int a_y) {
+			if (a_x < 0 || a_y < 0 || a_x >= wide || a_y >= wide || high[Cell(a_x, a_y)] <= 0.5f * kUnknown) {
+				return here;
+			}
+			const float h = Level(Cell(a_x, a_y));
+			return std::abs(h - here) <= kFar ? h : here;
+		};
+		return (of(x0, y0) * (1 - ax) + of(x0 + 1, y0) * ax) * (1 - ay) + (of(x0, y0 + 1) * (1 - ax) + of(x0 + 1, y0 + 1) * ax) * ay;
 	}
 
 	float Ground::Deep(float x, float y) const
@@ -163,6 +218,14 @@ namespace hs
 		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
 		if (!deep.empty() && cx >= 0 && cy >= 0 && cx < wide && cy < wide && !(wall[Cell(cx, cy)] & 4)) {
 			wall[Cell(cx, cy)] = sides;
+		}
+	}
+
+	void Ground::SetRim(float x, float y, int side, float along)
+	{
+		const int cx = Number(x) - firstX, cy = Number(y) - firstY;
+		if (!deep.empty() && cx >= 0 && cy >= 0 && cx < wide && cy < wide) {
+			rim[side & 1][Cell(cx, cy)] = static_cast<std::uint8_t>(std::clamp(along, 0.0f, 1.0f) * 200.0f + 0.5f);
 		}
 	}
 
@@ -279,21 +342,38 @@ namespace hs
 					wall[j - 1] &= static_cast<std::uint8_t>(~1);
 					wall[j - wide] &= static_cast<std::uint8_t>(~2);
 				}
+				// A gap one cell wide in what it lies on, with the same surface beyond: between two planks.
+				// Part of the surface from then on.
+				if (const std::size_t beyond = j + (j - i); high[j] > 0.5f * kUnknown && here - high[j] > kFar && beyond < deep.size() && high[beyond] > 0.5f * kUnknown &&
+																std::abs(high[beyond] - here) <= kFar) {
+					high[j] = 0.5f * (here + high[beyond]);
+					wall[j] = static_cast<std::uint8_t>((wall[j] & ~3) | 4);
+					wall[j - 1] &= static_cast<std::uint8_t>(~1);
+					wall[j - wide] &= static_cast<std::uint8_t>(~2);
+				}
 				if (Shut(i, j)) {
 					continue;  // something stands between
 				}
 				const float there = Height(j), other = there + deep[j];
+				const bool  edge = there < here - kFar;  // a rim, with a drop beyond it
 				if (other >= top || left <= 0 || (known > 0 && high[j] <= 0.5f * kUnknown)) {  // nor into a cell nobody has looked at yet
 					continue;
 				}
 				// On to dry ground only what it can't hold; into liquid that is lower, until they are level.
-				const float room = deep[j] > 0 || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds);
+				// Over a rim only what it can't hold at the rim itself: half of what it holds on the flat.
+				const float room = edge ? deep[i] - 0.5f * holds : deep[j] > 0 || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds);
 				const float goes = (std::min)(left, quick * room);
 				if (goes <= 0) {
 					continue;
 				}
 				left -= goes;
 				moved[i] -= goes;
+				if (edge && spilling) {
+					// It does not turn up on the floor below: it gathers at the rim and leaves as strands.
+					auto& p = over[static_cast<std::uint32_t>(i) * 4u + (j == i + 1 ? 0u : j + 1 == i ? 1u : j == i + wide ? 2u : 3u)];
+					p.volume += goes * kCell * kCell;
+					continue;
+				}
 				if (Pit(j)) {
 					missed += goes * kCell * kCell;  // over an edge with nothing below
 					continue;
@@ -313,6 +393,32 @@ namespace hs
 				}
 				deep[j] = (std::max)(0.0f, deep[j] + moved[j]);
 				moved[j] = 0;
+			}
+		}
+		// What has gathered at a rim leaves when it is as much as a drop of this liquid, the more of it the
+		// thicker the strand; thick liquid less often. The last little bit goes after a while too.
+		if (!over.empty()) {
+			const float least = (0.03f + 0.12f * f.together) * 1e-6f, apart = std::clamp(0.10f + 0.004f * f.viscosity, 0.10f, 1.2f);
+			for (auto it = over.begin(); it != over.end();) {
+				auto& p = it->second;
+				p.wait += dt;
+				if (p.volume > 1e-10f && ((p.volume >= least && p.wait >= apart) || p.wait >= 3.0f)) {
+					const std::size_t i = it->first / 4u;
+					const int         side = static_cast<int>(it->first % 4u);
+					const Vec3        way{ side == 0 ? 1.0f : side == 1 ? -1.0f : 0.0f, side == 2 ? 1.0f : side == 3 ? -1.0f : 0.0f, 0.0f };
+					// Where the surface ends, if that has been found: or half way to the next cell.
+					const std::uint8_t found = side == 0 ? rim[0][i] : side == 1 ? rim[0][i - 1] : side == 2 ? rim[1][i] : rim[1][i - wide];
+					const float        along = found > 200 ? 0.5f : (side == 0 || side == 2 ? static_cast<float>(found) : 200.0f - static_cast<float>(found)) / 200.0f;
+					Spill s;
+					s.volume = (std::min)(p.volume, 4e-6f);
+					s.way = way;
+					s.at = Vec3{ (static_cast<float>(static_cast<int>(i % wide) + firstX) + 0.5f) * kCell, (static_cast<float>(static_cast<int>(i / wide) + firstY) + 0.5f) * kCell, Height(i) } + way * (along * kCell + 0.01f);
+					spills.push_back(s);
+					landed -= s.volume;  // it comes down again
+					p.volume -= s.volume;
+					p.wait = 0;
+				}
+				it = p.volume <= 1e-10f && p.wait > 3.0f ? over.erase(it) : std::next(it);
 			}
 		}
 		// It dries as the layer on skin does: wet for as long as the liquid stays wet, then down to a thin
@@ -353,6 +459,8 @@ namespace hs
 	{
 		std::fill(deep.begin(), deep.end(), 0.0f);
 		wet.clear();
+		over.clear();
+		spills.clear();
 		spots.clear();
 		corners.clear();
 		mark = 0;
@@ -365,7 +473,11 @@ namespace hs
 		for (const auto i : wet) {
 			all += deep[i];
 		}
-		return static_cast<float>(all * kCell * kCell);
+		double waiting = 0;
+		for (const auto& [edge, p] : over) {
+			waiting += p.volume;
+		}
+		return static_cast<float>(all * kCell * kCell + waiting);
 	}
 
 	void Ground::Prepare(const Fluid& f)
@@ -390,18 +502,32 @@ namespace hs
 			const int cx = static_cast<int>(w % wide), cy = static_cast<int>(w / wide);
 			for (int k = 0; k < 25; ++k) {  // two cells out: the outer ones are where it has faded to nothing
 				const int qx = cx + k % 5 - 2, qy = cy + k / 5 - 2;
-				if (qx < 1 || qy < 1 || qx >= wide - 1 || qy >= wide - 1 || number[Cell(qx, qy)] != 0xFFFFFFFF) {
+				if (qx < 1 || qy < 1 || qx >= wide - 1 || qy >= wide - 1) {
 					continue;
 				}
-				number[Cell(qx, qy)] = 0xFFFFFFFE;  // listed
-				near_.push_back(static_cast<std::uint32_t>(Cell(qx, qy)));
+				const auto  q = Cell(qx, qy);
+				const float level = Height(w);
+				if (number[q] != 0xFFFFFFFF) {
+					lowBy[q] = (std::min)(lowBy[q], level);
+					highBy[q] = (std::max)(highBy[q], level);
+					continue;
+				}
+				lowBy[q] = highBy[q] = level;
+				number[q] = 0xFFFFFFFE;  // listed
+				near_.push_back(static_cast<std::uint32_t>(q));
 			}
 		}
 		for (const auto i : near_) {
 			const float sides = cover[i - 1] + cover[i + 1] + cover[i - wide] + cover[i + wide];
 			const float diagonals = cover[i - 1 - wide] + cover[i + 1 - wide] + cover[i - 1 + wide] + cover[i + 1 + wide];
 			smooth[i] = 0.25f * cover[i] + 0.125f * sides + 0.0625f * diagonals;
+			// Liquid on two levels here (a table and the floor under its rim), or this cell is not on the
+			// level of the liquid beside it (the foot of a post, past a rim): drawn level by level below.
+			if (highBy[i] - lowBy[i] > kFar || (high[i] > 0.5f * kUnknown && (high[i] > highBy[i] + kFar || high[i] < lowBy[i] - kFar))) {
+				number[i] = 0xFFFFFFFD;
+			}
 		}
+		made.clear();
 		// The height of a cell nobody has looked at is that of the wet cell beside it, not of his feet.
 		// The height of a cell under the puddle's mesh is that of the wet cell beside it wherever its own is
 		// not known, or is further off than a slope would be: something stands there, or the surface ends.
@@ -465,6 +591,117 @@ namespace hs
 			}
 			return n;
 		};
+		// Where levels meet, each level's puddle by itself: what shows of it is worked out from the cells of
+		// that level only, so it is full up to where its surface ends and no part of it is drawn at the
+		// height of another. Its corners past the end of the surface are pulled back to it: to the rim of
+		// a table, as far as that has been found between the cells, and a little way under what stands on it.
+		const auto inside = [&](int x, int y) { return x >= 0 && y >= 0 && x < wide && y < wide; };
+		const auto onLevel = [&](int x, int y, float level, float within) {
+			return inside(x, y) && (high[Cell(x, y)] <= 0.5f * kUnknown || std::abs(high[Cell(x, y)] - level) <= within);
+		};
+		const auto showsOn = [&](int cx, int cy, float level) {
+			float sum = 0, weight = 0;
+			for (int k = 0; k < 9; ++k) {
+				const int x = cx + k % 3 - 1, y = cy + k / 3 - 1;
+				if (!onLevel(x, y, level, kSame)) {
+					continue;  // not this surface: it counts neither as wet nor as dry
+				}
+				const float w = k == 4 ? 0.25f : (k & 1) ? 0.125f : 0.0625f;
+				weight += w;
+				sum += w * std::clamp(deep[Cell(x, y)] / 0.00025f, 0.0f, 1.0f);
+			}
+			return weight > 0 ? sum / weight : 0.0f;
+		};
+		const auto between = [&](int fx, int fy, const auto& at) {
+			const int  cx = fx >> 1, cy = fy >> 1;
+			const auto down = [&](int x) { return (fy & 1) ? curve(at(x, cy - 1), at(x, cy), at(x, cy + 1), at(x, cy + 2)) : at(x, cy); };
+			return (fx & 1) ? curve(down(cx - 1), down(cx), down(cx + 1), down(cx + 2)) : down(cx);
+		};
+		// How far from the middle of a cell towards the next the puddle may be drawn, in cells.
+		const auto reach = [&](int cx, int cy, int side, bool forward, float level) {
+			const int         lx = forward ? cx : cx - (side == 0 ? 1 : 0), ly = forward ? cy : cy - (side == 1 ? 1 : 0);  // the lower-numbered of the two
+			const std::size_t at = Cell(lx, ly);
+			auto&             found = rim[side][at];
+			if (found == 255 && wants.size() < 512) {
+				found = 254;
+				wants.push_back({ (static_cast<float>(lx + firstX) + 0.5f) * kCell, (static_cast<float>(ly + firstY) + 0.5f) * kCell, side });
+			}
+			const float       along = found > 200 ? 0.5f : static_cast<float>(found) / 200.0f;
+			const std::size_t other = Cell(cx + (side == 0 ? (forward ? 1 : -1) : 0), cy + (side == 1 ? (forward ? 1 : -1) : 0));
+			// Under what stands higher by a centimetre; past the end of its own surface by next to nothing.
+			return (std::max)(0.05f, (forward ? along : 1.0f - along) + (Height(other) > level ? 0.25f : 0.06f));
+		};
+		const auto cornerOn = [&](int fx, int fy, float level, std::size_t beside) -> std::uint32_t {
+			const std::uint64_t key = ((static_cast<std::uint64_t>(fy) * 2 * wide + static_cast<std::uint64_t>(fx)) << 12) | (static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(level / 0.05f))) & 0xFFF);
+			if (const auto it = made.find(key); it != made.end()) {
+				return it->second;
+			}
+			if (spots.size() >= kMost) {
+				return 0xFFFFFFFF;
+			}
+			const int x0 = fx >> 1, x1 = x0 + (fx & 1), y0 = fy >> 1, y1 = y0 + (fy & 1);
+			float     tall = 0, old = 0;
+			int       of = 0, wetOf = 0;
+			bool      all = true;
+			for (int y = y0; y <= y1; ++y) {
+				for (int x = x0; x <= x1; ++x) {
+					const auto i = Cell(x, y);
+					const bool one = onLevel(x, y, level, kFar);
+					all = all && one;
+					tall += one && high[i] > 0.5f * kUnknown ? high[i] : level;
+					++of;
+					if (deep[i] > 0 && one) {
+						old += age[i];
+						++wetOf;
+					}
+				}
+			}
+			float px = 0.5f * static_cast<float>(fx), py = 0.5f * static_cast<float>(fy);  // in cells, a whole number at a cell's middle
+			if (!all) {
+				int   ax = -1, ay = -1;
+				float nearest = 1e9f;
+				for (int y = y0 - 1; y <= y1 + 1; ++y) {
+					for (int x = x0 - 1; x <= x1 + 1; ++x) {
+						const float d = (static_cast<float>(x) - px) * (static_cast<float>(x) - px) + (static_cast<float>(y) - py) * (static_cast<float>(y) - py);
+						if (d < nearest && x >= 1 && y >= 1 && x < wide - 1 && y < wide - 1 && onLevel(x, y, level, kFar)) {
+							nearest = d;
+							ax = x;
+							ay = y;
+						}
+					}
+				}
+				if (ax >= 0) {
+					float       dx = px - static_cast<float>(ax), dy = py - static_cast<float>(ay);
+					const float mx = dx > 0 && !onLevel(ax + 1, ay, level, kFar) ? reach(ax, ay, 0, true, level) : dx < 0 && !onLevel(ax - 1, ay, level, kFar) ? reach(ax, ay, 0, false, level) : 1e9f;
+					const float my = dy > 0 && !onLevel(ax, ay + 1, level, kFar) ? reach(ax, ay, 1, true, level) : dy < 0 && !onLevel(ax, ay - 1, level, kFar) ? reach(ax, ay, 1, false, level) : 1e9f;
+					// Past the end both ways: across the corner, not out to its point.
+					const float ex = std::abs(dx) / mx, ey = std::abs(dy) / my;
+					const float past = mx < 1e8f && my < 1e8f ? ex + ey : (std::max)(ex, ey);
+					if (past > 1) {
+						dx /= past;
+						dy /= past;
+					}
+					px = static_cast<float>(ax) + dx;
+					py = static_cast<float>(ay) + dy;
+				}
+			}
+			const auto standsOn = [&](int a_fx, int a_fy) {
+				return (std::min)(between(a_fx, a_fy, [&](int x, int y) { return inside(x, y) && onLevel(x, y, level, kSame) ? deep[Cell(x, y)] : 0.0f; }), 0.03f);
+			};
+			Spot s;
+			s.at = { (px + static_cast<float>(firstX) + 0.5f) * kCell, (py + static_cast<float>(firstY) + 0.5f) * kCell, tall / static_cast<float>(of) + kLift + standsOn(fx, fy) };
+			const float tiltX = (standsOn(fx + 1, fy) - standsOn(fx - 1, fy)) / kCell, tiltY = (standsOn(fx, fy + 1) - standsOn(fx, fy - 1)) / kCell;
+			s.normal = Vec3{ -3.0f * tiltX, -3.0f * tiltY, 1.0f } * (1.0f / std::sqrt(9.0f * (tiltX * tiltX + tiltY * tiltY) + 1.0f));
+			s.deep = 0.001f * std::clamp(2.0f * between(fx, fy, [&](int x, int y) { return inside(x, y) ? showsOn(x, y, level) : 0.0f; }), 0.0f, 1.0f);
+			const float lain = wetOf ? old / static_cast<float>(wetOf) : age[beside];
+			s.dry = DryLook(f, dryAfter > 0 ? lain * (std::max)(1.0f, f.stay) / dryAfter : lain);
+			lowest = (std::min)(lowest, s.at.z);
+			highest = (std::max)(highest, s.at.z);
+			const auto n = static_cast<std::uint32_t>(spots.size());
+			spots.push_back(s);
+			made.emplace(key, n);
+			return n;
+		};
 		// A square between four cells is drawn when one of them is wet and they are one surface.
 		for (const auto w : near_) {
 			const int qx = static_cast<int>(w % wide), qy = static_cast<int>(w / wide);
@@ -472,6 +709,66 @@ namespace hs
 				continue;
 			}
 			const std::size_t q[4] = { Cell(qx, qy), Cell(qx + 1, qy), Cell(qx + 1, qy + 1), Cell(qx, qy + 1) };
+			bool              levels = false;
+			for (int y = (std::max)(0, qy - 2); y <= (std::min)(wide - 1, qy + 4) && !levels; ++y) {
+				for (int x = (std::max)(0, qx - 2); x <= (std::min)(wide - 1, qx + 4); ++x) {
+					levels = levels || number[Cell(x, y)] == 0xFFFFFFFD;
+				}
+			}
+			if (levels) {
+				// One square for each level that has liquid here or right beside.
+				float       level[4];
+				std::size_t from[4];
+				int         count = 0;
+				const auto  add = [&](std::size_t i) {
+					if (i >= deep.size() || deep[i] <= 0 || count >= 4) {
+						return;
+					}
+					for (int k = 0; k < count; ++k) {
+						if (std::abs(level[k] - Height(i)) <= kFar) {
+							return;
+						}
+					}
+					level[count] = Height(i);
+					from[count++] = i;
+				};
+				for (const auto i : q) {
+					add(i);
+				}
+				for (const auto i : q) {
+					for (const auto j : { i - 1, i + 1, i - wide, i + wide, i - 1 - wide, i + 1 - wide, i - 1 + wide, i + 1 + wide }) {
+						add(j);
+					}
+				}
+				for (int k = 0; k < count; ++k) {
+					bool  any = false;
+					float most = 0;
+					for (const auto i : q) {
+						const int x = static_cast<int>(i % wide), y = static_cast<int>(i / wide);
+						if (onLevel(x, y, level[k], kFar)) {
+							any = true;
+							most = (std::max)(most, showsOn(x, y, level[k]));
+						}
+					}
+					if (!any || most <= 0.01f || corners.size() + 24 > 65000 * 3) {
+						continue;  // all four are past the end of this level: the square before reaches the end
+					}
+					std::uint32_t c[9];
+					bool          fits = true;
+					for (int n = 0; n < 9; ++n) {
+						c[n] = cornerOn(2 * qx + n % 3, 2 * qy + n / 3, level[k], from[k]);
+						fits = fits && c[n] != 0xFFFFFFFF;
+					}
+					if (!fits) {
+						continue;
+					}
+					for (const int n : { 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7 }) {
+						corners.push_back(static_cast<std::uint16_t>(c[n]));
+						mark = (mark ^ c[n]) * 1099511628211ull;
+					}
+				}
+				continue;
+			}
 			std::size_t       beside = deep.size();
 			float             most = 0;
 			for (const auto i : q) {
