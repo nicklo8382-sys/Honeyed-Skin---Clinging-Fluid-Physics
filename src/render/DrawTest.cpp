@@ -237,6 +237,8 @@ namespace hs::DrawTest
 		// game's own collision world. Main thread. False when the ray could not be cast.
 		std::unordered_map<std::uint64_t, std::uint64_t> g_lookLater;  // places a ray could not get down to, and the frame to ask again
 		std::uint64_t                                    g_lookNow = 0;
+		std::unordered_map<std::uint64_t, int>           g_lookTries;       // how often each of those was tried
+		int                                              g_lookGuessed = 0;  // cells given the height of the puddle beside them
 		int                                              g_rims = 0, g_rimRays = 0;  // edges of surfaces found between cells, and the rays that took
 		std::uint64_t Spot(float a_x, float a_y) { return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(Ground::Number(a_x))) << 32) | static_cast<std::uint32_t>(Ground::Number(a_y)); }
 
@@ -259,7 +261,9 @@ namespace hs::DrawTest
 			const float to = (std::min)(a_flat - 2.0f, a_top - 2.5f);
 			a_height = a_flat;
 			// Through whatever is not the world, a few times over.
-			for (int pass = 0; pass < 4 && from > to + 0.05f; ++pass) {
+			// (Ten: four were not enough under him, with what other mods hang on an actor, and the cells he
+			// stood or knelt over stayed without a height: a dry spot in a puddle, that moved with him.)
+			for (int pass = 0; pass < 10 && from > to + 0.05f; ++pass) {
 				const auto      top = ToWorld({ a_x, a_y, from }), bottom = ToWorld({ a_x, a_y, to });
 				RE::bhkPickData pick;
 				pick.rayInput.from = RE::hkVector4(top.x * scale, top.y * scale, top.z * scale, 0.0f);
@@ -317,7 +321,9 @@ namespace hs::DrawTest
 			}
 			constexpr int kRays = 192;  // a frame
 			int           left = kRays;
-			const auto look = [&](float a_x, float a_y, float a_top) {
+			// a_else: the height to take when the place can't be looked at for half a second running: that
+			// of the puddle beside it.
+			const auto look = [&](float a_x, float a_y, float a_top, float a_else = Ground::kUnknown) {
 				if (left > 0 && !g_look.Knows(a_x, a_y)) {
 					if (const auto it = g_lookLater.find(Spot(a_x, a_y)); it != g_lookLater.end() && it->second > g_lookNow) {
 						return;
@@ -336,8 +342,12 @@ namespace hs::DrawTest
 							g_look.SetWall(a_x, a_y, sides);
 							g_test.ground.SetWall(a_x, a_y, sides);
 						}
+					} else if (auto& tries = g_lookTries[Spot(a_x, a_y)]; ++tries >= 3 && a_else > 0.5f * Ground::kUnknown) {
+						g_look.Set(a_x, a_y, a_else);
+						g_test.ground.Set(a_x, a_y, a_else);
+						++g_lookGuessed;
 					} else {
-						g_lookLater[Spot(a_x, a_y)] = g_lookNow + 60;  // something in the way all the way down: not asked again for a second
+						g_lookLater[Spot(a_x, a_y)] = g_lookNow + 10;  // something in the way all the way down: asked again in a moment
 					}
 				}
 			};
@@ -347,7 +357,7 @@ namespace hs::DrawTest
 					if (left <= 0) {
 						break;
 					}
-					if (t.held[0] || t.held[1] || t.pos.empty()) {
+					if ((t.held[0] && t.pinned <= 0) || t.held[1] || t.pos.empty()) {
 						continue;
 					}
 					const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
@@ -369,7 +379,7 @@ namespace hs::DrawTest
 					// top of a table and not the floor under it. Higher only for a puddle that lies higher.
 					const float top = (std::max)(a_place.floor + 1.4f, g_test.ground.Own(x, y) + 0.5f);
 					for (int side = 0; side < 25; ++side) {
-						look(x + static_cast<float>(side % 5 - 2) * Ground::kCell, y + static_cast<float>(side / 5 - 2) * Ground::kCell, top);
+						look(x + static_cast<float>(side % 5 - 2) * Ground::kCell, y + static_cast<float>(side / 5 - 2) * Ground::kCell, top, std::abs(side % 5 - 2) <= 1 && std::abs(side / 5 - 2) <= 1 ? g_test.ground.Own(x, y) : Ground::kUnknown);
 					}
 				}
 				// Where a surface ends between two cells, for the puddles drawn up to there: the rim of a
@@ -403,6 +413,7 @@ namespace hs::DrawTest
 				g_test.ground.Take(g_look.firstX, g_look.firstY, g_look.Heights(), g_look.Walls());
 			}
 			if (g_lookLater.size() > 20000) {
+				g_lookTries.clear();
 				g_lookLater.clear();
 			}
 		}
@@ -689,7 +700,7 @@ namespace hs::DrawTest
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
 				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} stopped on the world, {} went through something else, {} found nothing below; by kind:",
 					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
-				line += std::format(" {} cells have something standing beside them, {} edges of surfaces found with {} rays;", g_walls, g_rims, g_rimRays);
+				line += std::format(" {} cells have something standing beside them, {} edges of surfaces found with {} rays, {} cells nobody could look at took the puddle's height;", g_walls, g_rims, g_rimRays, g_lookGuessed);
 				for (std::size_t k = 0; k < g_rayLayers.size(); ++k) {
 					if (g_rayLayers[k] > 0) {
 						line += std::format(" {}x{}", k, g_rayLayers[k]);

@@ -139,7 +139,7 @@ namespace hs
 		if (t.held[0] && t.held[1]) {
 			press.clear();  // between two skins it stays a string, even where it brushes one
 		}
-		if (t.held[0] && !t.Rooted(0)) {
+		if (t.held[0] && !t.Rooted(0) && t.pinned <= 0) {
 			end(0, FromShaft(run.kind) ? now.tip - placeBefore.tip : run.kind == TestKind::kBlob ? now.above - placeBefore.above : now.right - placeBefore.right);
 		}
 		if (t.held[1] && !t.Rooted(1)) {
@@ -260,7 +260,7 @@ namespace hs
 			// All from one point a pace in front of him at hip height, each its own way: evenly over all
 			// directions, the lower ones too, so some go at the floor and some over tables and at walls.
 			jets.resize(static_cast<std::size_t>(std::clamp(set.jets, 1.0f, 100.0f)));
-			const Vec3 from = place.forward * 0.9f + Vec3{ 0, 0, place.floor + 1.0f - place.middle.z };
+			const Vec3 from = place.forward * set.burstAway + Vec3{ 0, 0, place.floor + set.burstUp - place.middle.z };
 			for (std::size_t i = 0; i < jets.size(); ++i) {
 				const float turn = 2 * kPi * static_cast<float>(i) * 0.618034f;
 				const float up = 1 - 2 * (static_cast<float>(i) + 0.5f) / static_cast<float>(jets.size());
@@ -1118,6 +1118,9 @@ namespace hs
 				if (jet) {
 					now[0] = jet->posBefore + (jet->pos - jet->posBefore) * f;
 				}
+				if (t.pinned > 0 && t.held[0]) {
+					now[0] = t.pin;  // it hangs from the rim it ran over
+				}
 				for (const int e : { 0, 1 }) {
 					if (t.Rooted(e)) {
 						now[e] = grew[e][0] + (grew[e][1] - grew[e][0]) * f;
@@ -1146,7 +1149,13 @@ namespace hs
 							// that face where it met it, and from there only creeps down.
 							t.pos[k].x = before[k].x;
 							t.pos[k].y = before[k].y;
-							t.vel[k] = { 0.0f, 0.0f, -0.03f * 20.0f / (20.0f + fluid.viscosity) };
+							// Down it only as its own weight and the rest of the string pull it, and no faster than
+							// this liquid slides: half a metre a second for the thinnest, a few centimetres for
+							// the thickest. Never up. (Pushed down at a set speed it fought the string it is part
+							// of, and now and then that threw it up the wall.)
+							const float most = 0.5f * 20.0f / (20.0f + fluid.viscosity);
+							t.pos[k].z = std::clamp(t.pos[k].z, before[k].z - most * h, before[k].z);
+							t.vel[k] = { 0.0f, 0.0f, std::clamp(t.vel[k].z, -most, 0.0f) };
 							++r.onWalls;
 							continue;
 						}
@@ -1342,6 +1351,11 @@ namespace hs
 			drained += gone ? t.TotalVolume() : 0;
 			return gone;
 		});
+		for (auto& t : pieces) {
+			if (t.pinned > 0 && (t.pinned -= dt) <= 0) {
+				t.held[0] = false;
+			}
+		}
 		ground.dryAfter = set.puddleStay;
 		ground.spilling = true;
 		ground.Update(set.fluid, dt);
@@ -1355,8 +1369,29 @@ namespace hs
 			}
 			const float long_ = std::clamp(2.5f * std::cbrt(s.volume), 0.012f, 0.05f);
 			const Vec3  top = s.at + s.way * 0.004f + Vec3{ 0, 0, -0.004f };
-			Thread      t = MakeThread(top, top + Vec3{ 0, 0, -long_ }, s.volume, static_cast<std::size_t>(std::clamp(long_ / kShortest, 1.0f, 6.0f)), s.way * 0.02f, s.way * 0.02f + Vec3{ 0, 0, -0.25f });
-			t.held[0] = t.held[1] = false;
+			const float holds = std::clamp(0.25f + 0.006f * set.fluid.viscosity, 0.25f, 2.5f);
+			// More over the same edge goes into the strand that hangs there already: it grows heavy, sags
+			// and draws out into a string, and what snaps off falls while the rest is fed again.
+			bool fed = false;
+			for (auto& t : pieces) {
+				if (t.pinned > 0 && t.held[0] && !t.volume.empty() && Length(t.pin - top) < 0.01f) {
+					t.volume.back() += s.volume;  // it runs down into the drop at its end
+					t.pinned = holds;
+					fed = true;
+					break;
+				}
+			}
+			if (fed) {
+				drained -= s.volume;
+				continue;
+			}
+			Thread      t = MakeThread(top, top + Vec3{ 0, 0, -long_ }, s.volume, static_cast<std::size_t>(std::clamp(long_ / kShortest, 2.0f, 6.0f)), {}, Vec3{ 0, 0, -0.25f });
+			// It hangs from the rim first and thins as it sags, as from an overhang on him: thin liquid for
+			// a moment, thick for a couple of seconds. Then it lets go, if it has not snapped before.
+			t.held[0] = true;
+			t.held[1] = false;
+			t.pin = top;
+			t.pinned = holds;
 			drained -= s.volume;  // back from the ground
 			++run.offRims;
 			Add(std::move(t));

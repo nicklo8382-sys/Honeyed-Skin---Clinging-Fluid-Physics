@@ -59,6 +59,8 @@ namespace hs
 		float    seep = 15.0f;        // ml inside, for the two tests where it runs out of him
 		float    seepOpen = 0.4f;     // 0..1: how open he is. Sets how fast it runs
 		float    streamRate = 3.0f;   // ml a second, for the steady stream
+		float    burstAway = 0.9f;    // m in front of him, where the burst starts
+		float    burstUp = 1.0f;      // m above the floor
 		float    streamSpeed = 1.5f;  // m/s as it leaves him
 		float    streamWidth = 3.0f;  // mm across as it is drawn in the air. Only a look: how much and how fast are their own
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin

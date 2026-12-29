@@ -546,6 +546,36 @@ off the rim on to the floor cell and that square was then drawn at floor height.
 - **Burst test** (`kBurst`): `Jets` strands at once from one point 0.9 m in front of him, 1 m up, evenly
   over all directions.
 
+## After the 0.9.1 test (0.9.2)
+
+- **Shards on walls and leaning posts.** A face that leans is, cell by cell, a flight of steps. Two
+  faults made liquid lie on them: `Small` took each step for a small thing standing on the cell below
+  (it only asked that the cells three along were "not higher") and levelled the face step by step; and
+  each step held a film of its own (half of `holds`). `Small` now asks that the surface is there
+  *again* on both sides. A cell with nothing level with it one way or the other (`narrow`: a step, the
+  top of a rail) holds nothing: all of it goes over its lower side at once.
+- **Liquid that waited at a rim stayed there once its puddle was gone**: `Update` returned early when
+  no cell was wet. It now runs while anything waits in `over`.
+- **Rims let go sooner**: a quarter of `holds` stays at the rim (was half) and it goes over three times
+  as fast as it creeps along the flat.
+- **A dry spot that moved with him**: rays down through an actor gave up after four things that are
+  not the world. Ten now; and a cell right beside a puddle that can't be looked at three times running
+  takes the puddle's height.
+- **Gaps two cells wide** are bridged where a puddle meets them.
+- **On the side of something** a point slides down at 0.5 m/s x 20/(20+viscosity) (was 0.03): the rest
+  of the string fell while it all but hung there, and the string stretched as long as the wall is high.
+- **Rim strands hang first.** A `Spill` becomes a strand whose first point is held at the rim
+  (`Thread::pin`, `pinned` seconds: 0.25 + 0.006 x viscosity, at most 2.5). More over the same edge
+  goes into the strand already hanging there, at its lower end, and holds it that much longer: it
+  grows heavy, sags and draws out; what snaps off falls and the rest is fed again. Alone at a fixed
+  point (viscosity 100, 0.3 ml every 0.3 s) it is a 27 cm string by 1.5 s. Very thick liquid fed slowly
+  hangs as a short drop for many seconds first.
+- **Burst test**: `BurstAway` and `BurstUp` set where it starts.
+- Still open: a floor puddle stops at the outline of a table (one height per cell); liquid on the side
+  of a wall is not drawn as a smear (walls are not surfaces yet); puddles under hay and rugs.
+- The crash of 29 Dec 10:51 is not this mod's: Dragon's Eye Minimap drawing its map in the worldspace
+  of Helgen-That-Was (null in SkyrimSE.exe+01657B7, called from DragonsEyeMinimap.dll).
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.

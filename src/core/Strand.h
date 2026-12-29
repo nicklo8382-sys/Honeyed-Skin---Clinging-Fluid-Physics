@@ -115,6 +115,8 @@ namespace hs
 		int                trail = -1;     // the streak it is laying
 		float              warm = 0;       // s spent on skin
 		float              lain = 0;       // s spent lying on the ground
+		Vec3               pin;            // where its first point is held in the world: the rim it hangs from
+		float              pinned = 0;     // s it still is. 0: not held to a place in the world
 		float              thick = 1;      // thicker or thinner than the rest of its kind
 		Vec3               trailLocal;     // where on its bit of skin a drop was a frame ago, for Trails
 		int                trailShape = -1;

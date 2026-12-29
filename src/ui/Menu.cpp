@@ -126,6 +126,8 @@ namespace hs::Menu
 				{ "StreamRate", "Stream: how much a second", "%.1f ml/s", 0.2f, 30.0f, 32, 1.0f, &t.streamRate, Bit(TestKind::kStream) },
 				{ "StreamSpeed", "Stream: how fast it leaves him (slow: it hangs and drips)", "%.1f m/s", 0.0f, 6.0f, 0, 1.0f, &t.streamSpeed, Bit(TestKind::kStream) },
 				{ "StreamWidth", "Stream: how wide it looks in the air (only a look: it holds and pools the same)", "%.1f mm", 1.0f, 20.0f, 0, 1.0f, &t.streamWidth, Bit(TestKind::kStream) },
+				{ "BurstAway", "Burst: how far in front of him it starts", "%.0f cm", 30.0f, 300.0f, 0, 100.0f, &t.burstAway, Bit(TestKind::kBurst) },
+				{ "BurstUp", "Burst: how high above the floor it starts", "%.0f cm", 10.0f, 250.0f, 0, 100.0f, &t.burstUp, Bit(TestKind::kBurst) },
 				{ "PuddleStay", "Puddles stay wet for (0 = as long as the liquid stays wet on skin)", "%.0f s", 0.0f, 600.0f, 32, 1.0f, &t.puddleStay, kAll },
 				{ "Seep", "Amount inside him", "%.0f ml", 1.0f, 300.0f, 32, 1.0f, &t.seep, kSeeps },
 				{ "SeepOpen", "How open he is (sets how fast it runs out)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.seepOpen, kSeeps },
@@ -238,7 +240,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.1 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.2 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

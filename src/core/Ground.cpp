@@ -235,8 +235,10 @@ namespace hs
 		if (cx < 4 || cy < 4 || cx >= wide - 4 || cy >= wide - 4) {
 			return false;
 		}
-		const auto raised = [&](std::size_t c) { return high[c] > 0.5f * kUnknown && high[c] - below > kFar; };
-		return (!raised(cell - 3) && !raised(cell + 3)) || (!raised(cell - 3 * wide) && !raised(cell + 3 * wide));
+		// The surface it stands on is there again on both sides of it. (Only "not higher" took every step
+		// in the leaning face of a wall or a post for a small thing, and levelled the face step by step.)
+		const auto again = [&](std::size_t c) { return high[c] <= 0.5f * kUnknown || std::abs(high[c] - below) <= kFar; };
+		return (again(cell - 3) && again(cell + 3)) || (again(cell - 3 * wide) && again(cell + 3 * wide));
 	}
 
 	bool Ground::Shut(std::size_t from, std::size_t to) const
@@ -315,7 +317,7 @@ namespace hs
 
 	void Ground::Update(const Fluid& f, float dt)
 	{
-		if (wet.empty()) {
+		if (wet.empty() && over.empty()) {
 			return;
 		}
 		// A puddle stands as deep as the liquid holds itself up, and what is over runs to where the top of
@@ -331,7 +333,11 @@ namespace hs
 			if (cx < 1 || cy < 1 || cx >= wide - 1 || cy >= wide - 1) {
 				continue;
 			}
-			float       left = deep[i] - kRim;
+			// Too narrow to lie on: nothing level with it one way or the other. The top of a rail, a step in
+			// the face of a wall or of a leaning post. All of it runs off, and no shard of puddle hangs there.
+			const auto  level = [&](std::size_t c) { return high[c] <= 0.5f * kUnknown || std::abs(high[c] - here) <= kFar; };
+			const bool  narrow = high[i] > 0.5f * kUnknown && (!(level(i - 1) || level(i + 1)) || !(level(i - wide) || level(i + wide)));
+			float       left = narrow ? deep[i] : deep[i] - kRim;
 			for (const auto j : { i - 1, i + 1, i - wide, i + wide }) {
 				// Something small stands there: a candle, a mug, a loaf. No wider than 20 cm one way or the
 				// other and less than 40 cm high. From then on it is part of the surface it stands on, and
@@ -344,12 +350,24 @@ namespace hs
 				}
 				// A gap one cell wide in what it lies on, with the same surface beyond: between two planks.
 				// Part of the surface from then on.
-				if (const std::size_t beyond = j + (j - i); high[j] > 0.5f * kUnknown && here - high[j] > kFar && beyond < deep.size() && high[beyond] > 0.5f * kUnknown &&
-																std::abs(high[beyond] - here) <= kFar) {
-					high[j] = 0.5f * (here + high[beyond]);
-					wall[j] = static_cast<std::uint8_t>((wall[j] & ~3) | 4);
-					wall[j - 1] &= static_cast<std::uint8_t>(~1);
-					wall[j - wide] &= static_cast<std::uint8_t>(~2);
+				// Or two cells wide.
+				for (int across = 1; across <= 2 && high[j] > 0.5f * kUnknown && here - high[j] > kFar; ++across) {
+					const std::size_t step = static_cast<std::size_t>(j) - static_cast<std::size_t>(i), beyond = j + static_cast<std::size_t>(across) * step, between_ = j + step;
+					if (beyond >= deep.size() || between_ >= deep.size() || j < static_cast<std::size_t>(wide) + 1) {
+						break;
+					}
+					if (high[beyond] > 0.5f * kUnknown && std::abs(high[beyond] - here) <= kFar) {
+						for (const std::size_t g : { static_cast<std::size_t>(j), across == 2 ? between_ : static_cast<std::size_t>(j) }) {
+							high[g] = 0.5f * (here + high[beyond]);
+							wall[g] = static_cast<std::uint8_t>((wall[g] & ~3) | 4);
+							wall[g - 1] &= static_cast<std::uint8_t>(~1);
+							wall[g - wide] &= static_cast<std::uint8_t>(~2);
+						}
+						break;
+					}
+					if (!(high[beyond] > 0.5f * kUnknown && here - high[beyond] > kFar)) {
+						break;  // the second cell is neither the surface again nor part of the gap
+					}
 				}
 				if (Shut(i, j)) {
 					continue;  // something stands between
@@ -361,8 +379,9 @@ namespace hs
 				}
 				// On to dry ground only what it can't hold; into liquid that is lower, until they are level.
 				// Over a rim only what it can't hold at the rim itself: half of what it holds on the flat.
-				const float room = edge ? deep[i] - 0.5f * holds : deep[j] > 0 || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds);
-				const float goes = (std::min)(left, quick * room);
+				// (A quarter: at half, thick liquid would not leave a table until it stood deep on it.)
+				const float room = edge ? (narrow ? deep[i] : deep[i] - 0.25f * holds) : deep[j] > 0 || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds);
+				const float goes = (std::min)(left, (edge ? (std::min)(1.0f, narrow ? 1.0f : 3.0f * quick) : quick) * room);  // over a rim it falls: faster than it creeps along the flat
 				if (goes <= 0) {
 					continue;
 				}
