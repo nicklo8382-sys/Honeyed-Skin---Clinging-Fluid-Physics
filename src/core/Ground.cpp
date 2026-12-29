@@ -169,8 +169,14 @@ namespace hs
 		if (deep.empty() || cx < 0 || cy < 0 || cx >= wide || cy >= wide) {
 			return flat;
 		}
+		// Where nobody has looked yet, once any place has been looked at, there is nothing to land on for
+		// now: it falls on until the height is known. Taken to be at the height of his feet, what flew out
+		// over a hillside came down on thin air there and lay in it as a puddle.
+		if (known > 0 && high[Cell(cx, cy)] <= 0.5f * kUnknown) {
+			return kNone;
+		}
 		const float here = Level(Cell(cx, cy));
-		if (cx < 1 || cy < 1 || cx >= wide - 1 || cy >= wide - 1) {
+		if (cx < 1 || cy < 1 || cx >= wide - 1 || cy >= wide - 1 || here < 0.5f * kNone) {
 			return here;
 		}
 		// Sloped from the middle of one cell to the next where they are one surface: flat cell by cell, a
@@ -252,19 +258,29 @@ namespace hs
 		if (cx < 4 || cy < 4 || cx >= wide - 4 || cy >= wide - 4 || high[cell] <= 0.5f * kUnknown) {
 			return false;
 		}
-		// How many cells of its own level lie in a row through it, along each of four lines, up to three
-		// each way. The second shortest of the four: a corner of a table is short one way only, a rail
-		// or a step in a face is short all ways but along itself. Straight or slanting.
+		// How many cells it can lie on in a row through it, along each of four lines, up to three each
+		// way. The second shortest of the four: a corner of a table is short one way only, a rail or a
+		// step in a face is short all ways but along itself. Straight or slanting.
+		// A row ends at a drop, and at a rise that goes on rising (the next step up a leaning face). Not
+		// at something that just stands there, a candle's foot, a loaf, a wall: the table between a
+		// candle and a loaf is no rail, and 0.9.3 left holes in the puddle there.
 		const float here = high[cell];
 		int         runs[4];
 		const std::ptrdiff_t steps[4] = { 1, wide, wide + 1, wide - 1 };
+		const auto  of = [&](std::ptrdiff_t c) { return high[static_cast<std::size_t>(c)]; };
 		for (int d = 0; d < 4; ++d) {
 			runs[d] = 1;
 			for (const int way : { 1, -1 }) {
 				for (int k = 1; k <= 3; ++k) {
-					const auto c = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(cell) + way * k * steps[d]);
-					if (high[c] > 0.5f * kUnknown && std::abs(high[c] - here) > kFar) {
-						break;
+					const std::ptrdiff_t c = static_cast<std::ptrdiff_t>(cell) + way * k * steps[d];
+					const float          h = of(c);
+					if (h > 0.5f * kUnknown) {
+						if (h < here - kFar) {
+							break;  // a drop
+						}
+						if (const float next = of(c + way * steps[d]); h > here + kFar && next > 0.5f * kUnknown && next > h + 0.02f) {
+							break;  // the face goes on up
+						}
 					}
 					++runs[d];
 				}
@@ -298,8 +314,8 @@ namespace hs
 			missed += (std::max)(0.0f, volume);
 			return;  // outside the square: it is gone, as all of it was before there was a ground
 		}
-		if (Pit(Cell(cx, cy))) {
-			missed += volume;  // nothing there to land on: it falls out of sight
+		if (Pit(Cell(cx, cy)) || (known > 0 && high[Cell(cx, cy)] <= 0.5f * kUnknown)) {
+			missed += volume;  // nothing there to land on, or nothing known to be: it falls out of sight
 			return;
 		}
 		landed += volume;

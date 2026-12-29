@@ -141,7 +141,7 @@ namespace hs::Menu
 				{ "Sharpness", "Highlight sharpness (higher looks wetter)", "%.0f", 10.0f, 600.0f, 32, 1.0f, &s.sharpness, kAll },
 				{ "Reflection", "Reflection strength", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.reflection, kAll },
 				{ "GroundSize", "Ground the puddles can lie on, across (what leaves it is gone; changing it clears the puddles)", "%.0f m", 6.0f, 30.0f, 0, 1.0f, &s.groundSize, kAll },
-				{ "PathRays", "Looking for the ground: 1 = what he could walk on (new), 0 = the way before 0.9.3", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.pathRays, kAll },
+				{ "PathRays", "Looking for the ground: 1 = what he could walk on (new), 0 = the way before 0.9.4", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.pathRays, kAll },
 				{ "PuddleReflection", "Reflection strength of puddles on the ground", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.puddleReflection, kAll },
 			};
 		}
@@ -242,7 +242,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.3 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.4 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

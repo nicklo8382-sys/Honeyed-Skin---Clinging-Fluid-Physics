@@ -569,8 +569,17 @@ namespace hs
 				}
 				j.pos = place.tip + j.dir * j.out;
 			} else {
-				j.pos = place.middle + j.offset;
-				j.dir = Unit(place.middle + j.aim - j.pos, { 0, 0, -1 });
+				if (set.kind == TestKind::kBurst || set.kind == TestKind::kPour) {
+					// Where the sliders put it, in front of him as he stands now: worked out once at the
+					// start of a run, it stayed where he had been and turned up only when a setting changed.
+					const Vec3 from = place.forward * set.burstAway + Vec3{ 0, 0, place.floor + set.burstUp - place.middle.z };
+					const Vec3 way = j.aim - j.offset;  // each jet's own way, set at the start
+					j.pos = place.middle + from + way * 0.03f;
+					j.dir = Unit(way, { 0, 0, -1 });
+				} else {
+					j.pos = place.middle + j.offset;
+					j.dir = Unit(place.middle + j.aim - j.pos, { 0, 0, -1 });
+				}
 			}
 			if (time == 0) {
 				j.posBefore = j.pos;
@@ -1349,7 +1358,7 @@ namespace hs
 			run.lost = (std::max)(run.lost, std::abs(poured - drained - removed - left) / poured);
 		}
 		std::erase_if(pieces, [&](const Thread& t) {
-			const bool gone = !std::isfinite(t.pos[0].x + t.pos.back().z) ||
+			const bool gone = !std::isfinite(t.pos[0].x + t.pos.back().z) || (!t.held[0] && !t.held[1] && !t.feeding && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // fell where there is nothing
 			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 &&
 								  ((std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y) || (t.lain > 0 && t.Segments() <= 2 && Sinks(t, set.fluid, crowded))));
 			if (gone && std::isfinite(t.pos[0].x + t.pos[0].y)) {

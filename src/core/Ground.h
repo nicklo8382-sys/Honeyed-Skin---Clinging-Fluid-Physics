@@ -17,6 +17,7 @@ namespace hs
 		int                    wide = 400;       // cells along a side: 16 m. See Wide
 		static constexpr float kCell = 0.04f;    // m
 		static constexpr float kUnknown = -1e9f;  // a height nobody has looked for yet
+		static constexpr float kNone = -4e8f;     // looked for, and nothing there to land on: a drop, a gap. What comes down there is gone
 
 		// Which cell a place is in, counted from the world's own zero.
 		static int Number(float a_along) { return static_cast<int>(std::floor(a_along / kCell)); }
@@ -126,7 +127,9 @@ namespace hs
 
 		float Height(std::size_t a_cell) const { return high.empty() || high[a_cell] <= 0.5f * kUnknown ? flat : high[a_cell]; }
 		// Nothing within reach below: a gap, a drop. What comes down there is gone.
-		bool  Pit(std::size_t a_cell) const { return Height(a_cell) < flat - 1.5f; }
+		// (Not "more than 1.5 m below his feet": on a hillside the ground further down is that, and all
+		// that landed there was lost.)
+		bool  Pit(std::size_t a_cell) const { return !high.empty() && high[a_cell] > 0.5f * kUnknown && high[a_cell] < 0.5f * kNone; }
 		void  Size();
 		void  ClearDrawn();
 		bool  Shut(std::size_t a_from, std::size_t a_to) const;  // between two cells side by side

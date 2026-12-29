@@ -260,7 +260,7 @@ namespace hs::DrawTest
 		{
 			const float scale = RE::bhkWorld::GetWorldScale();
 			float       from = a_top;
-			const float to = (std::min)(a_flat - 2.0f, a_top - 2.5f);
+			const float to = (std::min)(a_flat - 2.0f, a_top - 6.0f);  // far enough down for a hillside
 			a_height = a_flat;
 			// Through whatever is not the world, a few times over.
 			// (Ten: four were not enough under him, with what other mods hang on an actor, and the cells he
@@ -285,7 +285,7 @@ namespace hs::DrawTest
 					// Nothing for two metres down: a drop, a gap between planks. Liquid falls out of sight
 					// there and no puddle hangs in the air at the height of his feet.
 					++g_rayNothing;
-					a_height = a_flat - 2.0f;
+					a_height = Ground::kNone;
 					return true;
 				}
 				const auto  layer = pick.rayOutput.rootCollidable->GetCollisionLayer();
@@ -329,7 +329,7 @@ namespace hs::DrawTest
 			if (!world) {
 				return;
 			}
-			constexpr int kRays = 192;  // a frame
+			constexpr int kRays = 384;  // a frame
 			int           left = kRays;
 			// a_else: the height to take when the place can't be looked at for half a second running: that
 			// of the puddle beside it.
@@ -344,7 +344,7 @@ namespace hs::DrawTest
 						g_look.Set(a_x, a_y, height);
 						g_test.ground.Set(a_x, a_y, height);
 						// And what stands between it and the next cell each way: a wall, a table leg, a candle.
-						if (height > a_place.floor - 1.5f) {
+						if (height > 0.5f * Ground::kNone) {
 							const Vec3         here{ a_x, a_y, height + 0.03f };
 							const std::uint8_t sides = static_cast<std::uint8_t>((Between(world, here, { a_x + Ground::kCell, a_y, here.z }) || Between(world, { a_x + Ground::kCell, a_y, here.z }, here) ? 1 : 0) |
 								(Between(world, here, { a_x, a_y + Ground::kCell, here.z }) || Between(world, { a_x, a_y + Ground::kCell, here.z }, here) ? 2 : 0));  // both ways: from inside a post a ray sees nothing
@@ -363,19 +363,34 @@ namespace hs::DrawTest
 			};
 			{
 				const RE::BSReadLockGuard hold(world->worldLock);
-				for (const auto& t : g_test.pieces) {
-					if (left <= 0) {
-						break;
-					}
+				// Under every piece in the air first, and where it will be in a twentieth of a second: one cell
+				// each, so that all of them are served. Then the cells around, as far as the rays go, each
+				// frame starting with another piece. (Nine cells for each piece in turn from the first: with
+				// a hundred in the air the later ones had no ground under them when they came down.)
+				const std::size_t n = g_test.pieces.size();
+				const auto        lowOf = [&](const Thread& t, Vec3& a_low, Vec3& a_ahead) {
 					if ((t.held[0] && t.pinned <= 0) || t.held[1] || t.pos.empty()) {
-						continue;
+						return false;
 					}
-					const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
-					if (low.z > a_place.floor + 2.5f) {
-						continue;  // still far up
+					const bool first = t.pos[0].z < t.pos.back().z;
+					a_low = first ? t.pos[0] : t.pos.back();
+					a_ahead = a_low + (first ? t.vel[0] : t.vel.back()) * 0.05f;
+					return true;
+				};
+				for (std::size_t k = 0; k < n && left > 0; ++k) {
+					Vec3 low, ahead;
+					if (lowOf(g_test.pieces[(k + g_lookTurn) % n], low, ahead)) {
+						const float top = (std::max)(a_place.floor + 1.4f, low.z + 0.25f);
+						look(low.x, low.y, top);
+						look(ahead.x, ahead.y, top);
 					}
-					for (int k = 0; k < 9; ++k) {
-						look(low.x + static_cast<float>(k % 3 - 1) * Ground::kCell, low.y + static_cast<float>(k / 3 - 1) * Ground::kCell, (std::max)(a_place.floor + 1.4f, low.z + 0.25f));
+				}
+				for (std::size_t k = 0; k < n && left > kRays / 4; ++k) {
+					Vec3 low, ahead;
+					if (lowOf(g_test.pieces[(k + g_lookTurn) % n], low, ahead)) {
+						for (int c = 0; c < 9; ++c) {
+							look(low.x + static_cast<float>(c % 3 - 1) * Ground::kCell, low.y + static_cast<float>(c / 3 - 1) * Ground::kCell, (std::max)(a_place.floor + 1.4f, low.z + 0.25f));
+						}
 					}
 				}
 				// Two cells out from every puddle: it only spreads on to ground that is known, so what is

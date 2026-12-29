@@ -621,6 +621,25 @@ off the rim on to the floor cell and that square was then drawn at floor height.
   on the surface it hit, as on skin, creeping down and joining a puddle at the foot. Next big step,
   with several heights per cell for under tables.
 
+## After the 0.9.3 test (0.9.4)
+
+- **Puddles in the air over a hillside** (burst at full strength, outdoors). Two causes. A place nobody
+  had looked at counted as the height of his feet, and with a hundred pieces in the air the rays
+  (nine cells for each piece in turn from the first, 192 a frame) never reached the later ones. And
+  "nothing to land on" was stored as two metres below his feet and tested as "more than 1.5 m below
+  his feet", so real ground further down a slope counted as a drop.
+  Now: `Ground::kNone` marks a looked-at place with nothing there; `At` gives it too for a place not
+  looked at yet (once any has been), so a piece falls on until its ground is known; a ray goes six
+  metres down; each piece gets a ray under it and one where it will be in 0.05 s before any piece
+  gets its eight neighbours, 384 rays a frame, starting with another piece each frame. A piece eight
+  metres below his feet is gone.
+- **Holes in a puddle beside a candle's feet.** `Narrow` ended a row at any cell off its level, so the
+  table between the three feet counted as a rail. A row now ends at a drop, or at a rise that goes on
+  rising (a face): not at something that stands on the surface. Slopes hold up to about 45 degrees.
+- **Burst and pour** are placed from where he stands every frame (they kept the place of the run's start).
+- Seen in the recordings of 29 Dec 13:32 to 13:45: path rays find the ground indoors and out (every
+  path ray that found nothing found nothing the old way too: 51,286 of 51,286).
+
 ## Releases
 A release is a row of spurts, each weaker than the one before; there can be several, each weaker than the last.
 Chance changes direction, strength, amount, timing and thickness of every spurt, and sometimes breaks one in two.
