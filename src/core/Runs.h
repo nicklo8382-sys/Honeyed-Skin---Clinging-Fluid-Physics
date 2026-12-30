@@ -31,6 +31,9 @@ namespace hs
 			bool                    rests = false;  // too little left to run on: a bead that stays and dries
 			bool                    loose = false;  // it is on something that can be picked up
 			bool                    soft = false;   // it has soaked into something soft: a stain that stays where it is, wide and thin
+			float                   old = 0;        // s since it was made, whatever has come to it since: none stays for ever
+			float                   ghost = 0;      // s its streak still shows after it has gone on (into a puddle, off an edge): it fades, it does not vanish
+			float                   shown = 0;      // what was in it when it went
 			float                   ringFor = -1;   // the volume its outline on the cloth was made for
 			float                   lastHalf = 0;   // half across of the last piece of streak it left
 			std::array<Vec3, kTail> tail, tailNormal;  // where it has been: the newest first

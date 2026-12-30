@@ -1637,7 +1637,7 @@ namespace hs::DrawTest
 			put(where, sizeof(where));
 			for (const auto& t : g_scene->Tris()) {
 				const float         corners[9] = { t.a.x, t.a.y, t.a.z, t.b.x, t.b.y, t.b.z, t.c.x, t.c.y, t.c.z };
-				const std::uint32_t more[2] = { t.owner, t.loose ? 1u : 0u };
+				const std::uint32_t more[2] = { t.owner, (t.loose ? 1u : 0u) + (t.soft ? 2u : 0u) };
 				put(corners, sizeof(corners));
 				put(more, sizeof(more));
 			}
@@ -1645,7 +1645,27 @@ namespace hs::DrawTest
 				const float one[5] = { n.at.x, n.at.y, n.at.z, static_cast<float>(n.who), n.under };
 				put(one, sizeof(one));
 			}
-			SKSE::log::info("shapes: wrote {} triangles and {} places to {}", g_scene->Count(), g_test.shapes.nones.size(), path.string());
+			// And what the liquid has made of it: every wet cell of both levels, and every drop and stain.
+			std::uint32_t cells = 0;
+			for (const auto* g : { &g_test.ground, &g_test.upper }) {
+				cells += static_cast<std::uint32_t>(g->Wet());
+			}
+			put(&cells, sizeof(cells));
+			for (const auto* g : { &g_test.ground, &g_test.upper }) {
+				for (std::size_t k = 0; k < g->Wet(); ++k) {
+					float x = 0, y = 0;
+					g->WetPlace(k, x, y);
+					const float one[5] = { x, y, g->Own(x, y), g->Deep(x, y), g == &g_test.upper ? 1.0f : 0.0f };
+					put(one, sizeof(one));
+				}
+			}
+			const std::uint32_t drops = static_cast<std::uint32_t>(g_test.runs.runs.size());
+			put(&drops, sizeof(drops));
+			for (const auto& r : g_test.runs.runs) {
+				const float one[8] = { r.at.x, r.at.y, r.at.z, r.normal.x, r.normal.y, r.normal.z, r.volume * 1e6f, (r.rests ? 1.0f : 0.0f) + (r.loose ? 2.0f : 0.0f) + (r.soft ? 4.0f : 0.0f) };
+				put(one, sizeof(one));
+			}
+			SKSE::log::info("shapes: wrote {} triangles, {} places, {} wet cells and {} drops to {}", g_scene->Count(), g_test.shapes.nones.size(), cells, drops, path.string());
 		}
 
 		void ProbeShapes(bool a_on)

@@ -14,6 +14,7 @@ namespace hs
 	namespace
 	{
 		// A number from 0 to 1 that goes with a place, the same every time.
+		float Stain(float volume) { return std::clamp(1.7f * std::cbrt(volume), 0.012f, 0.07f); }  // m, half across, of what has soaked into cloth
 		float Chance(const Vec3& at, float salt)
 		{
 			const float v = std::sin(at.x * 127.1f + at.y * 311.7f + at.z * 74.7f + salt) * 43758.5453f;
@@ -33,7 +34,12 @@ namespace hs
 		// much, some stay small.
 		const float reach = Wide(volume) * (0.5f + 2.2f * Chance(hit.at, 6.0f));
 		for (auto& r : runs) {
-			if (Length(r.at - hit.at) < reach + Wide(r.volume) * r.size && r.soft == hit.soft) {
+			if (r.ghost > 0 || r.soft != hit.soft || (!r.soft && r.old > 4 * stay)) {
+				continue;  // what is left of one that has gone, or one that has had its time
+			}
+			// A stain takes what comes down anywhere on it: it grows and gets thicker, it is not a second stain.
+			const float within = r.soft ? 0.8f * Stain(r.volume) * r.size : reach + Wide(r.volume) * r.size;
+			if (Length(r.at - hit.at) < within) {
 				r.volume += volume;
 				r.rests = r.soft;
 				r.age = 0;
@@ -76,7 +82,7 @@ namespace hs
 	{
 		float all = 0;
 		for (const auto& r : runs) {
-			all += r.volume;
+			all += r.ghost > 0 ? 0.0f : r.volume;
 		}
 		return all;
 	}
@@ -103,11 +109,19 @@ namespace hs
 			if (r.volume <= 0) {
 				continue;
 			}
+			if (r.ghost > 0) {
+				r.ghost -= dt;
+				if (r.ghost <= 0) {
+					r.volume = 0;
+				}
+				continue;
+			}
+			r.old += dt;
 			Scene::Hit hit;
 			// None lasts for ever, whatever it does: one that goes round and round in the rim of a basket
 			// comes to rest after a while, like any other.
 			r.life += dt;
-			if (r.life > 4 * stay && !r.rests) {
+			if ((r.life > 4 * stay || r.old > 4 * stay) && !r.rests && !r.soft) {
 				r.rests = true;
 				r.hang = 0;
 			}
@@ -117,7 +131,7 @@ namespace hs
 				// a third as fast as a drop, and it goes with what it is on.
 				if (r.ringFor != r.volume) {
 					r.ringFor = r.volume;
-					const float w = std::clamp(1.7f * std::cbrt(r.volume), 0.012f, 0.05f) * r.size;
+					const float w = Stain(r.volume) * r.size;
 					Vec3 side = Cross(r.normal, std::abs(r.normal.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 });
 					side = side * (1.0f / (std::max)(1e-6f, Length(side)));
 					const Vec3 up = Cross(side, r.normal);
@@ -222,12 +236,13 @@ namespace hs
 					off.push_back({ hit.at, {}, r.volume, false });
 					r.volume = 0;
 					++landed;
+				} else if ((r.still += dt) > 1.0f) {
+					r.rests = true;  // against the same thing over and over: it stays there and dries
 				}
 				continue;
 			}
 			if (!scene.Beside(next + r.normal * 0.008f, 0.03f, hit)) {
 				r.hang = 0.25f + (0.4f + 1.5f * thick) * Chance(r.at, 5.0f);  // the face ends: it hangs at the edge, then falls
-				r.count = 0;
 				continue;
 			}
 			if (Length(hit.at - r.at) < 0.2f * speed * dt) {
@@ -244,8 +259,12 @@ namespace hs
 			// A place it has been, every centimetre and a half. It leaves a little of itself there.
 			if (r.count == 0 || Length(r.tail[0] - r.at) > 0.015f) {
 				if (r.count > 0 && !track) {
-					if (marks.size() >= kMarks) {
-						marks.erase(marks.begin(), marks.begin() + kMarks / 8);  // the oldest make room
+					if (marks.size() >= kMarks + kMarks / 4) {
+						marks.erase(marks.begin(), marks.begin() + kMarks / 8);
+					} else if (marks.size() >= kMarks) {
+						for (std::size_t k = 0; k < kMarks / 8; ++k) {
+							marks[k].age = (std::max)(marks[k].age, 2 * stay - 1.5f);  // the oldest make room: faded out over a second and a half, not gone at once
+						}
 					}
 					const float w = Wide(r.volume);
 					Mark        m;
@@ -280,16 +299,27 @@ namespace hs
 		// Two that meet go on as one
 		for (std::size_t i = 0; i < runs.size(); ++i) {
 			for (std::size_t j = i + 1; j < runs.size() && runs[i].volume > 0; ++j) {
-				if (runs[j].volume > 0 && runs[i].soft == runs[j].soft && Length(runs[i].at - runs[j].at) < 0.7f * (Wide(runs[i].volume) * runs[i].size + Wide(runs[j].volume) * runs[j].size)) {
+				if (runs[j].volume > 0 && runs[i].soft == runs[j].soft && runs[i].ghost <= 0 && runs[j].ghost <= 0 && (runs[i].soft || (runs[i].old <= 4 * stay && runs[j].old <= 4 * stay)) && Length(runs[i].at - runs[j].at) < 0.7f * (Wide(runs[i].volume) * runs[i].size + Wide(runs[j].volume) * runs[j].size)) {
 					auto& keep = runs[i].at.z <= runs[j].at.z ? runs[i] : runs[j];
 					auto& go = &keep == &runs[i] ? runs[j] : runs[i];
 					keep.volume += go.volume;
 					keep.rests = keep.soft;
 					keep.age = keep.soft ? keep.age * 0.5f : 0.0f;
 					keep.life = (std::min)(keep.life, go.life);
+					keep.old = (std::max)(keep.old, go.old);
 					go.volume = 0;
 					++joined;
 				}
+			}
+		}
+		// One that has gone on (into the puddle at the foot, off an edge) leaves the streak it drew behind it
+		// for a moment: that fades out. Gone at once with the drop, it looked cut off.
+		for (auto& r : runs) {
+			if (!(r.volume > 0) && r.ghost == 0 && !r.soft && r.count > 0 && r.shown > 0) {
+				r.ghost = 1.2f;
+				r.volume = 1e-13f;
+			} else if (r.volume > 0 && r.ghost <= 0) {
+				r.shown = r.volume;
 			}
 		}
 		std::erase_if(runs, [](const Run& r) { return !(r.volume > 0); });
@@ -360,7 +390,8 @@ namespace hs
 				// A stain: thin in the middle, to nothing at its outline on the cloth
 				if (r.count == kTail) {
 					const float left = (std::max)(0.0f, 1.0f - r.age / (2 * stay));
-					const auto  middle = spot(r.at, r.normal, 0.00055f * left);
+					const float w = Stain(r.volume) * r.size;  // the more has soaked in there, the more of it shows
+						const auto  middle = spot(r.at, r.normal, std::clamp(0.5f * r.volume / (3.14f * w * w), 0.0003f, 0.0011f) * left);
 					std::uint16_t ring[kTail];
 					for (int k = 0; k < kTail; ++k) {
 						ring[k] = spot(r.tail[k], r.tailNormal[k], 0.0f);
@@ -374,12 +405,13 @@ namespace hs
 				}
 				continue;
 			}
-			const float w = Wide(r.volume) * r.size, deep = (std::min)(0.6f * w, r.volume / (3.14f * w * w));
+			const float holds = r.ghost > 0 ? r.shown : r.volume, going = r.ghost > 0 ? r.ghost / 1.2f : 1.0f;
+			const float w = Wide(holds) * r.size, deep = (std::min)(0.6f * w, holds / (3.14f * w * w)) * going * going;
 			// The drop: round, on the face
 			Vec3 side = Cross(r.normal, std::abs(r.normal.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 });
 			side = side * (1.0f / (std::max)(1e-6f, Length(side)));
 			const Vec3 up = Cross(side, r.normal);
-			const auto middle = spot(r.at, r.normal, deep);
+			const auto middle = spot(r.at, r.normal, r.ghost > 0 ? 0.0f : deep);
 			std::uint16_t ring[7];
 			for (int k = 0; k < 7; ++k) {
 				const float a = 6.2832f * static_cast<float>(k) / 7.0f;

@@ -467,8 +467,9 @@ namespace hs
 		return on > 0.5f * Scene::kNone && at.z < on + 1.5f * radius + 0.004f;
 	}
 
-	void StrandTest::Put(const Vec3& at, float volume, int who)
+	void StrandTest::Put(const Vec3& a_at, float volume, int who)
 	{
+		Vec3 at = a_at;
 		if (!(volume > 0) || !std::isfinite(at.x + at.y + at.z)) {
 			return;
 		}
@@ -481,6 +482,22 @@ namespace hs
 		float on = Lies(at.x, at.y, at.z + 0.05f);
 		// The top of one stone that sticks out of a wall, a knob, the head of a post: too little for a
 		// puddle. It goes on down to the first thing with room for one.
+		// Not level right here, but level a cell away at the same height (beside the foot of a candle stand,
+		// a nail head, the leg of something that stands on the table): it lies there. Sent on down, it went
+		// through the table top to the floor and left a hole in the puddle.
+		if (on > 0.5f * Scene::kNone && !Level(at.x, at.y, on)) {
+			for (int k = 0; k < 8; ++k) {
+				const int   dx = k < 4 ? (k == 0 ? 1 : k == 1 ? -1 : 0) : (k & 1 ? 1 : -1), dy = k < 4 ? (k == 2 ? 1 : k == 3 ? -1 : 0) : (k & 2 ? 1 : -1);
+				const float x = at.x + static_cast<float>(dx) * Ground::kCell, y = at.y + static_cast<float>(dy) * Ground::kCell;
+				const float there = Lies(x, y, on + 0.05f);
+				if (std::abs(there - on) <= 0.04f && Level(x, y, there)) {
+					at.x = x;
+					at.y = y;
+					on = there;
+					break;
+				}
+			}
+		}
 		for (int k = 0; k < 4 && on > 0.5f * Scene::kNone && !Level(at.x, at.y, on); ++k) {
 			on = Lies(at.x, at.y, on - 0.25f);  // not what is right under it inside the same thing (the beams under a table top)
 		}
@@ -1785,6 +1802,7 @@ namespace hs
 			// Stopped against a face for a while: from here on it runs down that face.
 			const bool onFace = useFaces && t.faced > 0.25f && !t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && std::isfinite(t.pos[0].x + t.pos.back().z);
 			const bool gone = onFace || !std::isfinite(t.pos[0].x + t.pos.back().z) || (t.sunk && !t.held[0] && !t.held[1] && !t.feeding) || (!t.held[0] && !t.held[1] && !t.feeding && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // fell where there is nothing
+			                  (!t.Rooted(0) && !t.Rooted(1) && !t.feeding && (std::min)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // one end hangs from the edge of the world, the other falls for ever
 			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 &&
 								  ((!useHeights && (std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y)) || (t.lain > 0 && t.Segments() <= 2 && Sinks(t, set.fluid, crowded))));
 			if (onFace) {
