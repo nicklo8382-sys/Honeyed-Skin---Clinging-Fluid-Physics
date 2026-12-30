@@ -142,6 +142,13 @@ namespace hs
 						const bool  on = scene.Beside(out + r.normal * 0.01f, 0.04f, hit);
 						r.tail[k] = on ? hit.at : out;
 						r.tailNormal[k] = on ? hit.normal : r.normal;
+						// And half way out, a little turned: laid on the cloth as well, so that the stain goes
+						// over a fold between its middle and its outline, and not through it.
+						const float a2 = a + 6.2832f * 0.5f / static_cast<float>(kTail);
+						const Vec3  half = r.at + side * (0.5f * w * std::cos(a2)) + up * (0.5f * w * std::sin(a2));
+						const bool  on2 = scene.Beside(half + r.normal * 0.01f, 0.04f, hit);
+						r.inner[k] = on2 ? hit.at : half;
+						r.innerNormal[k] = on2 ? hit.normal : r.normal;
 					}
 					r.count = kTail;
 				}
@@ -388,7 +395,7 @@ namespace hs
 			three(q[1], q[5], q[4], m.normal);
 		}
 		for (const auto& r : runs) {
-			if (spots.size() + 10 + 3 * static_cast<std::size_t>(r.count) > most) {
+			if (spots.size() + 18 + 3 * static_cast<std::size_t>(r.count) > most) {
 				break;
 			}
 			const std::size_t first = spots.size();
@@ -398,15 +405,24 @@ namespace hs
 					const float left = (std::max)(0.0f, 1.0f - r.age / (2 * stay));
 					const float w = Stain(r.volume) * r.size;  // the more has soaked in there, the more of it shows
 						const auto  middle = spot(r.at, r.normal, std::clamp(0.5f * r.volume / (3.14f * w * w), 0.0003f, 0.0011f) * left);
-					std::uint16_t ring[kTail];
+					const float   full = spots[middle].deep;
+					std::uint16_t ring[kTail], within[kTail];
 					for (int k = 0; k < kTail; ++k) {
+						within[k] = spot(r.inner[k], r.innerNormal[k], 0.7f * full);
 						ring[k] = spot(r.tail[k], r.tailNormal[k], 0.0f);
 					}
 					for (int k = 0; k < kTail; ++k) {
-						three(middle, ring[k], ring[(k + 1) % kTail], r.normal);
+						const int next = (k + 1) % kTail;
+						three(middle, within[k], within[next], r.normal);
+						three(within[k], ring[next], within[next], r.innerNormal[k]);  // (the inner places are half a step on from the outer)
+						three(within[k], ring[k], ring[next], r.innerNormal[k]);
+					}
+					// A little further off the cloth than a drop is off a wall: cloth is all small folds
+					for (std::size_t k = first; k < spots.size(); ++k) {
+						spots[k].at = spots[k].at + spots[k].normal * 0.003f;
 					}
 					for (std::size_t k = first; k < spots.size(); ++k) {
-						spots[k].dry = 2.0f;  // a stain: drawn in the stain's colour (see BuildSpot)
+						spots[k].dry = 2.0f + std::clamp(r.age / (0.5f * stay), 0.0f, 1.0f);  // a stain: soaked and dark at first, its own dull colour once it has dried (see BuildSpot)
 					}
 				}
 				continue;

@@ -59,6 +59,7 @@ namespace hs
 		float colour[3] = { 236.0f, 230.0f, 214.0f };  // red, green, blue, 0..255: fresh
 		float dried[3] = { 234.0f, 232.0f, 226.0f };   // and when it has dried
 		float changes = 1.0f;          // 0..1: how far it goes from the one to the other as it dries
+		float wetting = 0.5f;          // 0..1: how readily it wets what it lies on. Low: it stands in small deep puddles. High: it spreads wide and thin
 		float stainOwn = 0.0f;         // 1: what it leaves in cloth has the colour below. 0: its dried colour, duller
 		float stain[3] = { 150.0f, 140.0f, 120.0f };  // red, green, blue, 0..255: a stain in a bed, a bedroll, a sack
 		float settle = 6.0f;           // s: how long a string lies on the ground before it runs into a puddle

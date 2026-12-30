@@ -93,6 +93,7 @@ namespace hs::Menu
 				{ "Runny", "Resists running down a strand (low = beads and drops)", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.runny, kAll },
 				{ "Together", "Holds together: low = thin strings that break up, high = one heavy rope with a fat drop", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.together, kAll },
 				{ "BreakRadius", "Snaps when thinner than", "%.2f mm", 0.1f, 2.0f, 32, 1000.0f, &f.breakRadius, kAll },
+				{ "Wetting", "Wets the ground: low = it stands in small deep puddles, high = it spreads wide and thin (0.5 = as before)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.wetting, kAll },
 				{ "SurfaceTension", "Surface tension (pulls it round and straight)", "%.3f N/m", 0.0f, 0.5f, 0, 1.0f, &f.surfaceTension, kAll },
 				{ "Skin", "Resists sliding over skin", "%.1f Pa s", 0.5f, 200.0f, 32, 1.0f, &f.skin, kSkin },
 				{ "Grip", "How hard it clings", "%.0f Pa", 5.0f, 500.0f, 32, 1.0f, &f.grip, kSkin },
@@ -186,7 +187,7 @@ namespace hs::Menu
 				{ "LooseFood", "    food, drink and ingredients: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseFood, kAll },
 				{ "LooseClutter", "    cups, plates, tools and other clutter: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseClutter, kAll },
 				{ "LooseArms", "    weapons, arrows and armour: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseArms, kAll },
-				{ "ShapesSoft", "Soft things (beds, bedrolls, pillows, furs, sacks) take liquid up as stains: 1 = on, 0 = puddles lie on them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesSoft, kAll },
+				{ "ShapesSoft", "Soft things (bedding, bedrolls, pillows, rugs, hangings, hay, sacks) take liquid up as stains: 1 = on, 0 = puddles lie on them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesSoft, kAll },
 				{ "ShapesPlants", "Trees, bushes and plants count: 1 = on, 0 = liquid goes through them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesPlants, kAll },
 				{ "ShapesReach", "How far around him the shapes are read", "%.0f m", 4.0f, 16.0f, 0, 1.0f, &s.shapesReach, kAll },
 				{ "Probe", "Probe: outline what was read around him (1 = on; puddles are not drawn meanwhile). 2 = also write it to HoneyedSkin_scene.bin beside the log, once", "%.0f", 0.0f, 2.0f, 0, 1.0f, &s.probe, kAll },
@@ -291,7 +292,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.17 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.18 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -315,10 +316,22 @@ namespace hs::Menu
 
 		bool Show(const std::vector<Slider>& a_sliders, unsigned a_tests)
 		{
-			bool changed = false;
+			bool        changed = false;
+			static bool open = false;  // the switches for what stands around him: folded away until asked for
+			bool        headed = false;
 			for (const auto& w : a_sliders) {
 				if (!(w.tests & a_tests)) {
 					continue;
+				}
+				const std::string_view key(w.key);
+				if (key.starts_with("Shapes") || key.starts_with("Loose") || key == "Sweep" || key == "PathRays") {
+					if (!headed) {
+						headed = true;
+						Checkbox("Show the settings for what stands around him (walls, tables, loose things, soft things)", &open);
+					}
+					if (!open) {
+						continue;
+					}
 				}
 				float shown = *w.value * w.scale;
 				Text(w.label, nullptr);

@@ -146,8 +146,9 @@ namespace hs
 		v.pos[2] = p.z;
 		v.uv[0] = Half(0.002f + 0.996f * std::clamp(deep / kDeepest, 0.0f, 1.0f));
 		// Down the picture: fresh to dry over its first twelve rows (the middle of the first to the middle of
-		// the twelfth), and the fifteenth for a stain in cloth (dry given as 2).
-		v.uv[1] = Half(dry > 1.5f ? 14.5f / 16.0f : (0.5f + 11.0f * std::clamp(dry, 0.0f, 1.0f)) / 16.0f);
+		// the twelfth), and the last three for a stain in cloth.
+		// A stain in cloth is given as 2 (just soaked in) to 3 (dry): the middles of the last three rows.
+		v.uv[1] = Half(dry > 1.5f ? (13.5f + 2.0f * std::clamp(dry - 2.0f, 0.0f, 1.0f)) / 16.0f : (0.5f + 11.0f * std::clamp(dry, 0.0f, 1.0f)) / 16.0f);
 		v.normal[0] = Pack(n.x);
 		v.normal[1] = Pack(n.y);
 		v.normal[2] = Pack(n.z);

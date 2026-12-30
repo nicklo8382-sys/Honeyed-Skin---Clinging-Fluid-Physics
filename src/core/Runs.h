@@ -37,6 +37,7 @@ namespace hs
 			float                   ringFor = -1;   // the volume its outline on the cloth was made for
 			float                   lastHalf = 0;   // half across of the last piece of streak it left
 			std::array<Vec3, kTail> tail, tailNormal;  // where it has been: the newest first
+			std::array<Vec3, kTail> inner, innerNormal;  // of a stain: places on the cloth half way out to its outline (its outline is kept in tail)
 			int                     count = 0;
 		};
 		// What has left the faces: on to something it can lie on, or off an edge into the air.

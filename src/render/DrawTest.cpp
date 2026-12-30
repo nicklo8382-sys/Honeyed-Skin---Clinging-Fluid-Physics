@@ -387,6 +387,23 @@ namespace hs::DrawTest
 					return true;
 				}
 			}
+			// And by the name of the file alone (2,269 models of this list looked at for these words): rugs
+			// and carpets, wall hangings, curtains, hay, piles and bolts of cloth, linen, towels. Not "fur"
+			// (furniture), not "cloth" by itself (a table with a cloth on it is a table), not what only
+			// holds one of them up.
+			{
+				const auto        slash = name.find_last_of("\\/");
+				const std::string file = slash == std::string::npos ? name : name.substr(slash + 1);
+				const auto        has = [&](const char* a_word) { return file.find(a_word) != std::string::npos; };
+				const bool        holder = has("rack") || has("pole") || has("frame") || has("stand") || has("bannered") || has("saddle") || has("drug") || has("marker");
+				if (!holder) {
+					for (const char* word : { "rug", "carpet", "tapestr", "curtain", "drapery", "banner", "haybale", "haymound", "hayscatter", "haypile", "clothpile", "washcloth", "boltcloth", "linen", "towel" }) {
+						if (has(word)) {
+							return true;
+						}
+					}
+				}
+			}
 			// "bed" alone only for furniture: a river bed is no bed.
 			if (a_base->GetFormType() == RE::FormType::Furniture && name.find("bed") != std::string::npos) {
 				if (a_pieces) {
@@ -399,7 +416,7 @@ namespace hs::DrawTest
 
 		// A bed is a wooden frame with hay, furs and a pillow on it: which of them one of its shapes is, by
 		// its name and the picture it is drawn with. (Common bed: BedHay01, BedPelt01 and Pillow are the
-		// bedding; CommonBed01, drawn with the dresser's wood, is the frame.) Neither: bedding.
+		// bedding; CommonBed01, drawn with the dresser's wood, is the frame.) What is not known to be bedding: frame.
 		bool SoftPiece(RE::NiAVObject* a_shape)
 		{
 			std::string all;
@@ -422,17 +439,16 @@ namespace hs::DrawTest
 			for (auto& c : all) {
 				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 			}
-			for (const char* word : { "hay", "straw", "pelt", "fur", "pillow", "blanket", "mattress", "sheet", "cloth", "cushion", "linen", "quilt", "bedding", "wool" }) {
+			// (Not "fur": the frames are drawn with noblefurnbed01 and FurnitureWood01. 54 beds of this list
+			// looked at: the bedding has one of these words in its name or its picture's in nearly all of
+			// them, the frame is called anything at all - "Scene Root:1" with upperbeddoublebottom. So what
+			// is not known to be bedding is frame.)
+			for (const char* word : { "hay", "straw", "pelt", "pillow", "blanket", "mattress", "sheet", "cloth", "cushion", "linen", "quilt", "bedding", "bedroll", "wool", "hide", "fabric", "fold", "drap", "rug0" }) {
 				if (all.find(word) != std::string::npos) {
 					return true;
 				}
 			}
-			for (const char* word : { "wood", "dresser", "frame", "post", "plank", "board", "log", "metal", "iron", "stone", "stead", "bed0", "bed1" }) {
-				if (all.find(word) != std::string::npos) {
-					return false;
-				}
-			}
-			return true;
+			return false;
 		}
 
 		int KindOf(RE::NiAVObject* a_from, std::uint32_t& a_owner, bool& a_soft)

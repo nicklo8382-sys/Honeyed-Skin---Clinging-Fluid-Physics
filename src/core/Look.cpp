@@ -74,10 +74,12 @@ namespace hs::Look
 		Fill(out, kLayerWide, [&](double x, double row, double* c) {
 			const double at = row * (kHigh - 1);
 			if (at > 12.5) {
+				// Its three rows: just soaked in (darker, and more of it shows), half dry, dry (its colour, dull)
+				const double wet = std::clamp((15.0 - at) / 2.0, 0.0, 1.0);
 				for (int k = 0; k < 3; ++k) {
-					c[k] = t.stain[k];
+					c[k] = t.stain[k] * (1 - 0.3 * wet);
 				}
-				c[3] = 255 * 0.82 * Soft(x, 0.0, 0.9);
+				c[3] = 255 * (0.68 + 0.24 * wet) * Soft(x, 0.0, 0.9 - 0.25 * wet);
 				return;
 			}
 			const double y = (std::min)(1.0, at / 11.0);

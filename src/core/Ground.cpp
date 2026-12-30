@@ -473,7 +473,9 @@ namespace hs
 		}
 		// A puddle stands as deep as the liquid holds itself up, and what is over runs to where the top of
 		// it is lower: beside it, down a slope, off an edge. Thick liquid does so slowly.
-		holds = std::clamp(0.35f * f.grip / (f.density * 9.81f), 0.0008f, 0.006f);
+		// How deep it stands before it spreads: by its grip, and by how readily it wets what it lies on
+		// (half as deep, so twice as wide, for one that wets fully; twice as deep for one that does not).
+		holds = std::clamp(0.35f * f.grip / (f.density * 9.81f), 0.0008f, 0.006f) * std::pow(2.0f, 1.0f - 2.0f * std::clamp(f.wetting, 0.0f, 1.0f));
 		const float quick = std::clamp(dt * 12.0f * 20.0f / (20.0f + 3.0f * f.viscosity), 0.0f, 0.2f);  // thin: all but at once. Thick: it creeps for half a minute
 		const std::size_t n = wet.size();
 		for (std::size_t k = 0; k < n; ++k) {
@@ -554,7 +556,7 @@ namespace hs
 							round += deep[q] > 0 && std::abs(Height(q) - there) < 0.02f;
 						}
 					}
-					closes = round >= 3;
+					closes = round >= (f.wetting < 0.25f ? 4 : 3);  // one that hardly wets leaves a dry spot unless it is shut in all round
 				}
 				const float room = edge ? (narrow ? deep[i] : deep[i] - 0.25f * holds) : there < here - 0.003f ? (std::min)(0.5f * (top - other), deep[i] - clings) : deep[j] > 0 || closes || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds);
 				const float goes = (std::min)(left, (edge ? (std::min)(1.0f, narrow ? 1.0f : 3.0f * quick) : quick) * room);  // over a rim it falls: faster than it creeps along the flat
