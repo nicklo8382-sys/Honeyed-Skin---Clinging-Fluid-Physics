@@ -64,6 +64,9 @@ namespace hs
 		case TestKind::kInMouth:
 			return 45;
 		case TestKind::kStream:
+		case TestKind::kStreamVagina:
+		case TestKind::kStreamAnus:
+		case TestKind::kStreamNipples:
 		case TestKind::kPour:
 			return 60;
 		default:
@@ -249,8 +252,10 @@ namespace hs
 			const auto n = static_cast<std::size_t>(std::clamp(Length(ends[1] - a) / kShortest, 8.0f, 24.0f));
 			pieces.push_back(MakeThread(a, ends[1], set.amount * 1e-6f, n, va, set.kind == TestKind::kPull ? va : vb));
 		} else if (set.kind == TestKind::kFace || FromShaft(set.kind)) {
-			jets.resize(1);
-			jets[0].delay = jets[0].next = 0.5f;
+			jets.resize(set.kind == TestKind::kStreamNipples && place.hasTip2 ? 2 : 1);
+			for (auto& j : jets) {
+				j.delay = j.next = 0.5f;
+			}
 			if (set.varied > 0) {
 				run.roll = set.roll >= 0.5f ? static_cast<int>(set.roll + 0.5f) : 1 + rolled++ % 999;
 				seed ^= static_cast<std::uint32_t>(run.roll) * 2654435761u;
@@ -514,6 +519,14 @@ namespace hs
 					on = there;
 					break;
 				}
+			}
+		}
+		// Still not level: the head of a post, a knob, one stone that sticks out. A bead of it stays there,
+		// as on a mug, and dries; what is more than a bead goes on down.
+		if (useFaces && on > 0.5f * Scene::kNone && !Level(at.x, at.y, on)) {
+			volume -= runs.Sit({ at.x, at.y, on }, volume);
+			if (!(volume > 0)) {
+				return;
 			}
 		}
 		for (int k = 0; k < 4 && on > 0.5f * Scene::kNone && !Level(at.x, at.y, on); ++k) {
@@ -896,12 +909,17 @@ namespace hs
 				j.dir = Unit(place.face + Vec3{ 0, 0, 0.5f * 9.81f * t * t } - j.pos, way * -1.0f);
 			} else if (FromShaft(set.kind)) {
 				// From the skin, wherever the bones put that. It breathes and swells, so ease towards it.
-				j.dir = place.tipDirection;
-				if (const float d = bodies.March(place.tip + j.dir * 0.03f, j.dir * -1.0f, 0.08f); d >= 0) {
-					const float to = std::clamp(0.03f - d + 0.001f, -0.05f, 0.03f);
+				// (The nipples are looked for on the chest from further off: where they are is measured from the
+				// shoulders and the spine, and a chest is as deep as it is.)
+				const bool  second = i == 1 && place.hasTip2;
+				const Vec3& tip = second ? place.tip2 : place.tip;
+				const float reach = set.kind == TestKind::kStreamNipples ? 0.3f : 0.08f;
+				j.dir = second ? place.tipDirection2 : place.tipDirection;
+				if (const float d = bodies.March(tip + j.dir * 0.03f, j.dir * -1.0f, reach); d >= 0) {
+					const float to = std::clamp(0.03f - d + 0.001f, 0.03f - reach, 0.03f);
 					j.out = time == 0 || j.out == 0 ? to : j.out + (to - j.out) * (1 - std::exp(-dt * 12));
 				}
-				j.pos = place.tip + j.dir * j.out;
+				j.pos = tip + j.dir * j.out;
 			} else {
 				if (set.kind == TestKind::kBurst || set.kind == TestKind::kPour) {
 					// Where the sliders put it, in front of him as he stands now: worked out once at the
@@ -1879,6 +1897,7 @@ namespace hs
 		}
 		// What runs down the faces of things: on to what lies at the foot, or off an edge as a drop.
 		if (scene && useFaces) {
+			runs.mostStains = static_cast<std::size_t>(std::clamp(set.stainMost, 20.0f, 800.0f));
 			runs.stay = 0.5f * std::clamp(set.dropStay, 4.0f, 600.0f);  // dry after half of it, gone after all of it
 			runs.Update(*scene, set.fluid, dt);
 		} else if (!runs.runs.empty()) {
@@ -1947,7 +1966,12 @@ namespace hs
 		std::vector<Ground::Spot>  runSpots;
 		std::vector<std::uint16_t> runCorners;
 		if (!runs.runs.empty()) {
-			runs.Draw(runSpots, runCorners, 9000, ground.lift);
+			// Room for the drops and their streaks, and for the stains on top of that: up to 17 corners each
+			std::size_t stains = 0;
+			for (const auto& r : runs.runs) {
+				stains += r.soft;
+			}
+			runs.Draw(runSpots, runCorners, 9000 + (std::min<std::size_t>)(17 * stains, 12000), ground.lift);
 		}
 		if (usePuddles) {
 			upper.Prepare(set.fluid);

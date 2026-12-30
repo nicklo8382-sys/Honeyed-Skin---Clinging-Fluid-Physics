@@ -34,6 +34,9 @@ namespace hs
 		kStream,    // a steady stream from the shaft: so much a second, at such a speed, for as long as the run
 		kBurst,     // strands thrown outward all ways at once from one point in front of him: at walls, posts, furniture
 		kPour,      // a steady pour straight down from a point in front of him: on to tables, rims, slopes, rocks
+		kStreamVagina,  // the stream, from the vagina. A body without one: from the shaft
+		kStreamAnus,    // the stream, from the anus
+		kStreamNipples, // the stream, from both nipples: slow it leaks and drips, fast it squirts
 		kTotal
 	};
 
@@ -68,6 +71,7 @@ namespace hs
 		float    streamSpeed = 1.5f;  // m/s as it leaves him
 		float    streamWidth = 3.0f;  // mm across as it is drawn in the air. Only a look: how much and how fast are their own
 		float    puddleLift = 0.003f;  // m a puddle is drawn above what it lies on
+		float    stainMost = 400.0f;  // stains in cloth at once: one more, and the oldest goes
 		float    dropStay = 30.0f;    // s a drop that has come to rest on a wall or a thing, and the streak behind one, stays before it has dried away
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
@@ -89,6 +93,8 @@ namespace hs
 		Vec3                face, middle;       // middle: of the body
 		Vec3                tip, tipDirection;  // of the shaft
 		bool                hasTip = false;
+		Vec3                tip2, tipDirection2;  // a second place the same stream leaves him: the other nipple
+		bool                hasTip2 = false;
 		Vec3                forward;     // away from the body
 		float               floor = 0;   // height at which liquid is taken away
 		// Where liquid runs out of him: up to three places that lie in or just under his skin (the middle
@@ -135,8 +141,9 @@ namespace hs
 
 	bool  UsesBody(TestKind a_kind);
 	inline bool Seeps(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kMouth || a_kind == TestKind::kInBottom || a_kind == TestKind::kInMouth; }
-	inline bool Steady(TestKind a_kind) { return a_kind == TestKind::kStream || a_kind == TestKind::kPour; }  // so much a second, for as long as the run
-	inline bool FromShaft(TestKind a_kind) { return a_kind == TestKind::kShaft || a_kind == TestKind::kStream; }
+	inline bool Steady(TestKind a_kind) { return a_kind == TestKind::kStream || a_kind == TestKind::kPour || a_kind == TestKind::kStreamVagina || a_kind == TestKind::kStreamAnus || a_kind == TestKind::kStreamNipples; }  // so much a second, for as long as the run
+	// (The streams from the vagina and the anus are the stream from the shaft with another place to leave him.)
+	inline bool FromShaft(TestKind a_kind) { return a_kind == TestKind::kShaft || a_kind == TestKind::kStream || a_kind == TestKind::kStreamVagina || a_kind == TestKind::kStreamAnus || a_kind == TestKind::kStreamNipples; }
 	inline bool AtBottom(TestKind a_kind) { return a_kind == TestKind::kBottom || a_kind == TestKind::kInBottom; }
 	float RunLength(const TestSettings& a_set);
 

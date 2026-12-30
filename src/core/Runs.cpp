@@ -48,7 +48,20 @@ namespace hs
 				return true;
 			}
 		}
-		if (runs.size() >= kMost) {
+		// Each has its own room: drops, and stains. A stain too many takes the place of the oldest one,
+		// which was nearly gone: what has just come down always shows.
+		std::size_t stains = 0, oldest = runs.size();
+		for (std::size_t i = 0; i < runs.size(); ++i) {
+			if (runs[i].soft && runs[i].ghost <= 0) {
+				++stains;
+				if (oldest == runs.size() || runs[i].age > runs[oldest].age) {
+					oldest = i;
+				}
+			}
+		}
+		if (hit.soft && stains >= (std::max<std::size_t>)(1, mostStains)) {
+			runs.erase(runs.begin() + static_cast<std::ptrdiff_t>(oldest));
+		} else if (!hit.soft && runs.size() - stains >= kMost) {
 			return false;
 		}
 		Run r;
@@ -61,6 +74,35 @@ namespace hs
 		r.size = 0.7f + 0.7f * Chance(hit.at, 7.0f);
 		runs.push_back(r);
 		return true;
+	}
+
+	float Runs::Sit(const Vec3& at, float volume)
+	{
+		const float most = 1.2e-6f;  // more than this does not stay on so small a top
+		if (!(volume > 0)) {
+			return 0;
+		}
+		std::size_t drops = 0;
+		for (auto& r : runs) {
+			drops += !r.soft;
+			if (!r.soft && r.ghost <= 0 && r.rests && r.normal.z > 0.9f && Length(r.at - at) < 0.02f) {
+				const float takes = std::clamp(most - r.volume, 0.0f, volume);
+				r.volume += takes;
+				r.age = takes > 0 ? 0.0f : r.age;
+				return takes;
+			}
+		}
+		if (drops >= kMost) {
+			return 0;
+		}
+		Run r;
+		r.at = at;
+		r.normal = { 0, 0, 1 };
+		r.volume = (std::min)(volume, most);
+		r.rests = true;
+		r.size = 0.8f + 0.5f * Chance(at, 7.0f);
+		runs.push_back(r);
+		return r.volume;
 	}
 
 	void Runs::Release()
@@ -359,7 +401,7 @@ namespace hs
 		// so that it is the oldest that go undrawn when there is no room.
 		for (auto it = marks.rbegin(); it != marks.rend(); ++it) {
 			const Mark& m = *it;
-			if (spots.size() + 6 > most * 6 / 10) {
+			if (spots.size() + 6 > (std::min<std::size_t>)(most * 6 / 10, 5400)) {
 				break;
 			}
 			if (m.half0 <= 0 && m.half <= 0) {
@@ -407,12 +449,17 @@ namespace hs
 						const auto  middle = spot(r.at, r.normal, std::clamp(0.5f * r.volume / (3.14f * w * w), 0.0003f, 0.0011f) * left);
 					const float   full = spots[middle].deep;
 					std::uint16_t ring[kTail], within[kTail];
+					const bool    fine = w >= 0.02f;  // a small one is its middle and its outline: half the corners, and there are many of them
 					for (int k = 0; k < kTail; ++k) {
-						within[k] = spot(r.inner[k], r.innerNormal[k], 0.7f * full);
+						within[k] = fine ? spot(r.inner[k], r.innerNormal[k], 0.7f * full) : middle;
 						ring[k] = spot(r.tail[k], r.tailNormal[k], 0.0f);
 					}
 					for (int k = 0; k < kTail; ++k) {
 						const int next = (k + 1) % kTail;
+						if (!fine) {
+							three(middle, ring[k], ring[next], r.normal);
+							continue;
+						}
 						three(middle, within[k], within[next], r.normal);
 						three(within[k], ring[next], within[next], r.innerNormal[k]);  // (the inner places are half a step on from the outer)
 						three(within[k], ring[k], ring[next], r.innerNormal[k]);

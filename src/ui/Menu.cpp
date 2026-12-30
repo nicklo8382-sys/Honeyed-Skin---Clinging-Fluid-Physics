@@ -157,12 +157,13 @@ namespace hs::Menu
 				{ "Amount", "Liquid in the strand", "%.1f ml", 0.5f, 50.0f, 32, 1.0f, &t.amount, Bit(TestKind::kPull) | Bit(TestKind::kHold) },
 				{ "PullSeconds", "Time to pull it apart", "%.1f s", 0.5f, 20.0f, 32, 1.0f, &t.pullSeconds, Bit(TestKind::kPull) },
 				{ "Blob", "Liquid in the blob", "%.0f ml", 1.0f, 200.0f, 32, 1.0f, &t.blob, Bit(TestKind::kBlob) },
-				{ "StreamRate", "Stream: how much a second", "%.1f ml/s", 0.2f, 30.0f, 32, 1.0f, &t.streamRate, Bit(TestKind::kStream) | Bit(TestKind::kPour) },
-				{ "StreamSpeed", "Stream: how fast it leaves him (slow: it hangs and drips)", "%.1f m/s", 0.0f, 6.0f, 0, 1.0f, &t.streamSpeed, Bit(TestKind::kStream) | Bit(TestKind::kPour) },
-				{ "StreamWidth", "Stream: how wide it looks in the air (only a look: it holds and pools the same)", "%.1f mm", 1.0f, 20.0f, 0, 1.0f, &t.streamWidth, Bit(TestKind::kStream) | Bit(TestKind::kPour) },
+				{ "StreamRate", "Stream: how much a second", "%.1f ml/s", 0.2f, 30.0f, 32, 1.0f, &t.streamRate, Bit(TestKind::kStream) | Bit(TestKind::kStreamVagina) | Bit(TestKind::kStreamAnus) | Bit(TestKind::kStreamNipples) | Bit(TestKind::kPour) },
+				{ "StreamSpeed", "Stream: how fast it leaves him (slow: it hangs and drips)", "%.1f m/s", 0.0f, 6.0f, 0, 1.0f, &t.streamSpeed, Bit(TestKind::kStream) | Bit(TestKind::kStreamVagina) | Bit(TestKind::kStreamAnus) | Bit(TestKind::kStreamNipples) | Bit(TestKind::kPour) },
+				{ "StreamWidth", "Stream: how wide it looks in the air (only a look: it holds and pools the same)", "%.1f mm", 1.0f, 20.0f, 0, 1.0f, &t.streamWidth, Bit(TestKind::kStream) | Bit(TestKind::kStreamVagina) | Bit(TestKind::kStreamAnus) | Bit(TestKind::kStreamNipples) | Bit(TestKind::kPour) },
 				{ "BurstAway", "Burst and pour: how far in front of him it starts", "%.0f cm", 30.0f, 300.0f, 0, 100.0f, &t.burstAway, Bit(TestKind::kBurst) | Bit(TestKind::kPour) },
 				{ "BurstUp", "Burst and pour: how high above the floor it starts", "%.0f cm", 10.0f, 250.0f, 0, 100.0f, &t.burstUp, Bit(TestKind::kBurst) | Bit(TestKind::kPour) },
 				{ "PuddleLift", "Puddles are drawn this far above what they lie on (higher covers hay and rugs, and floats on a bare floor)", "%.0f mm", 1.0f, 30.0f, 0, 1000.0f, &t.puddleLift, kAll },
+				{ "StainMost", "Stains in cloth at once (one more, and the oldest goes). More costs puddles their room when there are very many", "%.0f", 50.0f, 800.0f, 0, 1.0f, &t.stainMost, kAll },
 				{ "DropStay", "Drops that have come to rest on walls and things, and their streaks, stay for", "%.0f s", 5.0f, 300.0f, 32, 1.0f, &t.dropStay, kAll },
 				{ "PuddleStay", "Puddles stay wet for (0 = as long as the liquid stays wet on skin)", "%.0f s", 0.0f, 600.0f, 32, 1.0f, &t.puddleStay, kAll },
 				{ "Seep", "Amount inside him", "%.0f ml", 1.0f, 300.0f, 32, 1.0f, &t.seep, kSeeps },
@@ -197,7 +198,7 @@ namespace hs::Menu
 		}
 
 		constexpr const char* kTests[] = { "Pull apart", "Held between both hands", "Blob from above", "One drop on the right hand", "Five drops: head and shoulders",
-			"Rain", "Shot at the face", "Shot from the shaft", "Stress: many shots at once", "Runs out of his bottom", "Runs out of his mouth", "Starts inside his bottom", "Starts inside his mouth", "Stream from the shaft", "Burst: strands thrown outward from one point", "Pour: a steady pour from a point in front of him" };
+			"Rain", "Shot at the face", "Shot from the shaft", "Stress: many shots at once", "Runs out of his bottom", "Runs out of his mouth", "Starts inside his bottom", "Starts inside his mouth", "Stream from the shaft", "Burst: strands thrown outward from one point", "Pour: a steady pour from a point in front of him", "Stream from the vagina (from the shaft, on a body without one)", "Stream from the anus", "Stream from both nipples (slow: leaks. Fast: squirts)" };
 		static_assert(std::size(kTests) == static_cast<std::size_t>(TestKind::kTotal));
 
 		// Lines of the form "Name = value". Anything else is left alone.
@@ -292,7 +293,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.18 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.19 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

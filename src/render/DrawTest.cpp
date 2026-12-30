@@ -1259,13 +1259,109 @@ namespace hs::DrawTest
 					break;
 				}
 			}
+			// The same stream from both nipples, of a man or a woman. With the bones of the breasts where a mesh
+			// that is worn is moved by them (they sit in the breast, behind the nipple); or measured: level
+			// with the upper spine, a good quarter of the way from the middle to each shoulder, in front of
+			// the chest. The core then finds the skin from there, back along the way the stream leaves.
+			if (a_set.test.kind == TestKind::kStreamNipples) {
+				const float size = a_root->world.scale;
+				const auto  chest = at("NPC Spine2 [Spn2]", base + RE::NiPoint3{ 0, 0, 92.0f * size });
+				const auto  neck = at("NPC Neck [Neck]", chest + RE::NiPoint3{ 0, 0, 17.0f * size });
+				auto*       rightArm = bone("NPC R UpperArm [RUar]");
+				auto*       leftArm = bone("NPC L UpperArm [LUar]");
+				RE::NiPoint3 up = neck - chest;
+				up = up.Length() > 0.5f ? up / up.Length() : RE::NiPoint3{ 0, 0, 1 };
+				RE::NiPoint3 side = rightArm && leftArm ? rightArm->world.translate - leftArm->world.translate : RE::NiPoint3{ turn[0][0], turn[1][0], turn[2][0] };
+				const float  across = rightArm && leftArm ? side.Length() : 34.0f * size;
+				side = side.Length() > 0.5f ? side / side.Length() : RE::NiPoint3{ 1, 0, 0 };
+				RE::NiPoint3 out{ up.y * side.z - up.z * side.y, up.z * side.x - up.x * side.z, up.x * side.y - up.y * side.x };  // up x right = forward
+				out = out.Length() > 0.1f ? out / out.Length() : front;
+				const auto worn = [&](std::initializer_list<const char*> a_names) -> RE::NiAVObject* {
+					for (const char* name : a_names) {
+						for (std::size_t i = 0; g_body && i < g_body->body.bones.size() && i < g_body->nodes.size(); ++i) {
+							if (g_body->body.bones[i].name == name) {
+								return g_body->nodes[i].get();
+							}
+						}
+					}
+					return nullptr;
+				};
+				int found = 0;
+				for (int k = 0; k < 2; ++k) {
+					const float  to = k == 0 ? 1.0f : -1.0f;  // right, then left
+					auto*        breast = k == 0 ? worn({ "R Breast03", "R Breast02", "R Breast01", "NPC R Breast" }) : worn({ "L Breast03", "L Breast02", "L Breast01", "NPC L Breast" });
+					RE::NiPoint3 way = out + side * (0.15f * to);
+					way = way / way.Length();
+					const auto   from = breast ? breast->world.translate + way * (4.0f * size) : chest + side * (0.28f * across * to) + out * (20.0f * size);
+					found += breast != nullptr;
+					(k == 0 ? p.tip : p.tip2) = FromWorld(from);
+					(k == 0 ? p.tipDirection : p.tipDirection2) = { way.x, way.y, way.z };
+				}
+				p.hasTip = p.hasTip2 = true;
+				static int said = -1;
+				if (said != found) {
+					said = found;
+					SKSE::log::info("stream: nipples - {} of the 2 breasts have a bone that a worn mesh is moved by{}", found, found == 2 ? "" : "; the rest is measured from the spine and the shoulders");
+				}
+			}
+			// The same stream from another place: the vagina (a body without one keeps the shaft), or the anus.
+			if (a_set.test.kind == TestKind::kStreamVagina || a_set.test.kind == TestKind::kStreamAnus) {
+				// Of the skeleton, or of the body as it was read (where another mod has put the bones only there)
+				// (For the vagina only of the body as it was read: a skeleton has those bones whether the body
+				// that is worn on it has one or not, a man's as well.)
+				const auto any = [&](const char* a_name) -> RE::NiAVObject* {
+					if (a_set.test.kind == TestKind::kStreamAnus) {
+						if (auto* node = bone(a_name)) {
+							return node;
+						}
+					}
+					if (g_body) {
+						for (std::size_t i = 0; i < g_body->body.bones.size() && i < g_body->nodes.size(); ++i) {
+							if (g_body->body.bones[i].name == a_name || g_body->body.bones[i].name.ends_with(std::string(" ") + a_name)) {
+								return g_body->nodes[i].get();
+							}
+						}
+					}
+					return nullptr;
+				};
+				const float        size = a_root->world.scale;
+				const auto         pelvis = at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 });
+				const bool         behind = a_set.test.kind == TestKind::kStreamAnus;
+				RE::NiPoint3       sum{};
+				int                found = 0;
+				for (const char* name : behind ? std::initializer_list<const char*>{ "NPC LB Anus2", "NPC RB Anus2", "NPC LT Anus2", "NPC RT Anus2" } :
+				                                 std::initializer_list<const char*>{ "NPC L Pussy02", "NPC R Pussy02", "VaginaB1", "Clitoral1" }) {
+					if (auto* node = any(name)) {
+						sum += node->world.translate;
+						++found;
+					}
+				}
+				static int said = -2;
+				if (said != (behind ? 100 : 0) + found) {
+					said = (behind ? 100 : 0) + found;
+					SKSE::log::info("stream: {} of the 4 bones of the {} found{}", found, behind ? "anus" : "vagina", found ? "" : behind ? ", so the place is a guess from the pelvis" : p.hasTip ? ", so it leaves from the shaft" : " and there is no shaft either");
+				}
+				if (found || behind) {
+					const auto opening = found ? sum / static_cast<float>(found) : pelvis - front * (7.0f * size) - RE::NiPoint3{ 0, 0, 9.0f * size };
+					auto       way = opening - pelvis;
+					way = way.Length() > 0.5f ? way / way.Length() : RE::NiPoint3{ 0, 0, -1 };
+					if (!behind) {
+						way = way + front * 0.45f;  // down and a little forward
+						way = way / way.Length();
+					}
+					p.tipDirection = { way.x, way.y, way.z };
+					// Clear of the skin: the bones of the anus sit 5.5 cm inside him, those of the vagina at its lips
+					p.tip = FromWorld(opening + way * ((behind ? 5.2f : 2.2f) * size));
+					p.hasTip = true;
+				}
+			}
 			return p;
 		}
 
 		// One line for each finished run, in the menu and the log.
 		void Report(const Menu::Settings& a_set)
 		{
-			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth", "stream", "burst", "pour" };
+			static constexpr const char* names[] = { "pull", "held", "blob", "drop", "five", "rain", "face", "shaft", "stress", "bottom", "mouth", "inside his bottom", "inside his mouth", "stream", "burst", "pour", "stream from the vagina", "stream from the anus", "stream from the nipples" };
 			static_assert(std::size(names) == static_cast<std::size_t>(TestKind::kTotal));  // 0.8.3 crashed here: two tests more than names
 			const auto&                  r = g_test.last;
 			const auto&                  t = a_set.test;
@@ -1450,7 +1546,7 @@ namespace hs::DrawTest
 			}
 			now.place = Places(root, a_set);
 			if (FromShaft(a_set.test.kind) && !now.place.hasTip) {
-				Menu::SetStatus("He has no shaft bones, so this test can't run.");
+				Menu::SetStatus(a_set.test.kind == TestKind::kStreamVagina ? "This body has neither vagina nor shaft bones, so this test can't run." : "He has no shaft bones, so this test can't run.");
 				return now;
 			}
 			now.visible = true;

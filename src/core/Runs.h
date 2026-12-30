@@ -14,7 +14,8 @@ namespace hs
 	class Runs
 	{
 	public:
-		static constexpr std::size_t kMost = 500;  // at once
+		static constexpr std::size_t kMost = 500;  // drops at once (stains have their own number: mostStains)
+		std::size_t                  mostStains = 400;  // stains in cloth at once. One more: the oldest goes
 		static constexpr int         kTail = 8;
 
 		struct Run
@@ -65,6 +66,9 @@ namespace hs
 
 		// Liquid that has stopped against a face. False: there is no face there, or no room for more.
 		bool  Add(const Scene& a_scene, const Vec3& a_at, float a_volume);
+		// A bead on top of something too small for a puddle: the head of a post, a knob, one stone. It stays
+		// and dries there. Gives back how much of the liquid it took.
+		float Sit(const Vec3& a_at, float a_volume);
 		void  Update(const Scene& a_scene, const Fluid& a_f, float a_dt);
 		// Lets go of everything: what stands around has changed under it.
 		void  Release();
