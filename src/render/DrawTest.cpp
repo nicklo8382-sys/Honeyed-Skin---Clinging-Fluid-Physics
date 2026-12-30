@@ -455,11 +455,40 @@ namespace hs::DrawTest
 					std::memcpy(h, from, 6);
 					p = { HalfFloat(h[0]), HalfFloat(h[1]), HalfFloat(h[2]) };
 				}
-				Vec3 v = FromWorld(world * p);
-				if (grain > 0) {
-					v = { (std::floor(v.x / grain) + 0.5f) * grain, (std::floor(v.y / grain) + 0.5f) * grain, (std::floor(v.z / grain) + 0.5f) * grain };
+				at[static_cast<std::size_t>(k)] = FromWorld(world * p);
+			}
+			// Thinning: the corners that fall into one box of a lattice become one corner, in the middle of
+			// where they were. (Until 0.9.10 it was put in the middle of the box: a finely made flat floor or
+			// table top became small steps, many too steep to lie on, and liquid fell through them.)
+			std::vector<std::uint32_t> one;
+			if (grain > 0) {
+				std::unordered_map<std::uint64_t, std::uint32_t> boxes;
+				std::vector<Vec3>                                sum;
+				std::vector<std::uint32_t>                       count;
+				one.resize(at.size());
+				for (std::size_t k = 0; k < at.size(); ++k) {
+					const Vec3& v = at[k];
+					if (!std::isfinite(v.x + v.y + v.z) || std::abs(v.x) > 1e6f || std::abs(v.y) > 1e6f || std::abs(v.z) > 1e6f) {
+						one[k] = 0xFFFFFFFF;
+						continue;
+					}
+					const auto key = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(v.x / grain))) & 0x1FFFFF) << 42) |
+					                 (static_cast<std::uint64_t>(static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(v.y / grain))) & 0x1FFFFF) << 21) |
+					                 (static_cast<std::uint64_t>(static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(v.z / grain))) & 0x1FFFFF));
+					const auto [it, fresh] = boxes.try_emplace(key, static_cast<std::uint32_t>(sum.size()));
+					if (fresh) {
+						sum.push_back({});
+						count.push_back(0);
+					}
+					sum[it->second] = sum[it->second] + v;
+					++count[it->second];
+					one[k] = it->second;
 				}
-				at[static_cast<std::size_t>(k)] = v;
+				for (std::size_t k = 0; k < at.size(); ++k) {
+					if (one[k] != 0xFFFFFFFF) {
+						at[k] = sum[one[k]] * (1.0f / static_cast<float>(count[one[k]]));
+					}
+				}
 			}
 			a_out.part = false;
 			const float within = a_reach + 3.0f;
@@ -473,7 +502,7 @@ namespace hs::DrawTest
 				if (!std::isfinite(a.x + a.y + a.z + b.x + b.y + b.z + c.x + c.y + c.z)) {
 					continue;
 				}
-				if (grain > 0 && ((a.x == b.x && a.y == b.y && a.z == b.z) || (a.x == c.x && a.y == c.y && a.z == c.z) || (b.x == c.x && b.y == c.y && b.z == c.z))) {
+				if (grain > 0 && (one[i[0]] == one[i[1]] || one[i[0]] == one[i[2]] || one[i[1]] == one[i[2]])) {
 					continue;  // thinned to nothing
 				}
 				const Vec3  middle = (a + b + c) * (1.0f / 3.0f);
@@ -650,7 +679,7 @@ namespace hs::DrawTest
 					auto       scene = std::make_shared<Scene>();
 					for (const auto& read : all) {
 						for (std::size_t k = 0; k + 2 < read->corners.size(); k += 3) {
-							scene->Add(read->corners[k], read->corners[k + 1], read->corners[k + 2], read->owner);
+							scene->Add(read->corners[k], read->corners[k + 1], read->corners[k + 2], read->owner, read->kind >= kBook);
 						}
 					}
 					scene->middle = middle;

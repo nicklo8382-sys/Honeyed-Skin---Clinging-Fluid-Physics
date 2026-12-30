@@ -13,14 +13,14 @@ namespace hs
 		items.clear();
 	}
 
-	void Scene::Add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t owner)
+	void Scene::Add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t owner, bool loose)
 	{
 		Vec3        n = Cross(b - a, c - a);
 		const float l = Length(n);
 		if (!(l > 1e-10f) || !std::isfinite(l)) {
 			return;  // no area
 		}
-		tris.push_back({ a, b, c, n * (1.0f / l), owner });
+		tris.push_back({ a, b, c, n * (1.0f / l), owner, loose });
 	}
 
 	void Scene::Build()
@@ -74,7 +74,7 @@ namespace hs
 		}
 	}
 
-	float Scene::Under(float x, float y, float z, Vec3* normal, float down, std::uint32_t* owner) const
+	float Scene::Under(float x, float y, float z, Vec3* normal, float down, std::uint32_t* owner, bool withLoose, bool* isLoose) const
 	{
 		// (A place that is not a number, or far out of the world, made the walk down below run for minutes:
 		// the freeze of 0.9.9.)
@@ -87,7 +87,7 @@ namespace hs
 			const float         floor = static_cast<float>(cz) * kCell - 0.0005f;
 			Each(cx, cy, cz, [&](std::uint32_t i) {
 				const Tri& t = tris[i];
-				if (t.n.z < kFlat) {
+				if (t.n.z < kFlat || (t.loose && !withLoose)) {
 					return;
 				}
 				// Seen from above: is the place inside the triangle
@@ -106,6 +106,9 @@ namespace hs
 					}
 					if (owner) {
 						*owner = t.owner;
+					}
+					if (isLoose) {
+						*isLoose = t.loose;
 					}
 				}
 			});
@@ -153,6 +156,7 @@ namespace hs
 						hit.along = s;
 						hit.normal = into > 0 ? t.n * -1.0f : t.n;
 						hit.tri = i;
+						hit.loose = t.loose;
 					});
 				}
 			}
@@ -217,6 +221,7 @@ namespace hs
 							hit.at = q;
 							hit.normal = Dot(at - q, t.n) < 0 ? t.n * -1.0f : t.n;
 							hit.tri = i;
+							hit.loose = t.loose;
 							hit.along = std::sqrt(d);
 						}
 					});

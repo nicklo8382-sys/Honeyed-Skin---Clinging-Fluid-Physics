@@ -273,6 +273,7 @@ namespace hs
 		Ground& Ruled(float a_x, float a_y, float a_surface);
 		void    Know(Ground& a_g, float a_x, float a_y, float a_from);
 		float   Lies(float a_x, float a_y, float a_from) const;
+		float   Solid(float a_x, float a_y, float a_from, float a_down = 8.0f) const;
 		void    Survey(Ground& a_g, int a_which);
 		void    HandOver();
 	};

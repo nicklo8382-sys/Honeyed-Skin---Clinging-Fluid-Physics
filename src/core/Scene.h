@@ -23,12 +23,14 @@ namespace hs
 			Vec3          a, b, c;
 			Vec3          n;          // which way it faces
 			std::uint32_t owner = 0;  // the thing it is part of. 0: nothing that can move
+			bool          loose = false;  // part of something that can be picked up: a mug, a loaf, a book. Liquid does not lie on it as a puddle, it sits and runs on it as drops
 		};
 		struct Hit
 		{
 			Vec3          at, normal;  // normal: towards where the asker came from
 			float         along = 1;   // 0..1 of the way
 			std::uint32_t tri = 0xFFFFFFFF;
+			bool          loose = false;
 		};
 
 		Vec3          middle;       // what was read is all there is within reach of here
@@ -37,14 +39,15 @@ namespace hs
 		int           things = 0;   // how many it was read from, for the log
 
 		void        Clear();
-		void        Add(const Vec3& a_a, const Vec3& a_b, const Vec3& a_c, std::uint32_t a_owner);
+		void        Add(const Vec3& a_a, const Vec3& a_b, const Vec3& a_c, std::uint32_t a_owner, bool a_loose = false);
 		void        Build();  // after the last Add
 		std::size_t Count() const { return tris.size(); }
 		const std::vector<Tri>& Tris() const { return tris; }
 		bool        Covers(const Vec3& a_at) const { return reach > 0 && Length(a_at - middle) < reach; }
 
 		// The highest face liquid can lie on at or under this height, straight down. kNone: none within a_down m.
-		float Under(float a_x, float a_y, float a_z, Vec3* a_normal = nullptr, float a_down = 8.0f, std::uint32_t* a_owner = nullptr) const;
+		// a_withLoose false: loose things are not there (what a puddle lies on). a_isLoose: whether it is one.
+		float Under(float a_x, float a_y, float a_z, Vec3* a_normal = nullptr, float a_down = 8.0f, std::uint32_t* a_owner = nullptr, bool a_withLoose = true, bool* a_isLoose = nullptr) const;
 		// The first face the way from one place to another goes through. a_floors: also the faces liquid
 		// can lie on, met from above (without: only walls, sides and what is met from underneath).
 		// a_backs: also faces met from behind (without: something that is inside a thing gets out of it).

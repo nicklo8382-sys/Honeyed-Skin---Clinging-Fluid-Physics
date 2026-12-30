@@ -22,6 +22,11 @@ namespace hs
 			Vec3                    at, normal;
 			float                   volume = 0;  // m3
 			float                   still = 0;   // s it has not moved
+			float                   wait = 0;    // s it stays where it is before it goes on: drops on a wall go in stops and starts
+			float                   hop = 0;     // m it has gone since it last stopped
+			float                   age = 0;     // s, of one that has come to rest
+			bool                    rests = false;  // too little left to run on: a bead that stays and dries
+			bool                    loose = false;  // it is on something that can be picked up
 			std::array<Vec3, kTail> tail, tailNormal;  // where it has been: the newest first
 			int                     count = 0;
 		};
@@ -37,6 +42,7 @@ namespace hs
 		{
 			Vec3  a, b, normal;
 			float half = 0, age = 0;
+			bool  bead = true;  // drawn: a streak breaks up into beads, with gaps
 		};
 		static constexpr std::size_t kMarks = 1400;
 		std::vector<Mark> marks;

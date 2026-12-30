@@ -354,7 +354,7 @@ namespace hs
 		if (!usePuddles) {
 			return ground.Deep(at.x, at.y);
 		}
-		const float on = scene->Under(at.x, at.y, at.z + 0.05f);
+		const float on = Solid(at.x, at.y, at.z + 0.05f);
 		return (std::abs(ground.Own(at.x, at.y) - on) < 0.03f ? ground.Deep(at.x, at.y) : 0.0f) + (std::abs(upper.Own(at.x, at.y) - on) < 0.03f ? upper.Deep(at.x, at.y) : 0.0f);
 	}
 
@@ -362,8 +362,12 @@ namespace hs
 	// within two metres (what is less than 12 cm under it is the same thing: a rug on a floor).
 	Ground& StrandTest::Ruled(float x, float y, float surface)
 	{
-		return scene->Under(x, y, surface - 0.12f, nullptr, 2.0f) > 0.5f * Scene::kNone ? upper : ground;
+		return Solid(x, y, surface - 0.12f, 2.0f) > 0.5f * Scene::kNone ? upper : ground;
 	}
+
+	// What a puddle can lie on there: the highest face at or under a height that is not part of something
+	// loose (liquid on a mug, a loaf or a book is drops on it, and the puddle goes under and round it).
+	float StrandTest::Solid(float x, float y, float from, float down) const { return scene->Under(x, y, from, nullptr, down, nullptr, false); }
 
 	// What a cell lies on, asked from a height. The middle of the cell over a gap that is narrower than
 	// the cell (between two planks of a table) is part of the surface around it: a centimetre and a
@@ -372,10 +376,10 @@ namespace hs
 	{
 		// The highest of the middle and four places beside it: a groove between planks, or a seam, that is
 		// narrower than the cell does not make a hole or a step in the puddle.
-		float h = scene->Under(x, y, from);
+		float h = Solid(x, y, from);
 		for (int k = 0; k < 4; ++k) {
 			const float o = 0.015f;
-			h = (std::max)(h, scene->Under(x + (k == 0 ? o : k == 1 ? -o : 0.0f), y + (k == 2 ? o : k == 3 ? -o : 0.0f), from));
+			h = (std::max)(h, Solid(x + (k == 0 ? o : k == 1 ? -o : 0.0f), y + (k == 2 ? o : k == 3 ? -o : 0.0f), from));
 		}
 		return h;
 	}
@@ -395,7 +399,7 @@ namespace hs
 		std::uint8_t sides = 0;
 		for (int side = 0; side < 2; ++side) {
 			const float nx = mx + (side == 0 ? c : 0.0f), ny = my + (side == 1 ? c : 0.0f);
-			const float h2 = scene->Under(nx, ny, h + 0.07f);
+			const float h2 = Solid(nx, ny, h + 0.07f);
 			if (h2 <= 0.5f * Scene::kNone || h2 < h - 0.07f) {
 				continue;  // a drop: an edge, not a wall
 			}
@@ -416,7 +420,7 @@ namespace hs
 			ground.Land(at.x, at.y, volume);
 			return;
 		}
-		const float on = scene->Under(at.x, at.y, at.z + 0.05f);
+		const float on = Solid(at.x, at.y, at.z + 0.05f);
 		if (on <= 0.5f * Scene::kNone) {
 			++shapes.none;
 			ground.Land(at.x, at.y, volume);  // nothing among the shapes: it waits for one of the game's rays to find what is there
@@ -496,7 +500,7 @@ namespace hs
 			if (high - low > 0.1f && low > 0.5f * Scene::kNone) {
 				for (int k = 0; k < 4; ++k) {
 					const float t = 0.5f * (from + to);
-					const float found = scene->Under(w.x + step.x * t, w.y + step.y * t, high + 0.05f);
+					const float found = Solid(w.x + step.x * t, w.y + step.y * t, high + 0.05f);
 					const bool  up = found > 0.5f * Scene::kNone && std::abs(found - high) < std::abs(found - low);
 					(up == (a > b) ? from : to) = t;
 				}
@@ -1428,9 +1432,11 @@ namespace hs
 						}
 						++loose;
 						float on = ground.At(t.pos[k].x, t.pos[k].y, t.pos[k].z);
+						float shaped = Scene::kNone;
+						bool  onLoose = false;  // it comes down on something that can be picked up
 						if (useHeights) {
 							const float from = (k < before.size() ? (std::max)(before[k].z, t.pos[k].z) : t.pos[k].z) + 0.02f;
-							const float shaped = scene->Under(t.pos[k].x, t.pos[k].y, from);
+							shaped = scene->Under(t.pos[k].x, t.pos[k].y, from, nullptr, 8.0f, nullptr, true, &onLoose);
 							on = shaped > 0.5f * Scene::kNone ? shaped : (std::min)(on, from);  // nothing among the shapes: what the rays have found, if anything
 						}
 						on += 0.6f * t.PointRadius(k);
@@ -1478,7 +1484,11 @@ namespace hs
 									t.pos[k].y += way.y * creep * h;
 								}
 							}
-							lies = true;
+							if (onLoose && useFaces) {
+								++stopped;  // on a mug, a loaf, a book: it does not go into a puddle there, it becomes drops on it
+							} else {
+								lies = true;
+							}
 						}
 					}
 					t.lain += lies ? h : 0.0f;
@@ -1490,7 +1500,7 @@ namespace hs
 						int against = 0;
 						for (std::size_t k = 0; k < t.pos.size(); ++k) {
 							Scene::Hit hit;
-							against += scene->Beside(t.pos[k], 0.6f * t.PointRadius(k) + 0.006f, hit) && std::abs(hit.normal.z) < Scene::kFlat;
+							against += scene->Beside(t.pos[k], 0.6f * t.PointRadius(k) + 0.006f, hit) && (std::abs(hit.normal.z) < Scene::kFlat || hit.loose);
 						}
 						t.faced = static_cast<std::size_t>(against) * 3 >= t.pos.size() ? t.faced + dt : (std::max)(1e-4f, t.faced - dt);
 					}
@@ -1532,7 +1542,7 @@ namespace hs
 							continue;
 						}
 						Scene::Hit hit;
-						if (scene->Beside(t.pos[at], 0.6f * t.PointRadius(at) + 0.006f, hit) && std::abs(hit.normal.z) < Scene::kFlat) {
+						if (scene->Beside(t.pos[at], 0.6f * t.PointRadius(at) + 0.006f, hit) && (std::abs(hit.normal.z) < Scene::kFlat || hit.loose)) {
 							r.toFace.push_back({ (t.pos[at] + t.pos[next]) * 0.5f, last ? t.volume.back() : t.volume.front() });
 							last ? t.DropLast() : t.DropFirst();
 						}
