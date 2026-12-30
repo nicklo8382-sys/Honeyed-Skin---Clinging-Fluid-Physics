@@ -461,6 +461,15 @@ namespace hs
 		g.SetWall(mx, my, sides);
 	}
 
+	// Whether a string or drop has gone over the edge of the world: its lower end a metre under his feet
+	// and nothing under that for eight metres. It would fall, or hang and stretch, for as long as it was
+	// kept: lines down into the void.
+	bool StrandTest::Void(const Thread& t, float floor) const
+	{
+		const Vec3& low = t.pos[0].z < t.pos.back().z ? t.pos[0] : t.pos.back();
+		return low.z < floor - 1.0f && std::isfinite(low.x + low.y + low.z) && scene && scene->Under(low.x, low.y, low.z + 0.05f) <= 0.5f * Scene::kNone;
+	}
+
 	bool StrandTest::Rests(const Vec3& at, float radius) const
 	{
 		const float on = Solid(at.x, at.y, at.z + 0.02f, 0.3f);
@@ -1802,7 +1811,9 @@ namespace hs
 			// Stopped against a face for a while: from here on it runs down that face.
 			const bool onFace = useFaces && t.faced > 0.25f && !t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && std::isfinite(t.pos[0].x + t.pos.back().z);
 			const bool gone = onFace || !std::isfinite(t.pos[0].x + t.pos.back().z) || (t.sunk && !t.held[0] && !t.held[1] && !t.feeding) || (!t.held[0] && !t.held[1] && !t.feeding && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // fell where there is nothing
-			                  (!t.Rooted(0) && !t.Rooted(1) && !t.feeding && (std::min)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // one end hangs from the edge of the world, the other falls for ever
+			                  (!t.Rooted(0) && !t.Rooted(1) && (std::min)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // one end hangs from the edge of the world, the other falls for ever
+			                  (useHeights && !t.Rooted(0) && !t.Rooted(1) && t.Touching() == 0 && Void(t, place.floor)) ||  // (also one that is still being fed from the rim it hangs from: those were the lines that went down for ever)
+			                   // over the edge of the world: nothing under it to come down on
 			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 &&
 								  ((!useHeights && (std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y)) || (t.lain > 0 && t.Segments() <= 2 && Sinks(t, set.fluid, crowded))));
 			if (onFace) {

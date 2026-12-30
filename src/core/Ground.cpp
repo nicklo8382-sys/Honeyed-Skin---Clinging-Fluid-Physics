@@ -535,14 +535,27 @@ namespace hs
 				// the thickest still half of what it holds on the flat at thirty. It clings, and creeps.
 				const float steep = (here - there) / kCell, most = std::clamp(0.15f + 0.004f * f.viscosity, 0.15f, 1.2f);
 				const float clings = holds * std::clamp(1.0f - steep / most, 0.0f, 1.0f);
-				const float room = edge ? (narrow ? deep[i] : deep[i] - 0.25f * holds) : there < here - 0.003f ? (std::min)(0.5f * (top - other), deep[i] - clings) : deep[j] > 0 || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds);
+				// A dry spot with liquid on three sides or all four closes up, however little there is: left
+				// alone it stayed, a small hole with corners in the middle of a puddle.
+				bool closes = false;
+				if (!edge && deep[j] <= 0) {
+					const int jx = static_cast<int>(j % wide), jy = static_cast<int>(j / wide);
+					int       round = 0;
+					if (jx >= 1 && jy >= 1 && jx < wide - 1 && jy < wide - 1) {
+						for (const auto q : { j - 1, j + 1, j - wide, j + wide }) {
+							round += deep[q] > 0 && std::abs(Height(q) - there) < 0.02f;
+						}
+					}
+					closes = round >= 3;
+				}
+				const float room = edge ? (narrow ? deep[i] : deep[i] - 0.25f * holds) : there < here - 0.003f ? (std::min)(0.5f * (top - other), deep[i] - clings) : deep[j] > 0 || closes || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds);
 				const float goes = (std::min)(left, (edge ? (std::min)(1.0f, narrow ? 1.0f : 3.0f * quick) : quick) * room);  // over a rim it falls: faster than it creeps along the flat
 				if (goes <= 0) {
 					continue;
 				}
 				left -= goes;
 				moved[i] -= goes;
-				if (edge && spilling) {
+				if (edge && spilling && !Pit(j)) {  // (over the edge of the world nothing gathers at the rim to hang and drip: it is gone, below)
 					// It does not turn up on the floor below: it gathers at the rim and leaves as strands.
 					auto& p = over[static_cast<std::uint32_t>(i) * 4u + (j == i + 1 ? 0u : j + 1 == i ? 1u : j == i + wide ? 2u : 3u)];
 					p.volume += goes * kCell * kCell;
@@ -756,7 +769,7 @@ namespace hs
 				}
 				Spot s;
 				s.at = { (static_cast<float>(fx) * 0.5f + static_cast<float>(firstX) + 0.5f) * kCell, (static_cast<float>(fy) * 0.5f + static_cast<float>(firstY) + 0.5f) * kCell,
-					tall / static_cast<float>(of) + lift + stands(fx, fy) };
+					(std::max)(tall / static_cast<float>(of), Height(beside) - 0.1f) + lift + stands(fx, fy) };  // never far under the wet cell it belongs to
 				// Which way its top faces, for the light on it. Steeper than it is, or millimetres would not show.
 				const float tiltX = (stands(fx + 1, fy) - stands(fx - 1, fy)) / kCell, tiltY = (stands(fx, fy + 1) - stands(fx, fy - 1)) / kCell;
 				s.normal = Vec3{ -3.0f * tiltX, -3.0f * tiltY, 1.0f } * (1.0f / std::sqrt(9.0f * (tiltX * tiltX + tiltY * tiltY) + 1.0f));
@@ -922,7 +935,7 @@ namespace hs
 				return (std::min)(between(a_fx, a_fy, [&](int x, int y) { return inside(x, y) && onLevel(x, y, level, kSame) ? deep[Cell(x, y)] : 0.0f; }), 0.03f);
 			};
 			Spot s;
-			s.at = { (px + static_cast<float>(firstX) + 0.5f) * kCell, (py + static_cast<float>(firstY) + 0.5f) * kCell, tall / static_cast<float>(of) + lift + standsOn(fx, fy) };
+			s.at = { (px + static_cast<float>(firstX) + 0.5f) * kCell, (py + static_cast<float>(firstY) + 0.5f) * kCell, std::clamp(of > 0 ? tall / static_cast<float>(of) : level, level - 0.1f, level + 0.1f) + lift + standsOn(fx, fy) };  // never far from the level it is drawn for, and never from no cell at all (0 / 0: a corner nowhere, and a band of puddle from the edge of the world down out of sight)
 			const float tiltX = (standsOn(fx + 1, fy) - standsOn(fx - 1, fy)) / kCell, tiltY = (standsOn(fx, fy + 1) - standsOn(fx, fy - 1)) / kCell;
 			s.normal = Vec3{ -3.0f * tiltX, -3.0f * tiltY, 1.0f } * (1.0f / std::sqrt(9.0f * (tiltX * tiltX + tiltY * tiltY) + 1.0f));
 			s.deep = 0.001f * std::clamp(2.0f * between(fx, fy, [&](int x, int y) { return inside(x, y) ? showsOn(x, y, level) : 0.0f; }), 0.0f, 1.0f);

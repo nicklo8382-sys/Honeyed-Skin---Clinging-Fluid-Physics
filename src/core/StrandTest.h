@@ -281,6 +281,7 @@ namespace hs
 		std::size_t   recheck[2] = {}, surveyTurn[2] = {}, handTurn = 0;
 		float   Floor(const Vec3& a_at) const;  // what a point there comes down on
 		float   Depth(const Vec3& a_at) const;  // m of liquid lying there
+		bool    Void(const Thread& a_t, float a_floor) const;
 		void    Put(const Vec3& a_at, float a_volume, int a_who = 0);  // liquid that has come down
 		bool    Rests(const Vec3& a_at, float a_radius) const;  // on something a puddle can lie on
 		Ground& Ruled(float a_x, float a_y, float a_surface);

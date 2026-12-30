@@ -34,7 +34,7 @@ namespace hs
 		// much, some stay small.
 		const float reach = Wide(volume) * (0.5f + 2.2f * Chance(hit.at, 6.0f));
 		for (auto& r : runs) {
-			if (r.ghost > 0 || r.soft != hit.soft || (!r.soft && r.old > 4 * stay)) {
+			if (r.ghost > 0 || r.soft != hit.soft || (!r.soft && r.old > (r.loose ? 2 : 4) * stay)) {
 				continue;  // what is left of one that has gone, or one that has had its time
 			}
 			// A stain takes what comes down anywhere on it: it grows and gets thicker, it is not a second stain.
@@ -121,7 +121,7 @@ namespace hs
 			// None lasts for ever, whatever it does: one that goes round and round in the rim of a basket
 			// comes to rest after a while, like any other.
 			r.life += dt;
-			if ((r.life > 4 * stay || r.old > 4 * stay) && !r.rests && !r.soft) {
+			if ((r.life > 4 * stay || r.old > (r.loose ? 2 : 4) * stay) && !r.rests && !r.soft) {
 				r.rests = true;
 				r.hang = 0;
 			}
@@ -284,7 +284,7 @@ namespace hs
 				}
 				r.tail[0] = r.at;
 				r.tailNormal[0] = r.normal;
-				r.count = (std::min)(r.count + 1, 6);  // what is further back is the streak
+				r.count = (std::min)(r.count + 1, 7);  // what is further back is the streak
 			}
 			r.at = hit.at;
 			r.normal = hit.normal;
@@ -420,10 +420,16 @@ namespace hs
 			for (int k = 0; k < 7; ++k) {
 				three(middle, ring[k], ring[(k + 1) % 7], r.normal);
 			}
-			// The streak behind it: thinner and narrower the further back
+			// The streak behind it: thinner and narrower the further back, to nothing at a set length behind
+			// the drop. By how far back it is, not by which of its places it is: counted by place, the whole
+			// streak changed width and lost its end piece every centimetre and a half, and looked as if it
+			// crept along in jerks.
+			const float   length = 0.075f;
 			std::uint16_t before[3] = { 0, 0, 0 };
 			Vec3          from = r.at;
-			for (int k = 0; k < r.count; ++k) {
+			float         back = 0;
+			bool          start = true;
+			for (int k = 0; k < r.count && back < length; ++k) {
 				const Vec3& n = r.tailNormal[k];
 				Vec3        along = from - r.tail[k];
 				const float l = Length(along);
@@ -433,13 +439,17 @@ namespace hs
 				along = along * (1.0f / l);
 				Vec3        across = Cross(n, along);
 				across = across * (1.0f / (std::max)(1e-6f, Length(across)));
-				const float fade = 1.0f - static_cast<float>(k + 1) / static_cast<float>(r.count + 1);
+				const float step = (std::min)(l, length - back);
+				back += step;
+				const Vec3  here = from - along * step;  // the last piece ends where the length does
+				const float fade = 1.0f - back / length;
 				const float half = w * (0.35f + 0.5f * fade);
-				const std::uint16_t row[3] = { spot(r.tail[k] - across * half, n, 0.0f), spot(r.tail[k], n, deep * 0.5f * fade), spot(r.tail[k] + across * half, n, 0.0f) };
-				if (k == 0) {
+				const std::uint16_t row[3] = { spot(here - across * half, n, 0.0f), spot(here, n, deep * 0.5f * fade), spot(here + across * half, n, 0.0f) };
+				if (start) {
 					before[0] = spot(r.at - across * (0.85f * w), r.normal, 0.0f);
 					before[1] = middle;
 					before[2] = spot(r.at + across * (0.85f * w), r.normal, 0.0f);
+					start = false;
 				}
 				three(before[0], before[1], row[1], n);
 				three(before[0], row[1], row[0], n);
