@@ -17,7 +17,7 @@ namespace hs::Look
 
 		struct Tones
 		{
-			double fresh[3], dry[3];  // blue, green, red
+			double fresh[3], dry[3], stain[3];  // blue, green, red
 		};
 		Tones Of(const Fluid& f)
 		{
@@ -27,6 +27,8 @@ namespace hs::Look
 				const double fresh = std::clamp(f.colour[2 - k], 0.0f, 255.0f), dried = std::clamp(f.dried[2 - k], 0.0f, 255.0f);
 				t.fresh[k] = fresh;
 				t.dry[k] = fresh + (dried - fresh) * much;
+				// In cloth: its own colour if it has one, or what it dries to, darker and duller
+				t.stain[k] = f.stainOwn >= 0.5f ? std::clamp(f.stain[2 - k], 0.0f, 255.0f) : 0.78 * t.dry[k];
 			}
 			return t;
 		}
@@ -67,7 +69,18 @@ namespace hs::Look
 		// thinner and dull.
 		constexpr double sheenTone[3] = { 48, 56, 66 };
 		const Tones      t = Of(f);
-		Fill(out, kLayerWide, [&](double x, double y, double* c) {
+		// The rows from the top: fresh to dry over the first twelve, then one more of dry, then three for what
+		// has soaked into cloth (see BuildSpot): flat and dull, with no sheen, in the stain's colour.
+		Fill(out, kLayerWide, [&](double x, double row, double* c) {
+			const double at = row * (kHigh - 1);
+			if (at > 12.5) {
+				for (int k = 0; k < 3; ++k) {
+					c[k] = t.stain[k];
+				}
+				c[3] = 255 * 0.82 * Soft(x, 0.0, 0.9);
+				return;
+			}
+			const double y = (std::min)(1.0, at / 11.0);
 			const double body = 0.85 * Soft(x, 0.32, 0.62) + 0.15 * Soft(x, 0.6, 0.95);
 			const double sheen = 0.22 * Soft(x, 0.03, 0.2) * (1 - 0.85 * y);
 			const double mark = 0.25 * y * Soft(x, 0.05, 0.3) * (1 - body);
@@ -98,8 +111,10 @@ namespace hs::Look
 		for (int k = 0; k < 3; ++k) {
 			add(f.colour[k]);
 			add(f.dried[k]);
+			add(f.stain[k]);
 		}
 		add(std::clamp(f.changes, 0.0f, 1.0f) * 255.0f);
+		add(f.stainOwn >= 0.5f ? 255.0f : 0.0f);
 		return h;
 	}
 }

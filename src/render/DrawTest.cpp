@@ -371,7 +371,7 @@ namespace hs::DrawTest
 
 		// What kind of thing a shape belongs to, by the reference it hangs on.
 		// Whether a thing is one that takes liquid up, by the name of its model.
-		bool SoftModel(const RE::TESBoundObject* a_base)
+		bool SoftModel(const RE::TESBoundObject* a_base, bool* a_pieces = nullptr)
 		{
 			const auto* model = a_base ? a_base->As<RE::TESModel>() : nullptr;
 			const char* path = model ? model->GetModel() : nullptr;
@@ -389,9 +389,50 @@ namespace hs::DrawTest
 			}
 			// "bed" alone only for furniture: a river bed is no bed.
 			if (a_base->GetFormType() == RE::FormType::Furniture && name.find("bed") != std::string::npos) {
+				if (a_pieces) {
+					*a_pieces = true;  // a frame with bedding on it: piece by piece
+				}
 				return true;
 			}
 			return false;
+		}
+
+		// A bed is a wooden frame with hay, furs and a pillow on it: which of them one of its shapes is, by
+		// its name and the picture it is drawn with. (Common bed: BedHay01, BedPelt01 and Pillow are the
+		// bedding; CommonBed01, drawn with the dresser's wood, is the frame.) Neither: bedding.
+		bool SoftPiece(RE::NiAVObject* a_shape)
+		{
+			std::string all;
+			int         levels = 0;
+			for (const RE::NiAVObject* up = a_shape; up && levels < 3 && !up->GetUserData(); up = up->parent, ++levels) {
+				all += up->name.c_str() ? up->name.c_str() : "";
+				all += ' ';
+			}
+			if (auto* geom = a_shape->AsGeometry()) {
+				const auto& runtime = geom->GetGeometryRuntimeData();
+				auto*       lit = runtime.shaderProperty ? netimmerse_cast<RE::BSLightingShaderProperty*>(runtime.shaderProperty.get()) : nullptr;
+				auto*       material = lit ? static_cast<RE::BSLightingShaderMaterialBase*>(lit->material) : nullptr;
+				const char* picture = material && material->textureSet ? material->textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
+				if (picture) {
+					std::string path(picture);
+					const auto  slash = path.find_last_of("\\/");
+					all += slash == std::string::npos ? path : path.substr(slash + 1);  // the file's name only: "textures\\furniture\\" says nothing
+				}
+			}
+			for (auto& c : all) {
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			}
+			for (const char* word : { "hay", "straw", "pelt", "fur", "pillow", "blanket", "mattress", "sheet", "cloth", "cushion", "linen", "quilt", "bedding", "wool" }) {
+				if (all.find(word) != std::string::npos) {
+					return true;
+				}
+			}
+			for (const char* word : { "wood", "dresser", "frame", "post", "plank", "board", "log", "metal", "iron", "stone", "stead", "bed0", "bed1" }) {
+				if (all.find(word) != std::string::npos) {
+					return false;
+				}
+			}
+			return true;
 		}
 
 		int KindOf(RE::NiAVObject* a_from, std::uint32_t& a_owner, bool& a_soft)
@@ -413,7 +454,11 @@ namespace hs::DrawTest
 			if (!base) {
 				return kNotRead;
 			}
-			a_soft = SoftModel(base);
+			bool pieces = false;
+			a_soft = SoftModel(base, &pieces);
+			if (a_soft && pieces) {
+				a_soft = SoftPiece(a_from);
+			}
 			switch (base->GetFormType()) {
 			case RE::FormType::Static:
 			case RE::FormType::StaticCollection:
@@ -1715,7 +1760,9 @@ namespace hs::DrawTest
 				// With the shapes read: what was read, as the liquid has it.
 				for (const auto& t : g_scene->Tris()) {
 					Triangle tri{ t.a, t.b, t.c };
-					tri.away = Length((t.a + t.b + t.c) * (1.0f / 3.0f) - here);
+					// By the nearest of its corners and its middle: a wall of a few big triangles stands right beside
+					// him with their middles further off, and was not outlined.
+					tri.away = (std::min)((std::min)(Length(t.a - here), Length(t.b - here)), (std::min)(Length(t.c - here), Length((t.a + t.b + t.c) * (1.0f / 3.0f) - here)));
 					if (tri.away < 3.0f) {
 						triangles.push_back(tri);
 					}

@@ -479,6 +479,14 @@ namespace hs
 		for (std::size_t k = 0; k < n; ++k) {
 			const auto  i = wet[k];
 			const int   cx = static_cast<int>(i % wide), cy = static_cast<int>(i / wide);
+			if (Pit(i)) {
+				// Wet, and found since to be over nothing (it lay where nobody knew the height, and that was
+				// looked up afterwards: at the edge of the world there is none). It is gone. Left there it
+				// was drawn at no height at all: bands from the floor's edge down out of sight.
+				missed += deep[i] * kCell * kCell;
+				deep[i] = 0;
+				continue;
+			}
 			const float here = Height(i), top = here + deep[i];
 			age[i] += dt;
 			if (cx < 1 || cy < 1 || cx >= wide - 1 || cy >= wide - 1) {
@@ -585,7 +593,7 @@ namespace hs
 		// What has gathered at a rim leaves when it is as much as a drop of this liquid, the more of it the
 		// thicker the strand; thick liquid less often. The last little bit goes after a while too.
 		if (!over.empty()) {
-			const float least = (0.03f + 0.12f * f.together) * 1e-6f, apart = std::clamp(0.10f + 0.004f * f.viscosity, 0.10f, 1.2f);
+			const float least = std::clamp(0.6f * DropVolume(f), 0.02e-6f, 0.3e-6f), apart = std::clamp(0.10f + 0.004f * f.viscosity, 0.10f, 1.2f);
 			for (auto it = over.begin(); it != over.end();) {
 				auto& p = it->second;
 				p.wait += dt;
@@ -729,7 +737,10 @@ namespace hs
 		// height: never up the side of anything, and with no edge cut along the cells.
 		const auto height = [&](std::size_t i, std::size_t beside) {
 			const float own = Height(beside);
-			return high[i] > 0.5f * kUnknown && std::abs(high[i] - own) <= kFar ? high[i] : own;
+			// (What is more than 3 cm lower is not the same surface for this: the puddle goes on at its own
+			// height there. A cell that had a beam under a table top for its height pulled the puddle's
+			// corners down through the planks: pieces of puddle hung under the table and left holes in it.)
+			return high[i] > 0.5f * kUnknown && high[i] - own <= kFar && own - high[i] <= 0.03f ? high[i] : own;
 		};
 		// Drawn twice as fine as the cells, with the cover rounded off between them: straight from cell to
 		// cell, a puddle's edge is made of 4 cm pieces and looks like shards from close by. A fine place
@@ -769,7 +780,7 @@ namespace hs
 				}
 				Spot s;
 				s.at = { (static_cast<float>(fx) * 0.5f + static_cast<float>(firstX) + 0.5f) * kCell, (static_cast<float>(fy) * 0.5f + static_cast<float>(firstY) + 0.5f) * kCell,
-					(std::max)(tall / static_cast<float>(of), Height(beside) - 0.1f) + lift + stands(fx, fy) };  // never far under the wet cell it belongs to
+					(std::max)(tall / static_cast<float>(of), Height(beside) - 0.03f) + lift + stands(fx, fy) };  // never far under the wet cell it belongs to
 				// Which way its top faces, for the light on it. Steeper than it is, or millimetres would not show.
 				const float tiltX = (stands(fx + 1, fy) - stands(fx - 1, fy)) / kCell, tiltY = (stands(fx, fy + 1) - stands(fx, fy - 1)) / kCell;
 				s.normal = Vec3{ -3.0f * tiltX, -3.0f * tiltY, 1.0f } * (1.0f / std::sqrt(9.0f * (tiltX * tiltX + tiltY * tiltY) + 1.0f));
@@ -935,7 +946,7 @@ namespace hs
 				return (std::min)(between(a_fx, a_fy, [&](int x, int y) { return inside(x, y) && onLevel(x, y, level, kSame) ? deep[Cell(x, y)] : 0.0f; }), 0.03f);
 			};
 			Spot s;
-			s.at = { (px + static_cast<float>(firstX) + 0.5f) * kCell, (py + static_cast<float>(firstY) + 0.5f) * kCell, std::clamp(of > 0 ? tall / static_cast<float>(of) : level, level - 0.1f, level + 0.1f) + lift + standsOn(fx, fy) };  // never far from the level it is drawn for, and never from no cell at all (0 / 0: a corner nowhere, and a band of puddle from the edge of the world down out of sight)
+			s.at = { (px + static_cast<float>(firstX) + 0.5f) * kCell, (py + static_cast<float>(firstY) + 0.5f) * kCell, std::clamp(of > 0 ? tall / static_cast<float>(of) : level, level - 0.03f, level + 0.1f) + lift + standsOn(fx, fy) };  // never far from the level it is drawn for, and never from no cell at all (0 / 0: a corner nowhere, and a band of puddle from the edge of the world down out of sight)
 			const float tiltX = (standsOn(fx + 1, fy) - standsOn(fx - 1, fy)) / kCell, tiltY = (standsOn(fx, fy + 1) - standsOn(fx, fy - 1)) / kCell;
 			s.normal = Vec3{ -3.0f * tiltX, -3.0f * tiltY, 1.0f } * (1.0f / std::sqrt(9.0f * (tiltX * tiltX + tiltY * tiltY) + 1.0f));
 			s.deep = 0.001f * std::clamp(2.0f * between(fx, fy, [&](int x, int y) { return inside(x, y) ? showsOn(x, y, level) : 0.0f; }), 0.0f, 1.0f);

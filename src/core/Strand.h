@@ -59,6 +59,8 @@ namespace hs
 		float colour[3] = { 236.0f, 230.0f, 214.0f };  // red, green, blue, 0..255: fresh
 		float dried[3] = { 234.0f, 232.0f, 226.0f };   // and when it has dried
 		float changes = 1.0f;          // 0..1: how far it goes from the one to the other as it dries
+		float stainOwn = 0.0f;         // 1: what it leaves in cloth has the colour below. 0: its dried colour, duller
+		float stain[3] = { 150.0f, 140.0f, 120.0f };  // red, green, blue, 0..255: a stain in a bed, a bedroll, a sack
 		float settle = 6.0f;           // s: how long a string lies on the ground before it runs into a puddle
 		float gathers = 0.3f;          // ml: less than this, alone on dry ground, lies there four times as long
 	};
@@ -67,6 +69,10 @@ namespace hs
 	Fluid Warmed(const Fluid& a_f, float a_seconds, float a_thick = 1);
 	// 0 fresh .. 1 dry, as it shows.
 	float Dryness(const Fluid& a_f, float a_age);
+	// How much hangs from an edge before it falls as a drop: by what holds it (surface tension round the
+	// neck it hangs by) against its weight, as in the drop-weight law (Tate; Harkins and Brown), and more
+	// for a liquid that holds together. Thin and weak: small quick drops. Strong and stringy: fat ones.
+	float DropVolume(const Fluid& a_f);
 	// The same for its colour: any liquid that shows drying at all goes the whole way.
 	float DryLook(const Fluid& a_f, float a_age);
 

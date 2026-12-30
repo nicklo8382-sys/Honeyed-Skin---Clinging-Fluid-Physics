@@ -92,6 +92,7 @@ namespace hs
 		// Down a wall a drop goes far slower than a string slides, and in stops and starts.
 		const float slides = 0.35f * 0.5f * 20.0f / (20.0f + f.viscosity);
 		const float thick = f.viscosity / (f.viscosity + 20.0f);
+		const float drop = DropVolume(f), most = (std::max)(1.5e-6f, 40.0f * drop);  // what falls from an edge as one drop, and the most that runs down a face as one
 		for (auto& m : marks) {
 			m.age += dt;
 		}
@@ -165,8 +166,13 @@ namespace hs
 			if (r.hang > 0) {
 				// At the lower edge of a ledge, a shelf, the side of a table: it gathers there a moment, and
 				// falls. Sooner when more has run into it.
-				r.hang -= dt * (r.volume > 0.4e-6f ? 4.0f : 1.0f);
-				if (r.hang <= 0) {
+				// How soon goes by how much hangs there against what this liquid lets hang: a full drop goes
+				// at once, less waits, and too little for a drop stays at the edge as a bead and dries.
+				r.hang -= dt * (r.volume >= drop ? 4.0f : r.volume >= 0.4f * drop ? 1.0f : 0.3f);
+				if (r.hang <= 0 && r.volume < 0.4f * drop) {
+					r.hang = 0;
+					r.rests = true;
+				} else if (r.hang <= 0) {
 					off.push_back({ r.at + r.normal * 0.006f + Vec3{ 0, 0, -0.004f }, {}, r.volume, true });
 					r.volume = 0;
 					++fell;
@@ -188,10 +194,10 @@ namespace hs
 				continue;
 			}
 			// More than a drop can be: the rest of it runs off and falls.
-			if (r.volume > 12e-6f) {
+			if (r.volume > most) {
 				const Vec3 side = Cross(r.normal, Vec3{ 0.3f, 0.9f, 0.3f });
-				off.push_back({ r.at + r.normal * 0.01f + side * (0.02f / (std::max)(1e-4f, Length(side))), {}, r.volume - 8e-6f, true });
-				r.volume = 8e-6f;
+				off.push_back({ r.at + r.normal * 0.01f + side * (0.02f / (std::max)(1e-4f, Length(side))), {}, r.volume - 0.66f * most, true });
+				r.volume = 0.66f * most;
 				++fell;
 			}
 			if (steep < 0.05f) {
@@ -400,7 +406,7 @@ namespace hs
 						three(middle, ring[k], ring[(k + 1) % kTail], r.normal);
 					}
 					for (std::size_t k = first; k < spots.size(); ++k) {
-						spots[k].dry = std::clamp(r.age / stay, 0.0f, 1.0f);
+						spots[k].dry = 2.0f;  // a stain: drawn in the stain's colour (see BuildSpot)
 					}
 				}
 				continue;

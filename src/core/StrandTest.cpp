@@ -489,6 +489,15 @@ namespace hs
 		// What it came down on, as a cell would have it: one place asked straight down goes through every
 		// gap and groove to a beam under the planks, and the cells around were then learned from down there.
 		float on = Lies(at.x, at.y, at.z + 0.05f);
+		// It came down through a gap narrower than a cell (between two planks) and stopped on what is under
+		// the top: a cross beam 6 to 9 cm down. The top is right over it: it lies on that. (On the beam it
+		// stood inside the table, and the cells around it were learned from down there.)
+		if (on > 0.5f * Scene::kNone) {
+			const float over = Lies(at.x, at.y, on + 0.17f);
+			if (over > on + 0.02f && over < on + 0.13f) {
+				on = over;
+			}
+		}
 		// The top of one stone that sticks out of a wall, a knob, the head of a post: too little for a
 		// puddle. It goes on down to the first thing with room for one.
 		// Not level right here, but level a cell away at the same height (beside the foot of a candle stand,
@@ -540,7 +549,7 @@ namespace hs
 		for (int k = 0; k < 25; ++k) {
 			const float x = at.x + static_cast<float>(k % 5 - 2) * Ground::kCell, y = at.y + static_cast<float>(k / 5 - 2) * Ground::kCell;
 			if (!g->Knows(x, y)) {
-				Know(*g, x, y, (std::max)(on + (k == 12 ? 0.02f : 0.07f), at.z + 0.05f));
+				Know(*g, x, y, on + (k == 12 ? 0.02f : 0.07f));
 			}
 		}
 		g->Land(at.x, at.y, volume);
@@ -1809,7 +1818,9 @@ namespace hs
 		std::vector<std::pair<Vec3, float>> loose;
 		std::erase_if(pieces, [&](const Thread& t) {
 			// Stopped against a face for a while: from here on it runs down that face.
-			const bool onFace = useFaces && t.faced > 0.25f && !t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && std::isfinite(t.pos[0].x + t.pos.back().z);
+			// Thick liquid takes to a face at once. Thin liquid slides down it a while first, as a string.
+			const float slidesFor = 0.25f + 1.5f * (20.0f / (20.0f + set.fluid.viscosity)) * (20.0f / (20.0f + set.fluid.viscosity));
+			const bool  onFace = useFaces && t.faced > slidesFor && !t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 && std::isfinite(t.pos[0].x + t.pos.back().z);
 			const bool gone = onFace || !std::isfinite(t.pos[0].x + t.pos.back().z) || (t.sunk && !t.held[0] && !t.held[1] && !t.feeding) || (!t.held[0] && !t.held[1] && !t.feeding && (std::max)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // fell where there is nothing
 			                  (!t.Rooted(0) && !t.Rooted(1) && (std::min)(t.pos[0].z, t.pos.back().z) < place.floor - 8.0f) ||  // one end hangs from the edge of the world, the other falls for ever
 			                  (useHeights && !t.Rooted(0) && !t.Rooted(1) && t.Touching() == 0 && Void(t, place.floor)) ||  // (also one that is still being fed from the rim it hangs from: those were the lines that went down for ever)

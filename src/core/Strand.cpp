@@ -912,3 +912,12 @@ namespace hs
 		return gone;
 	}
 }
+
+namespace hs
+{
+	float DropVolume(const Fluid& f)
+	{
+		const float a = (std::max)(1e-7f, f.surfaceTension / ((std::max)(100.0f, f.density) * 9.81f));  // m2: the capillary length squared
+		return std::clamp(3.8f * a * std::sqrt(a) * (0.6f + 1.2f * std::clamp(f.together, 0.0f, 1.0f)), 0.02e-6f, 0.6e-6f);
+	}
+}
