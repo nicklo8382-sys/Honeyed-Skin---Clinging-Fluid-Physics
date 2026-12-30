@@ -365,6 +365,7 @@ namespace hs::DrawTest
 			int           cells = 0;
 		} g_shapeStats;
 		std::atomic<double> g_sceneMakeMs = 0;
+		std::uint64_t       g_sceneEpoch = 0, g_sceneMakingEpoch = 0;  // goes up when the place everything counts from moves
 
 		// What kind of thing a shape belongs to, by the reference it hangs on.
 		int KindOf(RE::NiAVObject* a_from, std::uint32_t& a_owner)
@@ -545,7 +546,11 @@ namespace hs::DrawTest
 		{
 			// A Scene that was being made is taken when it is done.
 			if (g_sceneMaking.valid() && g_sceneMaking.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-				g_scene = g_sceneMaking.get();
+				auto made = g_sceneMaking.get();
+				if (g_sceneMakingEpoch != g_sceneEpoch) {
+					return;  // it was made of shapes counted from another place: not used
+				}
+				g_scene = std::move(made);
 				++g_shapeStats.made;
 				if (g_shapeStats.made <= 3 || g_shapeStats.made % 50 == 0) {
 					SKSE::log::info("shapes: scene {} made in {:.0f} ms: {} triangles of {} shapes (fixed {}, plants {}, books {}, food {}, clutter {}, arms {})", g_shapeStats.made, g_sceneMakeMs.load(), g_scene ? g_scene->Count() : 0, g_shapeStats.kept,
@@ -667,6 +672,7 @@ namespace hs::DrawTest
 			// A new Scene from all of them, beside the game. One at a time.
 			if (g_shapesChanged && !g_sceneMaking.valid()) {
 				g_shapesChanged = false;
+				g_sceneMakingEpoch = g_sceneEpoch;
 				std::vector<std::shared_ptr<const ShapeRead>> all;
 				all.reserve(g_shapes.size());
 				std::fill(std::begin(g_shapeStats.byKind), std::end(g_shapeStats.byKind), 0);
@@ -1265,6 +1271,29 @@ namespace hs::DrawTest
 			bool      visible = false;
 			bool      done = false;  // worked out already for this frame
 		};
+		// Everything that was read and learned about the world counts from one place and belongs to one
+		// room: the shapes, the scene made of them, the heights of the ground. When the place it counts
+		// from moves, or he is in another room, all of it goes and is read again. (Until 0.9.12 it was
+		// kept: after a walk of 30 m the liquid had the room 30 m to one side, and nothing came down on
+		// anything.)
+		const void* g_lastRoom = nullptr;
+		void        ForgetWorld(const char* a_why)
+		{
+			g_shapes.clear();
+			g_scene.reset();
+			++g_sceneEpoch;
+			g_shapesChanged = false;
+			g_shapeNext = 0;
+			g_look.Unlearn();
+			g_lookLater.clear();
+			g_lookTries.clear();
+			g_test.ground.Unlearn();
+			g_test.upper.Unlearn();
+			g_test.runs.Clear();
+			g_test.scene.reset();
+			SKSE::log::info("shapes: {}; all shapes are read again", a_why);
+		}
+
 		Now Simulate(const Menu::Settings& a_set, float a_dt)
 		{
 			const auto finish = [&] {
@@ -1319,6 +1348,7 @@ namespace hs::DrawTest
 				g_origin = root->world.translate;
 				g_test.pieces.clear();
 				fresh = true;
+				ForgetWorld("he has gone more than 28 m from where the liquid counted from: it counts from here now");
 			}
 			bool other = false;
 			g_inner = a_set.test.kind == TestKind::kMouth || a_set.test.kind == TestKind::kInMouth;  // his tongue is read for these: two of the places are on it
@@ -1333,6 +1363,17 @@ namespace hs::DrawTest
 			}
 			now.visible = true;
 			g_pathRays = a_set.pathRays >= 0.5f;
+			{
+				// Another room: what was learned belongs to the one before.
+				auto*       cell = player->GetParentCell();
+				const void* room = cell && cell->IsInteriorCell() ? static_cast<const void*>(cell) : static_cast<const void*>(player->GetWorldspace());
+				if (room != g_lastRoom) {
+					if (g_lastRoom) {
+						ForgetWorld("he is in another place than before");
+					}
+					g_lastRoom = room;
+				}
+			}
 			ReadScenery(player, now.place, a_set);
 			g_test.scene = g_scene;
 			{

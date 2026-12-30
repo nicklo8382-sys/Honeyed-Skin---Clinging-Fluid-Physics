@@ -362,12 +362,20 @@ namespace hs
 	// within two metres (what is less than 12 cm under it is the same thing: a rug on a floor).
 	Ground& StrandTest::Ruled(float x, float y, float surface)
 	{
-		return Solid(x, y, surface - 0.12f, 2.0f) > 0.5f * Scene::kNone ? upper : ground;
+		// (Five places, as for a cell's height: asked at one place alone, a gap in the floor under a table
+		// made that bit of the table top belong to the lower level.)
+		for (int k = 0; k < 5; ++k) {
+			const float o = 0.02f;
+			if (Solid(x + (k == 1 ? o : k == 2 ? -o : 0.0f), y + (k == 3 ? o : k == 4 ? -o : 0.0f), surface - 0.12f, 2.0f) > 0.5f * Scene::kNone) {
+				return upper;
+			}
+		}
+		return ground;
 	}
 
 	// What a puddle can lie on there: the highest face at or under a height that is not part of something
 	// loose (liquid on a mug, a loaf or a book is drops on it, and the puddle goes under and round it).
-	float StrandTest::Solid(float x, float y, float from, float down) const { return scene->Under(x, y, from, nullptr, down, nullptr, false); }
+	float StrandTest::Solid(float x, float y, float from, float down, float least) const { return scene->Under(x, y, from, nullptr, down, nullptr, false, nullptr, least); }
 
 	// What a cell lies on, asked from a height. The middle of the cell over a gap that is narrower than
 	// the cell (between two planks of a table) is part of the surface around it: a centimetre and a
@@ -376,10 +384,22 @@ namespace hs
 	{
 		// The highest of the middle and four places beside it: a groove between planks, or a seam, that is
 		// narrower than the cell does not make a hole or a step in the puddle.
-		float h = Solid(x, y, from);
-		for (int k = 0; k < 4; ++k) {
+		// The highest of the middle and four places beside it: a seam narrower than the cell does not make
+		// a hole or a step in the puddle. Twice: what liquid can lie on, and anything that faces up at all.
+		float h = Scene::kNone, skin = Scene::kNone;
+		for (int k = 0; k < 5; ++k) {
 			const float o = 0.015f;
-			h = (std::max)(h, Solid(x + (k == 0 ? o : k == 1 ? -o : 0.0f), y + (k == 2 ? o : k == 3 ? -o : 0.0f), from));
+			const float px = x + (k == 1 ? o : k == 2 ? -o : 0.0f), py = y + (k == 3 ? o : k == 4 ? -o : 0.0f);
+			h = (std::max)(h, Solid(px, py, from));
+			skin = (std::max)(skin, Solid(px, py, from, 0.3f, 0.12f));
+		}
+		// Where the top of the thing is the slanted side of a groove between planks, a bevelled plank end
+		// or a dent, what can be lain on is found only further down: a beam under the planks, the floor.
+		// The cell is part of the top all the same. (Such cells had a beam 6 to 9 cm under the top for a
+		// height, and the cells next to them after them: liquid stood inside the table, and the puddle
+		// had angular holes. Found with the room written by Probe = 2.)
+		if (skin > h + 0.03f) {
+			h = skin;
 		}
 		return h;
 	}
@@ -426,7 +446,9 @@ namespace hs
 			ground.Land(at.x, at.y, volume);
 			return;
 		}
-		const float on = Solid(at.x, at.y, at.z + 0.05f);
+		// What it came down on, as a cell would have it: one place asked straight down goes through every
+		// gap and groove to a beam under the planks, and the cells around were then learned from down there.
+		const float on = Lies(at.x, at.y, at.z + 0.05f);
 		if (on <= 0.5f * Scene::kNone) {
 			++shapes.none;
 			if (shapes.nones.size() >= 12) {
@@ -440,6 +462,13 @@ namespace hs
 		Ground*    g = &Ruled(at.x, at.y, on);
 		Ground*    other = g == &ground ? &upper : &ground;
 		const auto fits = [&](const Ground& a) { return !a.Knows(at.x, at.y) || std::abs(a.Own(at.x, at.y) - on) < 0.03f; };
+		if (!fits(*g) && g->Own(at.x, at.y) > 0.5f * Scene::kNone && g->Own(at.x, at.y) < on) {
+			// Right at an edge: the cell's own middle is past it, on what lies lower. It runs off on to that.
+			// (It was given to the other level at the height of the top: bits of a second puddle all round
+			// the rim of a table.)
+			g->Land(at.x, at.y, volume);
+			return;
+		}
 		if (!fits(*g) && fits(*other)) {
 			g = other;
 		}
@@ -450,7 +479,7 @@ namespace hs
 		for (int k = 0; k < 25; ++k) {
 			const float x = at.x + static_cast<float>(k % 5 - 2) * Ground::kCell, y = at.y + static_cast<float>(k / 5 - 2) * Ground::kCell;
 			if (!g->Knows(x, y)) {
-				Know(*g, x, y, on + (k == 12 ? 0.02f : 0.07f));
+				Know(*g, x, y, (std::max)(on + (k == 12 ? 0.02f : 0.07f), at.z + 0.05f));
 			}
 		}
 		g->Land(at.x, at.y, volume);
@@ -499,10 +528,19 @@ namespace hs
 					continue;
 				}
 			}
+			// Asked from the highest of this cell and the ones next to it, so that one low cell (liquid in a
+			// gap between two planks) does not make its neighbours low after it.
+			float ref = own;
+			for (int k = 0; k < 4; ++k) {
+				const float beside = g.Own(x + (k == 0 ? Ground::kCell : k == 1 ? -Ground::kCell : 0.0f), y + (k == 2 ? Ground::kCell : k == 3 ? -Ground::kCell : 0.0f));
+				if (beside > own && beside < own + 0.15f) {
+					ref = (std::max)(ref, beside);
+				}
+			}
 			for (int k = 0; k < 25; ++k) {
 				const float qx = x + static_cast<float>(k % 5 - 2) * Ground::kCell, qy = y + static_cast<float>(k / 5 - 2) * Ground::kCell;
 				if (!g.Knows(qx, qy)) {
-					Know(g, qx, qy, own + 0.07f);
+					Know(g, qx, qy, ref + 0.07f);
 					--learn;
 				}
 			}
@@ -1522,7 +1560,10 @@ namespace hs
 							// faces everywhere, and strings lying there were made into drops over and over: 0.9.11.)
 							against += scene->Beside(t.pos[k], 0.6f * t.PointRadius(k) + 0.006f, hit) && (hit.loose || (std::abs(hit.normal.z) < Scene::kFlat && !Rests(t.pos[k], t.PointRadius(k))));
 						}
-						t.faced = static_cast<std::size_t>(against) * 3 >= t.pos.size() ? t.faced + dt : (std::max)(1e-4f, t.faced - dt);
+						// Thick liquid takes to the face at the first touch; thin slides down it a while first.
+						const float thick = fluid.viscosity / (fluid.viscosity + 20.0f);
+						const float share = 1.0f / 3.0f - thick * (1.0f / 3.0f - 1.0f / 8.0f);
+						t.faced = static_cast<float>(against) >= share * static_cast<float>(t.pos.size()) && against > 0 ? t.faced + dt * (1.0f + 4.0f * thick) : (std::max)(1e-4f, t.faced - dt);
 					}
 				}
 				if (jet && t.feeding && t.Segments() < kLongestFeed) {

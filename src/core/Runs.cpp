@@ -11,6 +11,16 @@ namespace hs
 		Vec3  DownOn(const Vec3& n) { return Vec3{ 0, 0, -1 } + n * n.z; }                          // the way down, along a face
 	}
 
+	namespace
+	{
+		// A number from 0 to 1 that goes with a place, the same every time.
+		float Chance(const Vec3& at, float salt)
+		{
+			const float v = std::sin(at.x * 127.1f + at.y * 311.7f + at.z * 74.7f + salt) * 43758.5453f;
+			return v - std::floor(v);
+		}
+	}
+
 	bool Runs::Add(const Scene& scene, const Vec3& at, float volume)
 	{
 		Scene::Hit hit;
@@ -19,12 +29,15 @@ namespace hs
 			return false;
 		}
 		// Into one that is right there already
-		const float reach = Wide(volume);
+		// How far it reaches for one that is there already differs from place to place: some drops gather
+		// much, some stay small.
+		const float reach = Wide(volume) * (0.5f + 2.2f * Chance(hit.at, 6.0f));
 		for (auto& r : runs) {
-			if (Length(r.at - hit.at) < reach + Wide(r.volume)) {
+			if (Length(r.at - hit.at) < reach + Wide(r.volume) * r.size) {
 				r.volume += volume;
 				r.rests = false;
 				r.age = 0;
+				r.life = 0;
 				++joined;
 				return true;
 			}
@@ -37,6 +50,7 @@ namespace hs
 		r.normal = hit.normal;
 		r.volume = volume;
 		r.loose = hit.loose;
+		r.size = 0.7f + 0.7f * Chance(hit.at, 7.0f);
 		runs.push_back(r);
 		return true;
 	}
@@ -65,16 +79,6 @@ namespace hs
 		return all;
 	}
 
-	namespace
-	{
-		// A number from 0 to 1 that goes with a place, the same every time.
-		float Chance(const Vec3& at, float salt)
-		{
-			const float v = std::sin(at.x * 127.1f + at.y * 311.7f + at.z * 74.7f + salt) * 43758.5453f;
-			return v - std::floor(v);
-		}
-	}
-
 	void Runs::Update(const Scene& scene, const Fluid& f, float dt)
 	{
 		// Down a wall a drop goes far slower than a string slides, and in stops and starts.
@@ -89,6 +93,13 @@ namespace hs
 				continue;
 			}
 			Scene::Hit hit;
+			// None lasts for ever, whatever it does: one that goes round and round in the rim of a basket
+			// comes to rest after a while, like any other.
+			r.life += dt;
+			if (r.life > 4 * stay && !r.rests) {
+				r.rests = true;
+				r.hang = 0;
+			}
 			if (r.rests) {
 				// A bead: it stays, dries, and is gone. If what it sat on is taken away it falls.
 				r.age += dt;
@@ -185,10 +196,9 @@ namespace hs
 			}
 			if (Length(hit.at - r.at) < 0.2f * speed * dt) {
 				r.still += dt;
-				if (r.still > 1.5f) {
-					off.push_back({ r.at + r.normal * 0.006f, {}, r.volume, true });  // caught in a corner: it drips
-					r.volume = 0;
-					++fell;
+				if (r.still > 1.0f) {
+					r.rests = true;  // caught in a corner or a rim: it stays there and dries (it was thrown off as a drop, came
+					                 // down in the same place, and went round like that for ever)
 				}
 				continue;
 			}
@@ -202,8 +212,8 @@ namespace hs
 						marks.erase(marks.begin(), marks.begin() + kMarks / 8);  // the oldest make room
 					}
 					const float w = Wide(r.volume);
-					Mark        m{ r.tail[0], r.at, r.normal, w * (0.25f + 0.45f * Chance(r.at, 1.0f)), 0.0f };
-					m.bead = Chance(r.at, 2.0f) < 0.7f;
+					Mark        m{ r.tail[0], r.at, r.normal, w * r.size * (0.3f + 0.4f * Chance(r.at, 1.0f)), 0.0f };
+					m.bead = Chance(r.at, 2.0f) < 0.88f;
 					marks.push_back(m);
 					r.volume -= (std::min)(0.5f * r.volume, Length(r.at - r.tail[0]) * 1.5f * w * 0.00004f);
 				}
@@ -213,14 +223,13 @@ namespace hs
 				}
 				r.tail[0] = r.at;
 				r.tailNormal[0] = r.normal;
-				r.count = (std::min)(r.count + 1, 3);  // a short tail: what is further back is the streak
+				r.count = (std::min)(r.count + 1, 6);  // what is further back is the streak
 			}
 			r.at = hit.at;
 			r.normal = hit.normal;
 			r.loose = hit.loose;
 			if (r.volume < 0.03e-6f) {
 				r.rests = true;  // too little left to go on
-				r.count = 0;
 			} else if (!track && r.hop > 0.02f + 0.05f * Chance(r.at, 3.0f)) {
 				r.hop = 0;
 				r.wait = 0.1f + (0.3f + 1.2f * thick) * Chance(r.at, 4.0f);
@@ -229,12 +238,13 @@ namespace hs
 		// Two that meet go on as one
 		for (std::size_t i = 0; i < runs.size(); ++i) {
 			for (std::size_t j = i + 1; j < runs.size() && runs[i].volume > 0; ++j) {
-				if (runs[j].volume > 0 && Length(runs[i].at - runs[j].at) < 0.7f * (Wide(runs[i].volume) + Wide(runs[j].volume))) {
+				if (runs[j].volume > 0 && Length(runs[i].at - runs[j].at) < 0.7f * (Wide(runs[i].volume) * runs[i].size + Wide(runs[j].volume) * runs[j].size)) {
 					auto& keep = runs[i].at.z <= runs[j].at.z ? runs[i] : runs[j];
 					auto& go = &keep == &runs[i] ? runs[j] : runs[i];
 					keep.volume += go.volume;
 					keep.rests = false;
 					keep.age = 0;
+					keep.life = (std::min)(keep.life, go.life);
 					go.volume = 0;
 					++joined;
 				}
@@ -278,7 +288,9 @@ namespace hs
 			along = along * (1.0f / l);
 			Vec3 across = Cross(m.normal, along);
 			across = across * (m.half / (std::max)(1e-6f, Length(across)));
-			const float gone = m.age > stay ? 1.0f - (m.age - stay) / stay : 1.0f;
+			// Thinner from the first moment, evenly, to nothing: no sudden end
+			const float left = (std::max)(0.0f, 1.0f - m.age / (2 * stay));
+			const float gone = left * (0.35f + 0.65f * left);
 			const auto  put = [&](const Vec3& at, float deep) {
 				Ground::Spot s;
 				s.at = at + m.normal * (lift * 0.6f);
@@ -290,7 +302,7 @@ namespace hs
 			};
 			// A bead: pointed at both ends, widest in the middle
 			const Vec3          from = m.a + along * (0.1f * l), to = m.b - along * (0.1f * l), mid = (m.a + m.b) * 0.5f;
-			const std::uint16_t q[5] = { put(from, 0.0f), put(mid - across, 0.0f), put(to, 0.0f), put(mid + across, 0.0f), put(mid, 0.0008f) };
+			const std::uint16_t q[5] = { put(from, 0.0f), put(mid - across, 0.0f), put(to, 0.0f), put(mid + across, 0.0f), put(mid, 0.0022f) };
 			for (int k = 0; k < 4; ++k) {
 				three(q[4], q[k], q[(k + 1) % 4], m.normal);
 			}
@@ -300,7 +312,7 @@ namespace hs
 				break;
 			}
 			const std::size_t first = spots.size();
-			const float w = Wide(r.volume), deep = (std::min)(0.6f * w, r.volume / (3.14f * w * w));
+			const float w = Wide(r.volume) * r.size, deep = (std::min)(0.6f * w, r.volume / (3.14f * w * w));
 			// The drop: round, on the face
 			Vec3 side = Cross(r.normal, std::abs(r.normal.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 });
 			side = side * (1.0f / (std::max)(1e-6f, Length(side)));
@@ -346,7 +358,8 @@ namespace hs
 			}
 			if (r.age > 0) {
 				// One that has come to rest dries where it is, and fades
-				const float gone = r.age > stay ? (std::max)(0.0f, 1.0f - (r.age - stay) / stay) : 1.0f;
+				const float left = (std::max)(0.0f, 1.0f - r.age / (2 * stay));
+				const float gone = left * (0.35f + 0.65f * left);
 				for (std::size_t k = first; k < spots.size(); ++k) {
 					spots[k].dry = std::clamp(r.age / stay, 0.0f, 1.0f);
 					spots[k].deep *= gone;

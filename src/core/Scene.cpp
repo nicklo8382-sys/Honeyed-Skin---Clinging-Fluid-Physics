@@ -74,7 +74,7 @@ namespace hs
 		}
 	}
 
-	float Scene::Under(float x, float y, float z, Vec3* normal, float down, std::uint32_t* owner, bool withLoose, bool* isLoose) const
+	float Scene::Under(float x, float y, float z, Vec3* normal, float down, std::uint32_t* owner, bool withLoose, bool* isLoose, float least) const
 	{
 		// (A place that is not a number, or far out of the world, made the walk down below run for minutes:
 		// the freeze of 0.9.9.)
@@ -87,15 +87,20 @@ namespace hs
 			const float         floor = static_cast<float>(cz) * kCell - 0.0005f;
 			Each(cx, cy, cz, [&](std::uint32_t i) {
 				const Tri& t = tris[i];
-				if (t.n.z < kFlat || (t.loose && !withLoose)) {
+				if (t.n.z < least || (t.loose && !withLoose)) {
 					return;
 				}
-				// Seen from above: is the place inside the triangle
-				const float d0 = (t.b.x - t.a.x) * (y - t.a.y) - (t.b.y - t.a.y) * (x - t.a.x);
-				const float d1 = (t.c.x - t.b.x) * (y - t.b.y) - (t.c.y - t.b.y) * (x - t.b.x);
-				const float d2 = (t.a.x - t.c.x) * (y - t.c.y) - (t.a.y - t.c.y) * (x - t.c.x);
-				const float slack = -1e-7f;
-				if (!((d0 >= slack && d1 >= slack && d2 >= slack) || (d0 <= -slack && d1 <= -slack && d2 <= -slack))) {
+				// Seen from above: is the place inside the triangle, or within a tenth of a millimetre of it.
+				// (Without that margin a place right over the edge two triangles share was in neither: rounding.
+				// Cells of a table top with their middle on such an edge had the floor for a height.)
+				const float margin = 1e-4f;
+				if (x < (std::min)({ t.a.x, t.b.x, t.c.x }) - margin || x > (std::max)({ t.a.x, t.b.x, t.c.x }) + margin || y < (std::min)({ t.a.y, t.b.y, t.c.y }) - margin || y > (std::max)({ t.a.y, t.b.y, t.c.y }) + margin) {
+					return;
+				}
+				const float d0 = ((t.b.x - t.a.x) * (y - t.a.y) - (t.b.y - t.a.y) * (x - t.a.x)) / (std::max)(1e-9f, std::hypot(t.b.x - t.a.x, t.b.y - t.a.y));
+				const float d1 = ((t.c.x - t.b.x) * (y - t.b.y) - (t.c.y - t.b.y) * (x - t.b.x)) / (std::max)(1e-9f, std::hypot(t.c.x - t.b.x, t.c.y - t.b.y));
+				const float d2 = ((t.a.x - t.c.x) * (y - t.c.y) - (t.a.y - t.c.y) * (x - t.c.x)) / (std::max)(1e-9f, std::hypot(t.a.x - t.c.x, t.a.y - t.c.y));
+				if (!((d0 >= -margin && d1 >= -margin && d2 >= -margin) || (d0 <= margin && d1 <= margin && d2 <= margin))) {
 					return;
 				}
 				const float h = t.a.z - ((x - t.a.x) * t.n.x + (y - t.a.y) * t.n.y) / t.n.z;

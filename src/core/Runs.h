@@ -25,6 +25,8 @@ namespace hs
 			float                   wait = 0;    // s it stays where it is before it goes on: drops on a wall go in stops and starts
 			float                   hop = 0;     // m it has gone since it last stopped
 			float                   age = 0;     // s, of one that has come to rest
+			float                   size = 1;    // some are wider for what is in them, some narrower
+			float                   life = 0;    // s since liquid last came to it
 			float                   hang = 0;    // s it still hangs at the lower edge of a face before it falls
 			bool                    rests = false;  // too little left to run on: a bead that stays and dries
 			bool                    loose = false;  // it is on something that can be picked up

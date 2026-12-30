@@ -47,7 +47,7 @@ namespace hs
 
 		// The highest face liquid can lie on at or under this height, straight down. kNone: none within a_down m.
 		// a_withLoose false: loose things are not there (what a puddle lies on). a_isLoose: whether it is one.
-		float Under(float a_x, float a_y, float a_z, Vec3* a_normal = nullptr, float a_down = 8.0f, std::uint32_t* a_owner = nullptr, bool a_withLoose = true, bool* a_isLoose = nullptr) const;
+		float Under(float a_x, float a_y, float a_z, Vec3* a_normal = nullptr, float a_down = 8.0f, std::uint32_t* a_owner = nullptr, bool a_withLoose = true, bool* a_isLoose = nullptr, float a_least = kFlat) const;  // a_least: how much a face must point up to count
 		// The first face the way from one place to another goes through. a_floors: also the faces liquid
 		// can lie on, met from above (without: only walls, sides and what is met from underneath).
 		// a_backs: also faces met from behind (without: something that is inside a thing gets out of it).
