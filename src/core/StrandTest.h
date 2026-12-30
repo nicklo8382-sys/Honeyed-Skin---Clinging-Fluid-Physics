@@ -68,6 +68,7 @@ namespace hs
 		float    streamSpeed = 1.5f;  // m/s as it leaves him
 		float    streamWidth = 3.0f;  // mm across as it is drawn in the air. Only a look: how much and how fast are their own
 		float    puddleLift = 0.003f;  // m a puddle is drawn above what it lies on
+		float    dropStay = 30.0f;    // s a drop that has come to rest on a wall or a thing, and the streak behind one, stays before it has dried away
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
@@ -157,7 +158,18 @@ namespace hs
 		Runs   runs;  // what runs down the faces of things
 		struct Shapes
 		{
-			int learned = 0, handed = 0, letGo = 0, toFaces = 0, none = 0;  // cells looked up, moved from the upper level to the lower, let go because what they lay on moved, strings that became runs
+			int learned = 0, handed = 0, letGo = 0, toFaces = 0, none = 0;
+			// The last places liquid came down where the shapes had nothing to lie on: where from him (m), who
+			// asked (1 a string's end, 2 a string that was done, 3 a run, 4 off a rim, 5 a let-go puddle, 6 a
+			// string that could not go on a face), and how far under it the shapes have anything at all, loose
+			// things too (-1: nothing).
+			struct None
+			{
+				Vec3  at;
+				int   who = 0;
+				float under = -1;
+			};
+			std::vector<None> nones;  // cells looked up, moved from the upper level to the lower, let go because what they lay on moved, strings that became runs
 		} shapes;
 		Figure              figure;  // the body, filled in by the caller before each update
 		float               time = 0;
@@ -269,7 +281,8 @@ namespace hs
 		std::size_t   recheck[2] = {}, surveyTurn[2] = {}, handTurn = 0;
 		float   Floor(const Vec3& a_at) const;  // what a point there comes down on
 		float   Depth(const Vec3& a_at) const;  // m of liquid lying there
-		void    Put(const Vec3& a_at, float a_volume);  // liquid that has come down
+		void    Put(const Vec3& a_at, float a_volume, int a_who = 0);  // liquid that has come down
+		bool    Rests(const Vec3& a_at, float a_radius) const;  // on something a puddle can lie on
 		Ground& Ruled(float a_x, float a_y, float a_surface);
 		void    Know(Ground& a_g, float a_x, float a_y, float a_from);
 		float   Lies(float a_x, float a_y, float a_from) const;

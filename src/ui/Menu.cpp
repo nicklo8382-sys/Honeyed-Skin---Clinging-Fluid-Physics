@@ -158,6 +158,7 @@ namespace hs::Menu
 				{ "BurstAway", "Burst and pour: how far in front of him it starts", "%.0f cm", 30.0f, 300.0f, 0, 100.0f, &t.burstAway, Bit(TestKind::kBurst) | Bit(TestKind::kPour) },
 				{ "BurstUp", "Burst and pour: how high above the floor it starts", "%.0f cm", 10.0f, 250.0f, 0, 100.0f, &t.burstUp, Bit(TestKind::kBurst) | Bit(TestKind::kPour) },
 				{ "PuddleLift", "Puddles are drawn this far above what they lie on (higher covers hay and rugs, and floats on a bare floor)", "%.0f mm", 1.0f, 30.0f, 0, 1000.0f, &t.puddleLift, kAll },
+				{ "DropStay", "Drops that have come to rest on walls and things, and their streaks, stay for", "%.0f s", 5.0f, 300.0f, 32, 1.0f, &t.dropStay, kAll },
 				{ "PuddleStay", "Puddles stay wet for (0 = as long as the liquid stays wet on skin)", "%.0f s", 0.0f, 600.0f, 32, 1.0f, &t.puddleStay, kAll },
 				{ "Seep", "Amount inside him", "%.0f ml", 1.0f, 300.0f, 32, 1.0f, &t.seep, kSeeps },
 				{ "SeepOpen", "How open he is (sets how fast it runs out)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.seepOpen, kSeeps },
@@ -183,7 +184,7 @@ namespace hs::Menu
 				{ "LooseArms", "    weapons, arrows and armour: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseArms, kAll },
 				{ "ShapesPlants", "Trees, bushes and plants count: 1 = on, 0 = liquid goes through them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesPlants, kAll },
 				{ "ShapesReach", "How far around him the shapes are read", "%.0f m", 4.0f, 16.0f, 0, 1.0f, &s.shapesReach, kAll },
-				{ "Probe", "Probe: list what the game draws around him in the log and outline it (1 = on; puddles are not drawn meanwhile)", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.probe, kAll },
+				{ "Probe", "Probe: outline what was read around him (1 = on; puddles are not drawn meanwhile). 2 = also write it to HoneyedSkin_scene.bin beside the log, once", "%.0f", 0.0f, 2.0f, 0, 1.0f, &s.probe, kAll },
 				{ "RepeatKey", "Key that starts the test again, as a number (or use the button below; 0 = none)", "%.0f", 0.0f, 254.0f, 0, 1.0f, &s.repeatKey, kAll },
 				{ "PuddleReflection", "Reflection strength of puddles on the ground", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.puddleReflection, kAll },
 			};
@@ -285,7 +286,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.11 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.12 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

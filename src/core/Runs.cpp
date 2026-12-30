@@ -24,6 +24,7 @@ namespace hs
 			if (Length(r.at - hit.at) < reach + Wide(r.volume)) {
 				r.volume += volume;
 				r.rests = false;
+				r.age = 0;
 				++joined;
 				return true;
 			}
@@ -100,6 +101,17 @@ namespace hs
 				}
 				continue;
 			}
+			if (r.hang > 0) {
+				// At the lower edge of a ledge, a shelf, the side of a table: it gathers there a moment, and
+				// falls. Sooner when more has run into it.
+				r.hang -= dt * (r.volume > 0.4e-6f ? 4.0f : 1.0f);
+				if (r.hang <= 0) {
+					off.push_back({ r.at + r.normal * 0.006f + Vec3{ 0, 0, -0.004f }, {}, r.volume, true });
+					r.volume = 0;
+					++fell;
+				}
+				continue;
+			}
 			const Vec3  down = DownOn(r.normal);
 			const float steep = Length(down);
 			if (!r.loose && (r.normal.z >= Scene::kFlat || steep < 0.05f)) {
@@ -122,8 +134,12 @@ namespace hs
 				++fell;
 			}
 			if (steep < 0.05f) {
-				// On the level top of a loaf or a book: it sits there. Is that still under it
-				if (!scene.Beside(r.at + r.normal * 0.006f, 0.02f, hit)) {
+				// On the level top of a loaf or a book, or in the bottom of a bucket: it sits there, dries, and
+				// is gone. Is that still under it
+				r.age += dt;
+				if (r.age > 2 * stay) {
+					r.volume = 0;
+				} else if (!scene.Beside(r.at + r.normal * 0.006f, 0.02f, hit)) {
 					off.push_back({ r.at + r.normal * 0.006f, {}, r.volume, true });
 					r.volume = 0;
 					++fell;
@@ -137,7 +153,17 @@ namespace hs
 				continue;
 			}
 			// The more of it the faster, as a big drop on a window overtakes the small ones.
-			const float speed = slides * steep * std::clamp(std::cbrt(r.volume / 0.3e-6f), 0.35f, 1.6f);
+			float speed = slides * steep * std::clamp(std::cbrt(r.volume / 0.3e-6f), 0.35f, 1.6f);
+			// On a streak that is still wet it goes faster and leaves nothing more, as rain on a window
+			// follows the tracks of the drops before it. The streak is wet again.
+			bool track = false;
+			for (auto& m : marks) {
+				if (m.age < stay && std::abs(m.a.z - r.at.z) < 0.012f && Dot(m.a - r.at, m.a - r.at) < 0.012f * 0.012f) {
+					track = true;
+					m.age = 0;
+				}
+			}
+			speed *= track ? 1.8f : 1.0f;
 			const Vec3  way = down * (1.0f / steep);
 			const Vec3  next = r.at + way * (speed * dt);
 			// Something in its way a little off the face: the floor at the foot, a ledge, a table under a mug.
@@ -153,9 +179,8 @@ namespace hs
 				continue;
 			}
 			if (!scene.Beside(next + r.normal * 0.008f, 0.03f, hit)) {
-				off.push_back({ next + r.normal * 0.006f, way * speed, r.volume, true });  // the face ends: off the edge
-				r.volume = 0;
-				++fell;
+				r.hang = 0.25f + (0.4f + 1.5f * thick) * Chance(r.at, 5.0f);  // the face ends: it hangs at the edge, then falls
+				r.count = 0;
 				continue;
 			}
 			if (Length(hit.at - r.at) < 0.2f * speed * dt) {
@@ -168,10 +193,11 @@ namespace hs
 				continue;
 			}
 			r.still = 0;
+			r.age = 0;
 			r.hop += Length(hit.at - r.at);
 			// A place it has been, every centimetre and a half. It leaves a little of itself there.
 			if (r.count == 0 || Length(r.tail[0] - r.at) > 0.015f) {
-				if (r.count > 0) {
+				if (r.count > 0 && !track) {
 					if (marks.size() >= kMarks) {
 						marks.erase(marks.begin(), marks.begin() + kMarks / 8);  // the oldest make room
 					}
@@ -195,7 +221,7 @@ namespace hs
 			if (r.volume < 0.03e-6f) {
 				r.rests = true;  // too little left to go on
 				r.count = 0;
-			} else if (r.hop > 0.02f + 0.05f * Chance(r.at, 3.0f)) {
+			} else if (!track && r.hop > 0.02f + 0.05f * Chance(r.at, 3.0f)) {
 				r.hop = 0;
 				r.wait = 0.1f + (0.3f + 1.2f * thick) * Chance(r.at, 4.0f);
 			}
@@ -318,8 +344,8 @@ namespace hs
 				before[2] = row[2];
 				from = r.tail[k];
 			}
-			if (r.rests) {
-				// A bead that has come to rest dries where it is, and fades
+			if (r.age > 0) {
+				// One that has come to rest dries where it is, and fades
 				const float gone = r.age > stay ? (std::max)(0.0f, 1.0f - (r.age - stay) / stay) : 1.0f;
 				for (std::size_t k = first; k < spots.size(); ++k) {
 					spots[k].dry = std::clamp(r.age / stay, 0.0f, 1.0f);

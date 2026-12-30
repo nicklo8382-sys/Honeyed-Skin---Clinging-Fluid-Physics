@@ -411,7 +411,13 @@ namespace hs
 		g.SetWall(mx, my, sides);
 	}
 
-	void StrandTest::Put(const Vec3& at, float volume)
+	bool StrandTest::Rests(const Vec3& at, float radius) const
+	{
+		const float on = Solid(at.x, at.y, at.z + 0.02f, 0.3f);
+		return on > 0.5f * Scene::kNone && at.z < on + 1.5f * radius + 0.004f;
+	}
+
+	void StrandTest::Put(const Vec3& at, float volume, int who)
 	{
 		if (!(volume > 0) || !std::isfinite(at.x + at.y + at.z)) {
 			return;
@@ -423,6 +429,11 @@ namespace hs
 		const float on = Solid(at.x, at.y, at.z + 0.05f);
 		if (on <= 0.5f * Scene::kNone) {
 			++shapes.none;
+			if (shapes.nones.size() >= 12) {
+				shapes.nones.erase(shapes.nones.begin());
+			}
+			const float any = scene->Under(at.x, at.y, at.z + 0.05f);
+			shapes.nones.push_back({ at - placeBefore.middle, who, any > 0.5f * Scene::kNone ? at.z - any : -1.0f });
 			ground.Land(at.x, at.y, volume);  // nothing among the shapes: it waits for one of the game's rays to find what is there
 			return;
 		}
@@ -465,7 +476,14 @@ namespace hs
 			}
 			if (recheck[which] > 0) {
 				--recheck[which];
-				if (std::abs(Lies(x, y, own + 0.05f) - own) > 0.015f) {
+				// (Asked from another height the highest of the five places can be another one on rough ground:
+				// it is still there if any of them is within two centimetres of what the cell has.)
+				bool there = false;
+				for (int k = 0; k < 5 && !there; ++k) {
+					const float o = 0.015f;
+					there = std::abs(Solid(x + (k == 1 ? o : k == 2 ? -o : 0.0f), y + (k == 3 ? o : k == 4 ? -o : 0.0f), own + 0.02f) - own) <= 0.02f;
+				}
+				if (!there) {
 					// What it lay on is gone, or stands elsewhere: it comes down on what is under it now.
 					// (Only the dry cells around are forgotten: a wet one nobody knows the height of was never
 					// asked about again.)
@@ -477,7 +495,7 @@ namespace hs
 						}
 					}
 					++shapes.letGo;
-					Put({ x, y, own + 0.02f }, volume);
+					Put({ x, y, own + 0.02f }, volume, 5);
 					continue;
 				}
 			}
@@ -1500,7 +1518,9 @@ namespace hs
 						int against = 0;
 						for (std::size_t k = 0; k < t.pos.size(); ++k) {
 							Scene::Hit hit;
-							against += scene->Beside(t.pos[k], 0.6f * t.PointRadius(k) + 0.006f, hit) && (std::abs(hit.normal.z) < Scene::kFlat || hit.loose);
+							// (Not a point that lies on a floor or a table top: rough stone and hay have steep little
+							// faces everywhere, and strings lying there were made into drops over and over: 0.9.11.)
+							against += scene->Beside(t.pos[k], 0.6f * t.PointRadius(k) + 0.006f, hit) && (hit.loose || (std::abs(hit.normal.z) < Scene::kFlat && !Rests(t.pos[k], t.PointRadius(k))));
 						}
 						t.faced = static_cast<std::size_t>(against) * 3 >= t.pos.size() ? t.faced + dt : (std::max)(1e-4f, t.faced - dt);
 					}
@@ -1542,7 +1562,7 @@ namespace hs
 							continue;
 						}
 						Scene::Hit hit;
-						if (scene->Beside(t.pos[at], 0.6f * t.PointRadius(at) + 0.006f, hit) && (std::abs(hit.normal.z) < Scene::kFlat || hit.loose)) {
+						if (scene->Beside(t.pos[at], 0.6f * t.PointRadius(at) + 0.006f, hit) && (hit.loose || (std::abs(hit.normal.z) < Scene::kFlat && !Rests(t.pos[at], t.PointRadius(at))))) {
 							r.toFace.push_back({ (t.pos[at] + t.pos[next]) * 0.5f, last ? t.volume.back() : t.volume.front() });
 							last ? t.DropLast() : t.DropFirst();
 						}
@@ -1589,11 +1609,11 @@ namespace hs
 		for (auto& r : results) {
 			poured += r.poured;
 			drained += r.drained;
-			Put(r.landed, r.drained);
+			Put(r.landed, r.drained, 1);
 			for (const auto& [at, volume] : r.toFace) {
 				drained += volume;
 				if (!runs.Add(*scene, at, volume)) {
-					Put(at, volume);
+					Put(at, volume, 6);
 				}
 			}
 			run.snaps += r.snaps;
@@ -1695,12 +1715,17 @@ namespace hs
 				++shapes.toFaces;
 				for (std::size_t k = 0; k + 1 < t.pos.size() && k < t.volume.size(); ++k) {
 					const Vec3 at = (t.pos[k] + t.pos[k + 1]) * 0.5f;
-					if (!runs.Add(*scene, at, t.volume[k])) {
-						loose.push_back({ at, t.volume[k] });  // that part of it hung free: it falls
+					if (runs.Add(*scene, at, t.volume[k])) {
+						continue;
+					}
+					if (Rests(at, 0.004f)) {
+						Put(at, t.volume[k], 6);  // that part of it lay on the floor or a table top: into the puddle there
+					} else {
+						loose.push_back({ at, t.volume[k] });  // it hung free: it falls
 					}
 				}
 			} else if (gone && std::isfinite(t.pos[0].x + t.pos[0].y)) {
-				Put(t.pos[0], t.TotalVolume());
+				Put(t.pos[0], t.TotalVolume(), 2);
 			}
 			drained += gone ? t.TotalVolume() : 0;
 			return gone;
@@ -1738,7 +1763,7 @@ namespace hs
 		}
 		// What runs down the faces of things: on to what lies at the foot, or off an edge as a drop.
 		if (scene && useFaces) {
-			runs.stay = (std::max)(15.0f, ground.dryAfter);
+			runs.stay = 0.5f * std::clamp(set.dropStay, 4.0f, 600.0f);  // dry after half of it, gone after all of it
 			runs.Update(*scene, set.fluid, dt);
 		} else if (!runs.runs.empty()) {
 			runs.Release();
@@ -1748,7 +1773,7 @@ namespace hs
 				drained -= o.volume;
 				Add(MakeDrop(o.at, o.way + Vec3{ 0, 0, -0.1f }, o.volume));
 			} else {
-				Put(o.at, o.volume);
+				Put(o.at, o.volume, 3);
 			}
 		}
 		runs.off.clear();
@@ -1757,7 +1782,7 @@ namespace hs
 		// strands it goes straight down on to what lies below.
 		for (const auto& s : ground.spills) {
 			if (pieces.size() >= kMaxPieces / 2 || !(s.volume > 0)) {
-				Put(s.at + s.way * 0.03f, s.volume);
+				Put(s.at + s.way * 0.03f, s.volume, 4);
 				continue;
 			}
 			const float long_ = std::clamp(2.5f * std::cbrt(s.volume), 0.012f, 0.05f);

@@ -14,6 +14,7 @@
 #include "ui/Menu.h"
 
 #include <atomic>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <chrono>
@@ -718,6 +719,9 @@ namespace hs::DrawTest
 			// a_else: the height to take when the place can't be looked at for half a second running: that
 			// of the puddle beside it.
 			const auto look = [&](float a_x, float a_y, float a_top, float a_else = Ground::kUnknown) {
+				if (g_look.Knows(a_x, a_y) && !g_test.ground.Knows(a_x, a_y)) {
+					g_test.ground.Set(a_x, a_y, g_look.Own(a_x, a_y));  // looked at before the shapes were read: liquid waits there for it
+				}
 				if (left > 0 && !g_look.Knows(a_x, a_y)) {
 					if (const auto it = g_lookLater.find(Spot(a_x, a_y)); it != g_lookLater.end() && it->second > g_lookNow) {
 						return;
@@ -1196,9 +1200,13 @@ namespace hs::DrawTest
 				line += std::format(" {} rays along the way of pieces: {} found a floor or a top, {} a face;", g_sweeps, g_sweepFloors, g_sweepWalls);
 				if (g_scene) {
 					const auto& st = g_shapeStats;
-					line += std::format(" SHAPES: {} triangles of {} shapes within {:.0f} m in use (fixed {}, plants {}, books {}, food {}, clutter {}, arms {}; {} could not be read), read in {} passes taking {:.1f} ms in all, worst {:.1f} ms, {} shapes read with {} triangles kept, made into a scene {} times, the last in {:.0f} ms, {} times something had moved or gone; strands {} puddles {} faces {}: {} cells looked up, {} handed from the upper level to the lower, {} let go, {} times liquid came down where no shape was, {} strings became runs, {} runs now ({} joined, {} reached something to lie on, {} dripped off), upper level {:.1f} ml on {} cells;",
+					std::string nones;
+					for (const auto& n : g_test.shapes.nones) {
+						nones += std::format("{:.2f},{:.2f},{:.2f}/{}/{:.2f} ", n.at.x, n.at.y, n.at.z, n.who, n.under);
+					}
+					line += std::format(" SHAPES: {} triangles of {} shapes within {:.0f} m in use (fixed {}, plants {}, books {}, food {}, clutter {}, arms {}; {} could not be read), read in {} passes taking {:.1f} ms in all, worst {:.1f} ms, {} shapes read with {} triangles kept, made into a scene {} times, the last in {:.0f} ms, {} times something had moved or gone; strands {} puddles {} faces {}: {} cells looked up, {} handed from the upper level to the lower, {} let go, {} times liquid came down where no shape was (the last, as metres from him / who asked / how far under it anything is: {}), {} strings became runs, {} runs now ({} joined, {} reached something to lie on, {} dripped off), upper level {:.1f} ml on {} cells;",
 						g_scene->Count(), g_scene->things, g_scene->reach, st.byKind[0], st.byKind[1], st.byKind[2], st.byKind[3], st.byKind[4], st.byKind[5], st.notReadable, st.passes, st.readMs, st.worstMs, st.read, st.readTriangles, st.made, g_sceneMakeMs.load(), g_shapesMoved,
-						a_set.test.realStrands ? "on" : "off", a_set.test.realPuddles ? "on" : "off", a_set.test.realFaces ? "on" : "off", g_test.shapes.learned, g_test.shapes.handed, g_test.shapes.letGo, g_test.shapes.none, g_test.shapes.toFaces, g_test.runs.runs.size(), g_test.runs.joined,
+						a_set.test.realStrands ? "on" : "off", a_set.test.realPuddles ? "on" : "off", a_set.test.realFaces ? "on" : "off", g_test.shapes.learned, g_test.shapes.handed, g_test.shapes.letGo, g_test.shapes.none, nones, g_test.shapes.toFaces, g_test.runs.runs.size(), g_test.runs.joined,
 						g_test.runs.landed, g_test.runs.fell, g_test.upper.Volume() * 1e6f, g_test.upper.Wet());
 				}
 				for (std::size_t k = 0; k < g_rayLayers.size(); ++k) {
@@ -1530,6 +1538,42 @@ namespace hs::DrawTest
 			const float m = static_cast<float>(a_h & 1023) / 1024.0f;
 			const float v = e == 0 ? std::ldexp(m, -14) : std::ldexp(1.0f + m, e - 15);
 			return (a_h & 0x8000) ? -v : v;
+		}
+
+		// Writes what was read to a file beside the log, once each time the probe is set to 2: the shapes
+		// as the liquid has them, where he stands, and the places liquid last came down on nothing. For
+		// trying a room again outside the game.
+		void DumpScene(bool a_on, const TestPlace& a_place)
+		{
+			static bool was = false;
+			const bool  now = a_on && !was;
+			was = a_on;
+			const auto dir = SKSE::log::log_directory();
+			if (!now || !g_scene || !dir) {
+				return;
+			}
+			const auto    path = *dir / "HoneyedSkin_scene.bin";
+			std::ofstream out(path, std::ios::binary | std::ios::trunc);
+			if (!out) {
+				SKSE::log::info("shapes: could not write {}", path.string());
+				return;
+			}
+			const auto put = [&](const void* a_data, std::size_t a_size) { out.write(static_cast<const char*>(a_data), static_cast<std::streamsize>(a_size)); };
+			const std::uint32_t head[4] = { 0x43535348, 2, static_cast<std::uint32_t>(g_scene->Count()), static_cast<std::uint32_t>(g_test.shapes.nones.size()) };
+			put(head, sizeof(head));
+			const float where[7] = { a_place.middle.x, a_place.middle.y, a_place.middle.z, a_place.floor, a_place.forward.x, a_place.forward.y, a_place.forward.z };
+			put(where, sizeof(where));
+			for (const auto& t : g_scene->Tris()) {
+				const float         corners[9] = { t.a.x, t.a.y, t.a.z, t.b.x, t.b.y, t.b.z, t.c.x, t.c.y, t.c.z };
+				const std::uint32_t more[2] = { t.owner, t.loose ? 1u : 0u };
+				put(corners, sizeof(corners));
+				put(more, sizeof(more));
+			}
+			for (const auto& n : g_test.shapes.nones) {
+				const float one[5] = { n.at.x, n.at.y, n.at.z, static_cast<float>(n.who), n.under };
+				put(one, sizeof(one));
+			}
+			SKSE::log::info("shapes: wrote {} triangles and {} places to {}", g_scene->Count(), g_test.shapes.nones.size(), path.string());
 		}
 
 		void ProbeShapes(bool a_on)
@@ -2044,6 +2088,7 @@ namespace hs::DrawTest
 			g_test.film.Show();  // the work beside the game is done, and not yet started again
 			g_test.ground.Show();
 			ProbeShapes(a_set.probe >= 0.5f);
+			DumpScene(a_set.probe >= 1.5f, now.place);
 			Recolour(a_set.test.fluid, context);
 			WriteStreaks(a_set, visible && !ownEyes, context, streakUpload);
 			WriteFilm(a_set, visible && !ownEyes, context, streakUpload);
