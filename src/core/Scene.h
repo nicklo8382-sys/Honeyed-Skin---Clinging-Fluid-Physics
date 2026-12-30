@@ -23,6 +23,7 @@ namespace hs
 			Vec3          a, b, c;
 			Vec3          n;          // which way it faces
 			std::uint32_t owner = 0;  // the thing it is part of. 0: nothing that can move
+			bool          soft = false;   // part of something that takes liquid up: a bed, a bedroll, a pillow, a sack. Liquid makes a stain on it, no puddle
 			bool          loose = false;  // part of something that can be picked up: a mug, a loaf, a book. Liquid does not lie on it as a puddle, it sits and runs on it as drops
 		};
 		struct Hit
@@ -30,7 +31,8 @@ namespace hs
 			Vec3          at, normal;  // normal: towards where the asker came from
 			float         along = 1;   // 0..1 of the way
 			std::uint32_t tri = 0xFFFFFFFF;
-			bool          loose = false;
+			bool          loose = false;  // loose or soft: no puddle lies on it
+			bool          soft = false;
 		};
 
 		Vec3          middle;       // what was read is all there is within reach of here
@@ -39,7 +41,7 @@ namespace hs
 		int           things = 0;   // how many it was read from, for the log
 
 		void        Clear();
-		void        Add(const Vec3& a_a, const Vec3& a_b, const Vec3& a_c, std::uint32_t a_owner, bool a_loose = false);
+		void        Add(const Vec3& a_a, const Vec3& a_b, const Vec3& a_c, std::uint32_t a_owner, bool a_loose = false, bool a_soft = false);
 		void        Build();  // after the last Add
 		std::size_t Count() const { return tris.size(); }
 		const std::vector<Tri>& Tris() const { return tris; }

@@ -182,6 +182,7 @@ namespace hs::Menu
 				{ "LooseFood", "    food, drink and ingredients: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseFood, kAll },
 				{ "LooseClutter", "    cups, plates, tools and other clutter: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseClutter, kAll },
 				{ "LooseArms", "    weapons, arrows and armour: 1 = on, 0 = off", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.looseArms, kAll },
+				{ "ShapesSoft", "Soft things (beds, bedrolls, pillows, furs, sacks) take liquid up as stains: 1 = on, 0 = puddles lie on them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesSoft, kAll },
 				{ "ShapesPlants", "Trees, bushes and plants count: 1 = on, 0 = liquid goes through them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesPlants, kAll },
 				{ "ShapesReach", "How far around him the shapes are read", "%.0f m", 4.0f, 16.0f, 0, 1.0f, &s.shapesReach, kAll },
 				{ "Probe", "Probe: outline what was read around him (1 = on; puddles are not drawn meanwhile). 2 = also write it to HoneyedSkin_scene.bin beside the log, once", "%.0f", 0.0f, 2.0f, 0, 1.0f, &s.probe, kAll },
@@ -286,7 +287,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.13 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.14 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

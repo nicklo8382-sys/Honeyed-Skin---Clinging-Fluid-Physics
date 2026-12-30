@@ -29,6 +29,7 @@ namespace hs::Menu
 		float        shapesFaces = 1.0f;    // liquid against a face runs down it
 		float        shapesLoose = 1.0f;    // loose things count, by kind:
 		float        looseBooks = 1.0f, looseFood = 0.0f, looseClutter = 1.0f, looseArms = 1.0f;
+		float        shapesSoft = 1.0f;     // beds, bedrolls, pillows, sacks take liquid up as stains
 		float        shapesPlants = 1.0f;   // trees, bushes, plants
 		float        shapesReach = 10.0f;   // m around him
 		float        puddleReflection = 0.15f;  // puddles face the sky, so the same strength shows all of it

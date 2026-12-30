@@ -335,6 +335,8 @@ namespace hs::DrawTest
 			float             scale = 1;
 			std::uint32_t     owner = 0;
 			int               kind = 0;
+			bool              soft = false;  // a bed, a bedroll, a pillow, a sack: it takes liquid up
+			bool              softModel = false;  // it is one, whether or not that is switched on
 			bool              part = false;  // only what was near him then: read again when he has gone on
 			Vec3              around;
 			std::uint64_t     seen = 0;
@@ -368,8 +370,33 @@ namespace hs::DrawTest
 		std::uint64_t       g_sceneEpoch = 0, g_sceneMakingEpoch = 0;  // goes up when the place everything counts from moves
 
 		// What kind of thing a shape belongs to, by the reference it hangs on.
-		int KindOf(RE::NiAVObject* a_from, std::uint32_t& a_owner)
+		// Whether a thing is one that takes liquid up, by the name of its model.
+		bool SoftModel(const RE::TESBoundObject* a_base)
 		{
+			const auto* model = a_base ? a_base->As<RE::TESModel>() : nullptr;
+			const char* path = model ? model->GetModel() : nullptr;
+			if (!path) {
+				return false;
+			}
+			std::string name(path);
+			for (auto& c : name) {
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			}
+			for (const char* word : { "bedroll", "pillow", "cushion", "blanket", "mattress", "pelt", "sack", "hammock" }) {
+				if (name.find(word) != std::string::npos) {
+					return true;
+				}
+			}
+			// "bed" alone only for furniture: a river bed is no bed.
+			if (a_base->GetFormType() == RE::FormType::Furniture && name.find("bed") != std::string::npos) {
+				return true;
+			}
+			return false;
+		}
+
+		int KindOf(RE::NiAVObject* a_from, std::uint32_t& a_owner, bool& a_soft)
+		{
+			a_soft = false;
 			RE::TESObjectREFR* ref = nullptr;
 			for (auto* up = a_from; up && !ref; up = up->parent) {
 				ref = up->GetUserData();
@@ -386,6 +413,7 @@ namespace hs::DrawTest
 			if (!base) {
 				return kNotRead;
 			}
+			a_soft = SoftModel(base);
 			switch (base->GetFormType()) {
 			case RE::FormType::Static:
 			case RE::FormType::StaticCollection:
@@ -589,7 +617,7 @@ namespace hs::DrawTest
 				if (it != g_shapes.end()) {
 					const auto& have = *it->second;
 					const auto& w = a_geom->world;
-					bool        same = have.buffer == runtime.rendererData && have.scale == w.scale && (have.at - w.translate).SqrLength() < 0.25f && wanted[have.kind];
+					bool        same = have.buffer == runtime.rendererData && have.scale == w.scale && (have.at - w.translate).SqrLength() < 0.25f && wanted[have.kind] && (!have.softModel || have.soft == (a_set.shapesSoft >= 0.5f));
 					for (int r = 0; r < 3 && same; ++r) {
 						for (int c = 0; c < 3 && same; ++c) {
 							same = std::abs(have.turn.entry[r][c] - w.rotate.entry[r][c]) < 0.002f;
@@ -621,7 +649,10 @@ namespace hs::DrawTest
 					out = name && (std::strstr(name, "HoneyedSkin") || std::strstr(name, "Marker") || std::strstr(name, "ParticleLight") || std::strncmp(name, "FX", 2) == 0);  // FX: mist, cobwebs, beams of light
 				}
 				auto read = std::make_shared<ShapeRead>();
-				read->kind = out ? kNotRead : KindOf(a_geom, read->owner);
+				bool soft = false;
+				read->kind = out ? kNotRead : KindOf(a_geom, read->owner, soft);
+				read->softModel = soft;
+				read->soft = soft && a_set.shapesSoft >= 0.5f;
 				read->seen = g_shapePass;
 				if (read->kind == kNotRead || !wanted[read->kind]) {
 					return;
@@ -686,7 +717,7 @@ namespace hs::DrawTest
 					auto       scene = std::make_shared<Scene>();
 					for (const auto& read : all) {
 						for (std::size_t k = 0; k + 2 < read->corners.size(); k += 3) {
-							scene->Add(read->corners[k], read->corners[k + 1], read->corners[k + 2], read->owner, read->kind >= kBook);
+							scene->Add(read->corners[k], read->corners[k + 1], read->corners[k + 2], read->owner, read->kind >= kBook, read->soft);
 						}
 					}
 					scene->middle = middle;

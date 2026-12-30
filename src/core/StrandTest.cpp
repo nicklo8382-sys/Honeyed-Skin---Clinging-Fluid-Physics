@@ -375,7 +375,17 @@ namespace hs
 
 	// What a puddle can lie on there: the highest face at or under a height that is not part of something
 	// loose (liquid on a mug, a loaf or a book is drops on it, and the puddle goes under and round it).
-	float StrandTest::Solid(float x, float y, float from, float down, float least) const { return scene->Under(x, y, from, nullptr, down, nullptr, false, nullptr, least); }
+	float StrandTest::Solid(float x, float y, float from, float down, float least) const { return scene->Under(x, y, from, nullptr, down, nullptr, !useFaces, nullptr, least); }  // (with the drops on things switched off, puddles lie on loose and soft things as well)
+
+	bool StrandTest::Level(float x, float y, float on) const
+	{
+		int beside = 0;
+		for (int k = 0; k < 4; ++k) {
+			const float o = Ground::kCell;
+			beside += std::abs(Solid(x + (k == 0 ? o : k == 1 ? -o : 0.0f), y + (k == 2 ? o : k == 3 ? -o : 0.0f), on + 0.05f, 0.3f) - on) <= 0.04f;
+		}
+		return beside >= 3;  // three of the four cells beside it: a rail one cell wide, or the corner of something, is too little
+	}
 
 	// What a cell lies on, asked from a height. The middle of the cell over a gap that is narrower than
 	// the cell (between two planks of a table) is part of the surface around it: a centimetre and a
@@ -399,7 +409,27 @@ namespace hs
 		// height, and the cells next to them after them: liquid stood inside the table, and the puddle
 		// had angular holes. Found with the room written by Probe = 2.)
 		if (skin > h + 0.03f) {
-			h = skin;
+			// Only where what can be lain on is right beside it at that height: the slant of one stone in a
+			// wall is not the top of anything. (0.9.13 took it for one: bits of puddle up on the walls.)
+			bool top = false;
+			for (int k = 0; k < 4 && !top; ++k) {
+				const float o = Ground::kCell;
+				top = std::abs(Solid(x + (k == 0 ? o : k == 1 ? -o : 0.0f), y + (k == 2 ? o : k == 3 ? -o : 0.0f), skin + 0.05f, 0.3f) - skin) < 0.04f;
+			}
+			if (top) {
+				h = skin;
+			}
+		}
+		// One cell with nothing in it between two that have the surface (a gap between planks, a knot
+		// hole): bridged, at the lower of the two.
+		if (h < from - 0.12f) {
+			for (int k = 0; k < 2; ++k) {
+				const float o = Ground::kCell;
+				const float one = Solid(x + (k == 0 ? o : 0.0f), y + (k == 1 ? o : 0.0f), from, 0.3f), other = Solid(x - (k == 0 ? o : 0.0f), y - (k == 1 ? o : 0.0f), from, 0.3f);
+				if (one > from - 0.12f && other > from - 0.12f) {
+					h = (std::max)(h, (std::min)(one, other));
+				}
+			}
 		}
 		return h;
 	}
@@ -448,7 +478,12 @@ namespace hs
 		}
 		// What it came down on, as a cell would have it: one place asked straight down goes through every
 		// gap and groove to a beam under the planks, and the cells around were then learned from down there.
-		const float on = Lies(at.x, at.y, at.z + 0.05f);
+		float on = Lies(at.x, at.y, at.z + 0.05f);
+		// The top of one stone that sticks out of a wall, a knob, the head of a post: too little for a
+		// puddle. It goes on down to the first thing with room for one.
+		for (int k = 0; k < 4 && on > 0.5f * Scene::kNone && !Level(at.x, at.y, on); ++k) {
+			on = Lies(at.x, at.y, on - 0.25f);  // not what is right under it inside the same thing (the beams under a table top)
+		}
 		if (on <= 0.5f * Scene::kNone) {
 			++shapes.none;
 			if (shapes.nones.size() >= 12) {

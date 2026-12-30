@@ -286,6 +286,7 @@ namespace hs
 		Ground& Ruled(float a_x, float a_y, float a_surface);
 		void    Know(Ground& a_g, float a_x, float a_y, float a_from);
 		float   Lies(float a_x, float a_y, float a_from) const;
+		bool    Level(float a_x, float a_y, float a_on) const;  // enough of it around for a puddle: not the top of one stone in a wall
 		float   Solid(float a_x, float a_y, float a_from, float a_down = 8.0f, float a_least = Scene::kFlat) const;
 		void    Survey(Ground& a_g, int a_which);
 		void    HandOver();

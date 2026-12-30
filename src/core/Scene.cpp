@@ -13,14 +13,22 @@ namespace hs
 		items.clear();
 	}
 
-	void Scene::Add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t owner, bool loose)
+	void Scene::Add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t owner, bool loose, bool soft)
 	{
 		Vec3        n = Cross(b - a, c - a);
 		const float l = Length(n);
 		if (!(l > 1e-10f) || !std::isfinite(l)) {
 			return;  // no area
 		}
-		tris.push_back({ a, b, c, n * (1.0f / l), owner, loose });
+		Tri t;
+		t.a = a;
+		t.b = b;
+		t.c = c;
+		t.n = n * (1.0f / l);
+		t.owner = owner;
+		t.loose = loose;
+		t.soft = soft;
+		tris.push_back(t);
 	}
 
 	void Scene::Build()
@@ -87,7 +95,7 @@ namespace hs
 			const float         floor = static_cast<float>(cz) * kCell - 0.0005f;
 			Each(cx, cy, cz, [&](std::uint32_t i) {
 				const Tri& t = tris[i];
-				if (t.n.z < least || (t.loose && !withLoose)) {
+				if (t.n.z < least || ((t.loose || t.soft) && !withLoose)) {
 					return;
 				}
 				// Seen from above: is the place inside the triangle, or within a tenth of a millimetre of it.
@@ -113,7 +121,7 @@ namespace hs
 						*owner = t.owner;
 					}
 					if (isLoose) {
-						*isLoose = t.loose;
+						*isLoose = t.loose || t.soft;
 					}
 				}
 			});
@@ -161,7 +169,8 @@ namespace hs
 						hit.along = s;
 						hit.normal = into > 0 ? t.n * -1.0f : t.n;
 						hit.tri = i;
-						hit.loose = t.loose;
+						hit.loose = t.loose || t.soft;
+						hit.soft = t.soft;
 					});
 				}
 			}
@@ -226,7 +235,8 @@ namespace hs
 							hit.at = q;
 							hit.normal = Dot(at - q, t.n) < 0 ? t.n * -1.0f : t.n;
 							hit.tri = i;
-							hit.loose = t.loose;
+							hit.loose = t.loose || t.soft;
+							hit.soft = t.soft;
 							hit.along = std::sqrt(d);
 						}
 					});

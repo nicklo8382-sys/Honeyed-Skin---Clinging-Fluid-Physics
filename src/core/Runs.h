@@ -30,6 +30,9 @@ namespace hs
 			float                   hang = 0;    // s it still hangs at the lower edge of a face before it falls
 			bool                    rests = false;  // too little left to run on: a bead that stays and dries
 			bool                    loose = false;  // it is on something that can be picked up
+			bool                    soft = false;   // it has soaked into something soft: a stain that stays where it is, wide and thin
+			float                   ringFor = -1;   // the volume its outline on the cloth was made for
+			float                   lastHalf = 0;   // half across of the last piece of streak it left
 			std::array<Vec3, kTail> tail, tailNormal;  // where it has been: the newest first
 			int                     count = 0;
 		};
@@ -44,11 +47,13 @@ namespace hs
 		struct Mark
 		{
 			Vec3  a, b, normal;
-			float half = 0, age = 0;
-			bool  bead = true;  // drawn: a streak breaks up into beads, with gaps
+			float half = 0, age = 0;  // half across at b
+			float half0 = 0;          // and at a: the same as the piece before has at its b, so that they are one streak. 0: it starts or stops here
+			bool  loose = false;      // on something that can be picked up: gone when that is
 		};
 		static constexpr std::size_t kMarks = 1400;
 		std::vector<Mark> marks;
+		std::size_t       markTurn = 0;  // which marks on loose things are looked at next
 		float             stay = 30;  // s until a streak is a dried mark; as long again until it is gone
 		std::vector<Run> runs;
 		std::vector<Off> off;
