@@ -300,7 +300,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.31 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.33 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -310,6 +310,7 @@ namespace hs::Menu
 				<< "\n; 1 = drops, strings and puddles stay drawn in first person\nFirstPerson = " << s.firstPerson
 				<< "\n; 1 = in first person the layer and the streaks on his forearms and hands show on his arms\nFirstArms = " << s.firstArms
 				<< "\n; mm: how far off the skin the liquid on his first-person arms is drawn\nFirstLift = " << s.firstLift
+				<< "\n; drops and strings drawn on his first-person arms at once, 10 to 200\nFirstMost = " << s.firstMost
 				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress, 9 runs out of his bottom, 10 of his mouth,\n; 11 starts inside his bottom, 12 inside his mouth, 13 stream from the shaft\nTest = " << static_cast<int>(s.test.kind) << "\n; One of the files in HoneyedSkin\\Liquids. What is set below goes before what is in that file.\nLiquid = " << s.liquid << "\n";
 			for (const auto& all : { LiquidSliders(s), BenchSliders(s) }) {
 				for (const auto& w : all) {
@@ -474,9 +475,14 @@ namespace hs::Menu
 				changed = Checkbox("Show loose drops", &s.showDrops) || changed;
 				changed = Checkbox("Test: the liquid also lands on the person nearest to him (within arm's reach). Children are always left out", &s.partner) || changed;
 			}
-			changed = Checkbox("First person: drops, strings and puddles stay drawn", &s.firstPerson) || changed;
-			changed = Checkbox("First person: the liquid on his forearms and hands shows on his arms", &s.firstArms) || changed;
-			changed = SliderFloat("First person: liquid on his arms drawn this far off the skin", &s.firstLift, 0.0f, 5.0f, "%.1f mm", 0) || changed;
+			static bool firstOpen = false;  // folded away until asked for
+			Checkbox("Show the settings for first person", &firstOpen);
+			if (firstOpen) {
+				changed = Checkbox("Drops, strings and puddles stay drawn", &s.firstPerson) || changed;
+				changed = Checkbox("The liquid on his forearms and hands shows on his arms", &s.firstArms) || changed;
+				changed = SliderFloat("Liquid on his arms drawn this far off the skin", &s.firstLift, 0.0f, 5.0f, "%.1f mm", 0) || changed;
+				changed = SliderFloat("Drops and strings drawn on his arms at once (more than this are left out)", &s.firstMost, 10.0f, 200.0f, "%.0f", 0) || changed;
+			}
 			changed = Show(BenchSliders(s), Bit(s.test.kind)) || changed;
 			if (Button("Start again", { 0, 0 })) {
 				g_restart = true;
@@ -582,6 +588,8 @@ namespace hs::Menu
 				s.inThird = val != 0;
 			} else if (k == "FirstArms") {
 				s.firstArms = val != 0;
+			} else if (k == "FirstMost") {
+				s.firstMost = std::clamp(static_cast<float>(val), 10.0f, 200.0f);
 			} else if (k == "FirstLift") {
 				s.firstLift = std::clamp(static_cast<float>(val), 0.0f, 5.0f);
 			} else if (k == "KeepGoing") {

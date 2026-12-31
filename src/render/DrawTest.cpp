@@ -123,7 +123,7 @@ namespace hs::DrawTest
 		bool                                                    g_armsShown = false;
 		bool ArmTri(int a_tri) { return a_tri >= 0 && static_cast<std::size_t>(a_tri) < g_armTri.size() && g_armTri[static_cast<std::size_t>(a_tri)]; }
 		std::vector<std::int16_t>                               g_armLead;      // for each of those triangles: the bone it hangs on most (-1: not one of them)
-		constexpr std::size_t kArmMost = 40;  // drops and strings drawn on his first-person arms at once
+		std::size_t g_armMost = 80;  // drops and strings drawn on his first-person arms at once (a setting)
 		// The forearm or hand a strand lies on or hangs from: one of its triangles, or -1. Also -1 for one that
 		// lies on or hangs from anything else of him as well (his other side, his body): it is moved as a whole
 		// with the arm, and its other end would miss what it sticks to.
@@ -166,6 +166,8 @@ namespace hs::DrawTest
 		int                                                     g_armRef = -1;        // the bone of his chest both skeletons have, and the arms' own node for it:
 		RE::NiAVObject*                                         g_armRefFp = nullptr; // his arms are worked out as the first-person arms stand to that
 		bool                                                    g_armsPlaced = false; // the liquid is worked out with his arms held as the first-person arms are
+		int                                                     g_armShoulder = -1;   // an upper arm bone both have, to see that the two skeletons fit on each other
+		int                                                     g_armFit = -1;        // they do (1), do not (0), not looked at yet (-1): once for each pair of them
 
 		// Which bones of his body the first-person arms place, and which of its triangles are forearm or hand.
 		void ArmMap(const BodyReader::Ready& a_ready, RE::NiAVObject* a_arms)
@@ -217,6 +219,17 @@ namespace hs::DrawTest
 			}
 			g_armRef = -1;
 			g_armRefFp = nullptr;
+			g_armShoulder = -1;
+			g_armFit = -1;
+			for (std::size_t i = 0; i < nodes.size() && g_armShoulder < 0; ++i) {
+				std::string name(nodes[i] && nodes[i]->name.c_str() ? nodes[i]->name.c_str() : "");
+				for (auto& c : name) {
+					c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				}
+				if (g_armFrom[i] && g_armDirect[i] && name.find("upperarm") != std::string::npos && name.find("twist") == std::string::npos) {
+					g_armShoulder = static_cast<int>(i);
+				}
+			}
 			for (std::size_t i = 0; i < nodes.size() && g_armRef < 0; ++i) {
 				std::string name(nodes[i] && nodes[i]->name.c_str() ? nodes[i]->name.c_str() : "");
 				for (auto& c : name) {
@@ -1317,18 +1330,16 @@ namespace hs::DrawTest
 				// is taken from the arms he sees.
 				ArmMap(a_body, arms);
 				placed = ArmCarry(a_body, carry);
-				for (std::size_t i = 0; placed && i < a_body.nodes.size(); ++i) {
-					if (g_armFrom[i] && g_armDirect[i]) {  // the first of them: the shoulders must still be near each other
-						if ((carry * g_armFrom[i]->world).translate.GetDistance(a_body.nodes[i]->world.translate) > 0.45f * kMetre) {
-							placed = false;
-							static bool said = false;
-							if (!std::exchange(said, true)) {
-								SKSE::log::info("first person: his arms are left where his body holds them (the two skeletons do not fit on each other)");
-							}
-						}
-						break;
-					}
+				// The shoulders must be near each other, or the skeletons do not fit and his arms would be pulled
+				// off him. Looked at once: where the shoulder sits does not change, and looking every frame at
+				// a bone further down (0.9.31 took a hand) switched this off and on as his hidden arms swung.
+				if (placed && g_armFit < 0) {
+					const auto  i = static_cast<std::size_t>((std::max)(0, g_armShoulder));
+					const float apart = g_armShoulder >= 0 ? (carry * g_armFrom[i]->world).translate.GetDistance(a_body.nodes[i]->world.translate) / kMetre : 0.0f;
+					g_armFit = apart <= 0.3f;
+					SKSE::log::info("first person: the first-person shoulder lies {:.0f} cm from his body's: his arms are {}", apart * 100, g_armFit ? "held as the game draws them" : "left where his body holds them (the two skeletons do not fit on each other)");
 				}
+				placed = placed && g_armFit == 1;
 				a_figure.leanOf = g_armLead;
 				a_figure.lean.assign(a_body.nodes.size() * 9, 0.0f);
 				for (std::size_t i = 0; i < a_body.nodes.size(); ++i) {
@@ -2577,7 +2588,8 @@ namespace hs::DrawTest
 				if (on < 0) {
 					continue;
 				}
-				if (jobs.size() >= kArmMost) {
+				g_armMost = static_cast<std::size_t>(std::clamp(a_set.firstMost, 10.0f, 200.0f));
+				if (jobs.size() >= g_armMost) {
 					++g_minute.armOver;
 					break;
 				}
@@ -3020,7 +3032,7 @@ namespace hs::DrawTest
 				a_label, a_s.frames, a_s.paused, a_s.still, a_s.midFrame, a_s.again, a_s.updates);
 			if (a_s.armFrames > 0) {
 				SKSE::log::info("{}: first-person arms drawn {} frames, cost a frame {:.0f} us, up to {} drops and strings on them ({} times more than the {} it draws)",
-					a_label, a_s.armFrames, a_s.armsUs / static_cast<double>(a_s.armFrames), a_s.armMost, a_s.armOver, kArmMost);
+					a_label, a_s.armFrames, a_s.armsUs / static_cast<double>(a_s.armFrames), a_s.armMost, a_s.armOver, g_armMost);
 			}
 		}
 
