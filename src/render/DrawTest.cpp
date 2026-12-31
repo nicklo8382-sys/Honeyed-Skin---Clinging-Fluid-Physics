@@ -1894,6 +1894,14 @@ namespace hs::DrawTest
 				return;
 			}
 			SetSurface(geom, a_set);
+			if (!g_armsOnly) {  // as for the layer: not drawn while the arms' copy is
+				static bool put = false;
+				const bool  away = !a_visible && g_armsShown;
+				if (away != put) {
+					put = away;
+					geom->SetAppCulled(away);
+				}
+			}
 			std::uint32_t used = 0;
 			if (a_visible && a_set.showLayer) {  // the streaks go with the layer
 				const auto& world = geom->world;
@@ -1963,8 +1971,11 @@ namespace hs::DrawTest
 				auto&       before = g_shownFilm[static_cast<std::size_t>(p)];
 				// A piece the layer may not fill is not drawn at all. One it may fill always is, even with
 				// nothing in it: switching it on only shows a frame later. The first always is.
-				const bool hide = p > 0 && p >= film.use && corners == 0;
-				if (p > 0 && geom->GetAppCulled() != hide) {
+				// While the arms' copy is drawn, his body's own is not: the two are copies of one mesh and may
+				// share what is sent to the card, and then the arms' liquid would show where his body is as well.
+				const bool away = !g_armsOnly && !a_visible && g_armsShown;
+				const bool hide = away || (p > 0 && p >= film.use && corners == 0);
+				if ((p > 0 || !g_armsOnly) && geom->GetAppCulled() != hide) {
 					geom->SetAppCulled(hide);
 				}
 				if (corners == 0 && before == 0) {
@@ -2438,6 +2449,10 @@ namespace hs::DrawTest
 			if (!on) {
 				if (std::exchange(g_armsShown, false)) {
 					each([](RE::BSGeometry* a_geom) { a_geom->SetAppCulled(true); });
+					// His body's own copy is written out afresh, whatever the arms' left there.
+					g_shownFilm.fill(Film::kTriangles * 3);
+					g_sentMark.fill(0);
+					g_shownStreaks = StreakKind::streaks;
 				}
 				return;
 			}
