@@ -400,8 +400,22 @@ namespace hs
 			now.wide = std::clamp(now.wide, 0.75f * m.wide, 1.3f * m.wide);
 		}
 		for (std::size_t k = 0; k < StreakKind::across; ++k) {
-			if (k != kCentre && !bodies.Stick(at + across * (now.wide * (static_cast<float>(k) / kCentre - 1)), now.at[k])) {
+			if (k == kCentre) {
+				continue;
+			}
+			const Vec3 want = at + across * (now.wide * (static_cast<float>(k) / kCentre - 1));
+			if (!bodies.Stick(want, now.at[k])) {
 				return leave();
+			}
+			// Where two meshes meet (hand and forearm, foot and calf) their rims overlap or turn inwards, and
+			// the nearest skin to one side of the streak can be a bit of rim that faces another way or lies
+			// lower: the streak would stand up there as a fin or step aside. Such a side stays on the skin
+			// under the middle.
+			Vec3 found, faces;
+			bodies.Where(now.at[k], found, faces);
+			const float turned = Dot(faces, out) / (std::max)(1e-6f, Length(faces) * Length(out));
+			if (turned < 0.6f || std::abs(Dot(found - at, out)) > 0.0015f + 0.35f * now.wide || Length(found - want) > 0.002f + 0.5f * now.wide) {
+				bodies.On(now.Middle().tri, want, now.at[k]);
 			}
 		}
 

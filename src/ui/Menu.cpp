@@ -300,7 +300,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.27 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.29 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -471,7 +471,7 @@ namespace hs::Menu
 				changed = Checkbox("Test: the liquid also lands on the person nearest to him (within arm's reach). Children are always left out", &s.partner) || changed;
 			}
 			changed = Checkbox("First person: drops, strings and puddles stay drawn", &s.firstPerson) || changed;
-			changed = Checkbox("First person: the layer and the streaks on his forearms and hands show on his arms", &s.firstArms) || changed;
+			changed = Checkbox("First person: the liquid on his forearms and hands shows on his arms", &s.firstArms) || changed;
 			changed = SliderFloat("First person: liquid on his arms drawn this far off the skin", &s.firstLift, 0.0f, 5.0f, "%.1f mm", 0) || changed;
 			changed = Show(BenchSliders(s), Bit(s.test.kind)) || changed;
 			if (Button("Start again", { 0, 0 })) {

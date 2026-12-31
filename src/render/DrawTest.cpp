@@ -100,6 +100,7 @@ namespace hs::DrawTest
 		// the first-person arms in place of the body's own.
 		RE::NiPointer<RE::NiNode>                               g_armNode;
 		std::atomic<RE::BSGeometry*>                            g_armStreaks{ nullptr };
+		std::atomic<RE::BSGeometry*>                            g_armTube{ nullptr };  // the strands on them: see g_armVerts
 		std::array<std::atomic<RE::BSGeometry*>, Film::kPieces> g_armFilm{};
 		std::array<std::uint32_t, Film::kPieces>                g_armShownFilm{};
 		std::array<std::uint64_t, Film::kPieces> g_armSentMark{};
@@ -114,6 +115,33 @@ namespace hs::DrawTest
 		bool                                                    g_armsShown = false;
 		bool ArmTri(int a_tri) { return a_tri >= 0 && static_cast<std::size_t>(a_tri) < g_armTri.size() && g_armTri[static_cast<std::size_t>(a_tri)]; }
 		std::vector<std::int16_t>                               g_armLead;      // for each of those triangles: the bone it hangs on most (-1: not one of them)
+		// The forearm or hand a strand lies on or hangs from: one of its triangles, or -1.
+		int ArmAnchor(const Thread& a_t)
+		{
+			for (const auto& touch : a_t.touch) {
+				if (touch.shape >= 0 && ArmTri(touch.shape)) {
+					return touch.shape;
+				}
+			}
+			for (const int e : { 0, 1 }) {
+				if (a_t.Rooted(e) && ArmTri(a_t.root[e].tri)) {
+					return a_t.root[e].tri;
+				}
+			}
+			return -1;
+		}
+		bool IsArmGeom(const RE::BSGeometry* a_geom)
+		{
+			if (a_geom == g_armTube.load(std::memory_order_relaxed) || a_geom == g_armStreaks.load(std::memory_order_relaxed)) {
+				return a_geom != nullptr;
+			}
+			for (const auto& piece : g_armFilm) {
+				if (a_geom && a_geom == piece.load(std::memory_order_relaxed)) {
+					return true;
+				}
+			}
+			return false;
+		}
 		bool                                                    g_armsWant = false;   // first person with his arms shown: the liquid is to be worked out with his arms where those are
 		bool                                                    g_armsPosed = false;  // and it is
 		float                                                   g_armLift = 0;        // m: how far the arms' copy is drawn off the skin
@@ -242,6 +270,11 @@ namespace hs::DrawTest
 		double              g_besideUs = 0;   // what that took
 		RE::NiPoint3        g_origin;         // the strand's own zero, in the world
 		std::uint32_t       g_shownLong = kLong.tubes, g_shownShort = kShort.tubes;  // tubes the graphics card still shows
+		// The same for the strands on his first-person arms. Only when the arms' mesh comes from a file of its
+		// own: copies of one file share what is sent to the graphics card, and his body's copy would draw them too.
+		std::vector<Vertex>          g_armVerts;
+		std::uint32_t                g_armShownLong = kLong.tubes, g_armShownShort = kShort.tubes;
+		TestPlace                    g_armPlace;  // as the strands were last shown
 		// Looking a bone up by name searches his whole skeleton, so each is looked up once a body.
 		std::vector<std::pair<const char*, RE::NiPointer<RE::NiAVObject>>> g_bones;
 		std::shared_ptr<BodyReader::Ready> g_body;
@@ -2428,6 +2461,101 @@ namespace hs::DrawTest
 
 		// See g_armNode. Drawing thread, with g_lock held. a_fresh: the liquid's own work is done for this frame,
 		// so the streaks can be taken from it; if not, those kept from the last such frame are used.
+		// The drops and strings on his forearms and hands, on the arms the game draws: each is moved as a
+		// whole from the skin of his body it lies on or hangs from to where that skin is on those arms.
+		// After Bodies::Late with the arms' bones, on the drawing thread, while no work goes on beside the game.
+		void WriteArmTubes(const Menu::Settings& a_set, REX::W32::ID3D11DeviceContext* a_context)
+		{
+			auto* geom = g_armTube.load();
+			auto* tri = geom ? geom->GetGeometryRuntimeData().rendererData : nullptr;
+			if (!tri || !tri->vertexBuffer || !g_lateBody) {
+				return;
+			}
+			g_armVerts.resize(kVerts);
+			const auto& world = geom->world;
+			const auto  turn = world.rotate.Transpose();
+			const float shrink = 1.0f / world.scale;
+			struct Job
+			{
+				const Thread*   piece;
+				const TubeKind* kind;
+				Vertex*         out;
+				int             tri;
+			};
+			static std::vector<Job> jobs;
+			jobs.clear();
+			std::uint32_t usedLong = 0, usedShort = 0;
+			for (const auto& piece : g_test.pieces) {
+				if (!(piece.Segments() == 2 ? a_set.showDrops : a_set.showStrings)) {
+					continue;
+				}
+				const int on = ArmAnchor(piece);
+				if (on < 0) {
+					continue;
+				}
+				const bool wantsLong = piece.Segments() > 6;
+				if ((wantsLong && usedLong < kLong.tubes) || (usedShort == kShort.tubes && usedLong < kLong.tubes)) {
+					jobs.push_back({ &piece, &kLong, g_armVerts.data() + usedLong * kLong.TubeVerts(), on });
+					++usedLong;
+				} else if (usedShort < kShort.tubes) {
+					jobs.push_back({ &piece, &kShort, g_armVerts.data() + kLong.Verts() + usedShort * kShort.TubeVerts(), on });
+					++usedShort;
+				}
+			}
+			const auto& body = g_lateBody->body;
+			Jobs::Run(static_cast<int>(jobs.size()), [&](int a_index) {
+				static thread_local std::vector<Vec3>  points, press, at;
+				static thread_local std::vector<float> radii, solid;
+				const auto&                            job = jobs[static_cast<std::size_t>(a_index)];
+				const Pose                             then = g_test.Skin().Placed(job.tri);
+				Pose                                   here;
+				if (!Bodies::LatePlaced(body, g_test.figure.rest, job.tri, here)) {
+					HideTube(*job.kind, job.out);
+					return;
+				}
+				points.clear();
+				g_test.Shown(*job.piece, g_armPlace, at, press);
+				for (const auto& p : at) {
+					const auto l = turn * (ToWorld(here.ToWorld(then.ToLocal(p))) - world.translate) * shrink;
+					points.push_back({ l.x, l.y, l.z });
+				}
+				for (auto& p : press) {
+					const Vec3 d = here.ToWorld(then.ToLocal(then.a + p)) - here.a;
+					const auto n = turn * RE::NiPoint3{ d.x, d.y, d.z };
+					p = { n.x, n.y, n.z };
+				}
+				PointRadii(*job.piece, radii);
+				solid.clear();
+				for (float& r : radii) {
+					solid.push_back(r / kSolid);
+					r = (std::max)(r * kMetre, 0.02f) * shrink;
+				}
+				BuildTube(*job.kind, job.out, points, radii, press, solid, DryLook(a_set.test.fluid, job.piece->warm));
+			});
+			const auto sendLong = (std::max)(usedLong, g_armShownLong), sendShort = (std::max)(usedShort, g_armShownShort);  // also clears tubes no longer used
+			for (auto n = usedLong; n < sendLong; ++n) {
+				HideTube(kLong, g_armVerts.data() + n * kLong.TubeVerts());
+			}
+			for (auto n = usedShort; n < sendShort; ++n) {
+				HideTube(kShort, g_armVerts.data() + kLong.Verts() + n * kShort.TubeVerts());
+			}
+			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
+				if (a_count > 0) {
+					constexpr auto            size = static_cast<std::uint32_t>(sizeof(Vertex));
+					const REX::W32::D3D11_BOX box{ a_first * size, 0, 0, (a_first + a_count) * size, 1, 1 };
+					a_context->UpdateSubresource(reinterpret_cast<REX::W32::ID3D11Resource*>(tri->vertexBuffer), 0, &box, g_armVerts.data() + a_first, 0, 0);
+				}
+			};
+			send(0, sendLong * kLong.TubeVerts());
+			send(kLong.Verts(), sendShort * kShort.TubeVerts());
+			g_armShownLong = usedLong;
+			g_armShownShort = usedShort;
+			const bool none = usedLong + usedShort == 0;
+			if (geom->GetAppCulled() != none) {
+				geom->SetAppCulled(none);
+			}
+		}
+
 		void DrawArms(const Menu::Settings& a_set, REX::W32::ID3D11DeviceContext* a_context, bool a_fresh, bool a_on)
 		{
 			auto* streaks = g_armStreaks.load();
@@ -2449,6 +2577,9 @@ namespace hs::DrawTest
 			if (!on) {
 				if (std::exchange(g_armsShown, false)) {
 					each([](RE::BSGeometry* a_geom) { a_geom->SetAppCulled(true); });
+					if (auto* tube = g_armTube.load()) {
+						tube->SetAppCulled(true);
+					}
 					// His body's own copy is written out afresh, whatever the arms' left there.
 					g_shownFilm.fill(Film::kTriangles * 3);
 					g_sentMark.fill(0);
@@ -2507,6 +2638,9 @@ namespace hs::DrawTest
 			WriteFilm(a_set, true, a_context, upload, true);
 			g_armsOnly = false;
 			swap();
+			if (a_fresh) {  // on a late frame they stay as they are: they hang on the arms and go along
+				WriteArmTubes(a_set, a_context);
+			}
 		}
 
 		void DrawAgain(const Menu::Settings& a_set)
@@ -2744,6 +2878,7 @@ namespace hs::DrawTest
 			WriteFilm(a_set, visible && !ownEyes, context, streakUpload);
 			WritePuddles(a_set, visible, context, streakUpload);
 			g_lateBody = visible && UsesBody(a_set.test.kind) && g_body && g_test.figure.body == &g_body->body ? g_body : nullptr;
+			g_armPlace = now.place;
 			DrawArms(a_set, context, true, ownEyes && camera_ && camera_->IsInFirstPerson());
 			const auto t2 = Clock::now();
 			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
@@ -3075,7 +3210,7 @@ namespace hs::DrawTest
 		{
 			static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* a_this, RE::BSGeometry* a_geometry, std::uint32_t a_arg2, RE::BSShaderAccumulator* a_accumulator)
 			{
-				if (a_geometry && (a_geometry == g_geom.load(std::memory_order_relaxed) || a_geometry == g_streaks.load(std::memory_order_relaxed) || IsLayer(a_geometry)) && a_this->effectData) {
+				if (a_geometry && (a_geometry == g_geom.load(std::memory_order_relaxed) || a_geometry == g_streaks.load(std::memory_order_relaxed) || IsLayer(a_geometry) || IsArmGeom(a_geometry)) && a_this->effectData) {
 					a_this->SetEffectShaderData(RE::BSTSmartPointer<RE::BSEffectShaderData>{});
 					static std::atomic<std::uint32_t> count{ 0 };
 					if (++count <= 3) {
@@ -3102,6 +3237,7 @@ namespace hs::DrawTest
 				const std::scoped_lock lock(g_lock);
 				Jobs::Wait();
 				g_armStreaks = nullptr;
+				g_armTube = nullptr;
 				for (auto& piece : g_armFilm) {
 					piece = nullptr;
 				}
@@ -3119,7 +3255,12 @@ namespace hs::DrawTest
 			failedOn = arms;
 			RE::NiPointer<RE::NiNode>               model;
 			const RE::BSModelDB::DBTraits::ArgsType args{};
-			if (RE::BSModelDB::Demand("HoneyedSkin\\TestTube.nif", model, args) != RE::BSResource::ErrorCode::kNone || !model) {
+			// A file of their own, the same mesh under another name: see g_armTube.
+			bool own = RE::BSModelDB::Demand("HoneyedSkin\\TestTubeArms.nif", model, args) == RE::BSResource::ErrorCode::kNone && model;
+			if (!own) {
+				own = RE::BSModelDB::Demand("meshes\\HoneyedSkin\\TestTubeArms.nif", model, args) == RE::BSResource::ErrorCode::kNone && model;
+			}
+			if (!own && (RE::BSModelDB::Demand("HoneyedSkin\\TestTube.nif", model, args) != RE::BSResource::ErrorCode::kNone || !model)) {
 				RE::BSModelDB::Demand("meshes\\HoneyedSkin\\TestTube.nif", model, args);
 			}
 			auto*      copy = model ? model->Clone() : nullptr;
@@ -3169,9 +3310,13 @@ namespace hs::DrawTest
 					g_armFilm[static_cast<std::size_t>(p)] = shapes[static_cast<std::size_t>(p) + 2];
 				}
 				g_armStreaks = shapes[1];
+				g_armTube = own && CheckMesh(shapes[0], kVerts) ? shapes[0] : nullptr;
+				g_armShownLong = kLong.tubes;
+				g_armShownShort = kShort.tubes;
 			}
 			failedOn = nullptr;
-			SKSE::log::info("first person: a copy of the liquid's mesh hangs on his first-person arms ({} pieces for the layer)", layers - 1);
+			SKSE::log::info("first person: a copy of the liquid's mesh hangs on his first-person arms ({} pieces for the layer; drops and strings on them {})", layers - 1,
+				g_armTube.load() ? "are shown" : own ? "are not shown (the mesh for them can't be used)" : "are not shown (meshes\\HoneyedSkin\\TestTubeArms.nif is missing)");
 		}
 
 		void TryAttach(const char* a_from)
