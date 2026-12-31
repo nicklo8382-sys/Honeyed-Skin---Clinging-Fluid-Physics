@@ -308,6 +308,7 @@ namespace hs::Menu
 				<< "\n; 1 = test: the liquid also lands on the person nearest to him. Children are always left out\nPartner = " << s.partner
 				<< "\n; 1 = drops, strings and puddles stay drawn in first person\nFirstPerson = " << s.firstPerson
 				<< "\n; 1 = in first person the layer and the streaks on his forearms and hands show on his arms\nFirstArms = " << s.firstArms
+				<< "\n; mm: how far off the skin the liquid on his first-person arms is drawn\nFirstLift = " << s.firstLift
 				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress, 9 runs out of his bottom, 10 of his mouth,\n; 11 starts inside his bottom, 12 inside his mouth, 13 stream from the shaft\nTest = " << static_cast<int>(s.test.kind) << "\n; One of the files in HoneyedSkin\\Liquids. What is set below goes before what is in that file.\nLiquid = " << s.liquid << "\n";
 			for (const auto& all : { LiquidSliders(s), BenchSliders(s) }) {
 				for (const auto& w : all) {
@@ -471,6 +472,7 @@ namespace hs::Menu
 			}
 			changed = Checkbox("First person: drops, strings and puddles stay drawn", &s.firstPerson) || changed;
 			changed = Checkbox("First person: the layer and the streaks on his forearms and hands show on his arms", &s.firstArms) || changed;
+			changed = SliderFloat("First person: liquid on his arms drawn this far off the skin", &s.firstLift, 0.0f, 5.0f, "%.1f mm", 0) || changed;
 			changed = Show(BenchSliders(s), Bit(s.test.kind)) || changed;
 			if (Button("Start again", { 0, 0 })) {
 				g_restart = true;
@@ -572,6 +574,8 @@ namespace hs::Menu
 				s.firstPerson = val != 0;
 			} else if (k == "FirstArms") {
 				s.firstArms = val != 0;
+			} else if (k == "FirstLift") {
+				s.firstLift = std::clamp(static_cast<float>(val), 0.0f, 5.0f);
 			} else if (k == "KeepGoing") {
 				s.test.keepGoing = val != 0;
 			} else if (k == "Test") {
