@@ -313,6 +313,24 @@ namespace hs
 		return { m[0] * g.x + m[1] * g.y + m[2] * g.z, m[3] * g.x + m[4] * g.y + m[5] * g.z, m[6] * g.x + m[7] * g.y + m[8] * g.z };
 	}
 
+	Vec3 Bodies::PullOn(const Thread& t, const Vec3& g) const
+	{
+		if (!figure_ || figure_->lean.empty()) {
+			return g;
+		}
+		for (const auto& k : t.touch) {
+			if (k.shape >= 0) {
+				return Pull(k.shape, g);
+			}
+		}
+		for (const int e : { 0, 1 }) {
+			if (t.Rooted(e)) {
+				return Pull(t.root[e].tri, g);
+			}
+		}
+		return g;
+	}
+
 	Vec3 Bodies::Moved(int tri) const
 	{
 		const auto i = body->tris[static_cast<std::size_t>(tri)].p[0];
@@ -1191,15 +1209,7 @@ namespace hs
 
 	void Bodies::Carry(Thread& t, const Fluid& f, const Vec3& gAll, int step, float h, ContactStats& stats) const
 	{
-		Vec3 g = gAll;
-		if (figure_ && !figure_->lean.empty()) {
-			for (const auto& k : t.touch) {
-				if (k.shape >= 0) {
-					g = Pull(k.shape, gAll);
-					break;
-				}
-			}
-		}
+		const Vec3& g = gAll;
 		std::size_t n = t.Segments();
 		t.move.assign(n + 1, Vec3{});
 		int on = t.Touching();

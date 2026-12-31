@@ -1568,11 +1568,14 @@ namespace hs
 				if (!t.feeding) {
 					Remesh(t, kShortest);  // first, so a new point is checked against the body in the same step
 				}
-				bodies.Carry(t, fluid, kGravity, i, h, r.contact);
+				// On skin that is shown turned (his arms in first person) everything about a strand goes by
+				// what is down there, or it would be pulled two ways and stay where it is.
+				const Vec3 pull = body ? bodies.PullOn(t, kGravity) : kGravity;
+				bodies.Carry(t, fluid, pull, i, h, r.contact);
 				before = t.pos;
-				Step(t, fluid, now, kGravity, h, kPasses);
+				Step(t, fluid, now, pull, h, kPasses);
 				if (body) {
-					bodies.Collide(t, fluid, before, i, h, kGravity, r.fresh, r.contact);
+					bodies.Collide(t, fluid, before, i, h, pull, r.fresh, r.contact);
 				}
 				{
 					// The ground: what comes down on it lies there, as it is.
@@ -1714,7 +1717,7 @@ namespace hs
 					t.AddFirst(now[0], carried + dir * (jet->speed * (steady ? 1.0f : 1 - 0.9f * u * u)), some);
 					r.poured += some;
 				}
-				Drain(t, fluid, kGravity, h);
+				Drain(t, fluid, body ? bodies.PullOn(t, kGravity) : kGravity, h);
 				if (!t.spent) {
 					DrawIn(t, fluid, h);
 				}

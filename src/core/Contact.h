@@ -96,6 +96,8 @@ namespace hs
 		int BentPoints() const { return bentPoints; }
 		// Which way things are pulled on a triangle of skin: a_g, unless that skin is shown turned another way.
 		Vec3 Pull(int a_tri, const Vec3& a_g) const;
+		// The same for a strand: by the skin it lies on or hangs from, if any.
+		Vec3 PullOn(const Thread& a_t, const Vec3& a_g) const;
 
 		bool        Gone(int a_tri) const;  // on something he has just taken off
 		const Body* Skin() const { return figure_ ? body : nullptr; }  // the one in use
