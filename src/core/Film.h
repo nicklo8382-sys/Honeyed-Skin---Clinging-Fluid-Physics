@@ -2,6 +2,7 @@
 
 #include "core/Contact.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -35,6 +36,9 @@ namespace hs
 		std::vector<Side>          sides;
 		std::vector<std::uint32_t> sidesAt;  // for each spot, the first of them
 		std::vector<std::uint32_t> around, aroundAt;  // the triangles at each spot
+		// Two spots in one place on the rims of two meshes that meet there (hand and arm, head and neck):
+		// the layer stands as deep on both, or it would end in a cut along the seam.
+		std::vector<std::array<std::uint32_t, 2>> twins;
 	};
 	// a_standing: where each of the body's points is in the pose it was modelled in.
 	FineSkin MakeFine(const Body& a_body, const std::vector<Vec3>& a_standing);

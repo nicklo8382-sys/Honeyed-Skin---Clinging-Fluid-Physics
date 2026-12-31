@@ -310,6 +310,9 @@ namespace hs
 				}
 				if (best != 0xFFFFFFFF) {
 					widths.Add((static_cast<std::uint64_t>((std::min)(i, best)) << 32) | (std::max)(i, best), { 0.0025f, 2 });
+					if (off < 0.001f && i < best) {
+						fine.twins.push_back({ i, best });
+					}
 				}
 			}
 		}
@@ -752,6 +755,21 @@ namespace hs
 				if (still > 0) {
 					runs[m.to] = (std::max)(runs[m.to], 1.0f);  // it takes what lies in front of it along
 				}
+			}
+		}
+		// Where two meshes meet, the two spots in one place stand as deep as each other.
+		for (const auto& pair : fine.twins) {
+			const auto a = pair[0], b = pair[1];
+			if (known[a] != step || known[b] != step || (deep[a] < kNothing && deep[b] < kNothing)) {
+				continue;
+			}
+			const auto  hi = deep[a] > deep[b] ? a : b, lo = hi == a ? b : a;
+			const float level = (deep[a] * fine.area[a] + deep[b] * fine.area[b]) / (fine.area[a] + fine.area[b]);
+			const float volume = (deep[hi] - level) * fine.area[hi];
+			if (volume > 0 && deep[hi] - deep[lo] > 0.02f * deep[hi]) {
+				const float old = age[hi];
+				deep[hi] = level;
+				Pour(lo, volume, old);
 			}
 		}
 		// Its own weight beats any stickiness once it lies thick: what is above twice what the skin
