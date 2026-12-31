@@ -93,6 +93,26 @@ namespace hs::DrawTest
 		Ground                                  g_look;              // the heights found with rays; only this thread uses it
 		RE::NiAVObject*                         g_hungRoot = nullptr;  // his body when the mesh was hung up: only ever compared
 		bool                                    g_ownEyes = false;  // first person, with the mesh hung beside his body
+		// First person: the layer and the streaks on his forearms and hands, drawn on the arms the game shows
+		// then. Those are another model on another skeleton, drawn apart from the world (with their own
+		// field of view), so this is a second copy of the mesh that hangs on that skeleton; of it only the
+		// streaks and the layer's pieces are used. What lies on the body's arms is placed with the bones of
+		// the first-person arms in place of the body's own.
+		RE::NiPointer<RE::NiNode>                               g_armNode;
+		std::atomic<RE::BSGeometry*>                            g_armStreaks{ nullptr };
+		std::array<std::atomic<RE::BSGeometry*>, Film::kPieces> g_armFilm{};
+		std::array<std::uint32_t, Film::kPieces>                g_armShownFilm{};
+		std::array<std::uint64_t, Film::kPieces> g_armSentMark{};
+		std::uint32_t                                           g_armShownStreaks = 0;
+		std::vector<BonePose>                                   g_armBones;
+		std::vector<RE::NiAVObject*>                            g_armFrom;      // for each bone of his body: the first-person node it is placed by (itself, or the nearest above it that the arms have); null: the body's own
+		std::vector<char>                                       g_armDirect;    // that node is the bone itself
+		std::vector<char>                                       g_armTri;       // for each triangle of his body: on a forearm or a hand
+		const void*                                             g_armFor = nullptr;      // the body the three above were made for
+		const void*                                             g_armRootFor = nullptr;  // and the first-person skeleton
+		bool                                                    g_armsOnly = false;      // the writing that is going on is that of the arms
+		bool                                                    g_armsShown = false;
+		bool ArmTri(int a_tri) { return a_tri >= 0 && static_cast<std::size_t>(a_tri) < g_armTri.size() && g_armTri[static_cast<std::size_t>(a_tri)]; }
 		bool                                    g_inner = false;  // the test in use starts inside him: his body is read with what is inside
 		std::uint64_t                           g_rays = 0, g_rayHits = 0, g_rayBodies = 0, g_rayNothing = 0;
 		std::uint64_t                           g_walls = 0;  // cells with something standing beside them
@@ -1362,8 +1382,8 @@ namespace hs::DrawTest
 					way = way / way.Length();
 					// From well outside him, moved as the sliders say: the skin is looked for back from there
 					// (To start with as Nick set them by eye: on a man 1.8 cm out and 5.8 cm down from where his
-					// breast bones lie, on a woman 0.2 cm in and 2.2 cm down. The sliders add to that.)
-					const auto   moved = side * ((a_set.nippleSide + (woman ? -0.2f : 1.8f)) * 0.01f * kMetre * to) + up * ((a_set.nippleUp + (woman ? -2.2f : -5.8f)) * 0.01f * kMetre);
+					// breast bones lie, on a woman (3BA) 1.0 cm in and level; COR: 0.2 cm in and 2.2 cm down. The sliders add to that.)
+					const auto   moved = side * ((a_set.nippleSide + (woman ? -1.0f : 1.8f)) * 0.01f * kMetre * to) + up * ((a_set.nippleUp + (woman ? 0.0f : -5.8f)) * 0.01f * kMetre);
 					const auto   from = (breast ? breast->world.translate : chest + side * (0.28f * across * to)) + moved + way * (26.0f * size);
 					found += breast != nullptr;
 					between += (from - way * (26.0f * size)) * 0.5f;
@@ -1763,8 +1783,9 @@ namespace hs::DrawTest
 					for (const auto& h : g_lateStreaks[static_cast<std::size_t>(a_index)]) {
 						const Pose here = SkinNow(h.tri, a_late);
 						Rib        r = h.rib;
+						const bool off = g_armsOnly && !ArmTri(h.tri);  // not on an arm: drawn as nothing
 						for (auto& p : r.at) {
-							const auto l = turn * (ToWorld(here.ToWorld(p)) - world.translate) * shrink;
+							const auto l = turn * (ToWorld(off ? here.a : here.ToWorld(p)) - world.translate) * shrink;
 							p = { l.x, l.y, l.z };
 						}
 						const Vec3 out = here.ToWorld(r.out) - here.a;
@@ -1834,7 +1855,7 @@ namespace hs::DrawTest
 							const auto l = turn * (ToWorld(pose.ToWorld(d.at)) - world.translate) * shrink;
 							const Vec3 out = pose.ToWorld(d.out) - pose.a;
 							const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
-							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, d.deep, d.dry);
+							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, g_armsOnly && !ArmTri(d.tri) ? 0.0f : d.deep, d.dry);
 						}
 					});
 				}
@@ -2257,6 +2278,145 @@ namespace hs::DrawTest
 			send(kLong.Verts(), g_shownShort * kShort.TubeVerts());
 		}
 
+		// See g_armNode. Drawing thread, with g_lock held. a_fresh: the liquid's own work is done for this frame,
+		// so the streaks can be taken from it; if not, those kept from the last such frame are used.
+		void DrawArms(const Menu::Settings& a_set, REX::W32::ID3D11DeviceContext* a_context, bool a_fresh, bool a_on)
+		{
+			auto* streaks = g_armStreaks.load();
+			auto* node = g_armNode.get();
+			if (!node || !streaks) {
+				return;
+			}
+			const auto each = [&](const std::function<void(RE::BSGeometry*)>& a_do) {
+				a_do(streaks);
+				for (auto& piece : g_armFilm) {
+					if (auto* geom = piece.load()) {
+						a_do(geom);
+					}
+				}
+			};
+			auto*      player = RE::PlayerCharacter::GetSingleton();
+			auto*      arms = player ? player->Get3D(true) : nullptr;
+			const bool on = a_on && a_set.firstArms && g_lateBody && arms && node->parent == arms && !g_swapping;
+			if (!on) {
+				if (std::exchange(g_armsShown, false)) {
+					each([](RE::BSGeometry* a_geom) { a_geom->SetAppCulled(true); });
+				}
+				return;
+			}
+			const auto& body = g_lateBody->body;
+			const auto& nodes = g_lateBody->nodes;
+			if (g_armFor != g_lateBody.get() || g_armRootFor != arms || g_armFrom.size() != nodes.size()) {
+				g_armFor = g_lateBody.get();
+				g_armRootFor = arms;
+				g_armFrom.assign(nodes.size(), nullptr);
+				g_armDirect.assign(nodes.size(), 0);
+				std::vector<char> lower(nodes.size(), 0);  // of a forearm or a hand, not the upper arm
+				for (std::size_t i = 0; i < nodes.size(); ++i) {
+					std::string name(nodes[i] && nodes[i]->name.c_str() ? nodes[i]->name.c_str() : "");
+					for (auto& c : name) {
+						c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+					}
+					const bool arm = name.find("arm") != std::string::npos || name.find("hand") != std::string::npos || name.find("finger") != std::string::npos || name.find("thumb") != std::string::npos;
+					if (!arm) {
+						continue;
+					}
+					lower[i] = name.find("upperarm") == std::string::npos;
+					// The bone itself on the first-person arms, or the nearest above it that they have (they
+					// leave out the small ones that only turn a sleeve).
+					int steps = 0;
+					for (RE::NiAVObject* up = nodes[i].get(); up && steps < 4; up = up->parent, ++steps) {
+						if (auto* found = arms->GetObjectByName(up->name)) {
+							g_armFrom[i] = found;
+							g_armDirect[i] = steps == 0;
+							break;
+						}
+					}
+				}
+				g_armTri.assign(body.tris.size(), 0);
+				for (std::size_t t = 0; t < body.tris.size(); ++t) {
+					bool all = true;
+					for (const auto p : body.tris[t].p) {
+						const auto& point = body.points[p];
+						float       onArm = 0, onLower = 0, sum = 0;
+						for (int k = 0; k < 4; ++k) {
+							const auto bone = point.link[static_cast<std::size_t>(k)] < body.links.size() ? body.links[point.link[static_cast<std::size_t>(k)]].bone : 0xFFFFFFFFu;
+							const auto w = point.weight[static_cast<std::size_t>(k)];
+							sum += w;
+							if (bone < g_armFrom.size() && g_armFrom[bone]) {
+								onArm += w;
+								onLower += lower[bone] ? w : 0.0f;
+							}
+						}
+						all = all && sum > 0 && onArm >= 0.9f * sum && onLower >= 0.5f * sum;
+					}
+					g_armTri[t] = all;
+				}
+				SKSE::log::info("first person: {} of the body's {} bones are placed by the arms' own, {} of its {} triangles are forearm or hand", std::count_if(g_armFrom.begin(), g_armFrom.end(), [](auto* a_node) { return a_node != nullptr; }), nodes.size(),
+					std::count(g_armTri.begin(), g_armTri.end(), char(1)), g_armTri.size());
+			}
+			g_armBones.resize(nodes.size());
+			for (std::size_t i = 0; i < nodes.size(); ++i) {
+				RE::NiTransform world = nodes[i]->world;
+				if (auto* from = g_armFrom[i]) {
+					if (g_armDirect[i]) {
+						world = from->world;
+					} else {
+						// As it stands to that bone on his body, carried over to the arms
+						RE::NiAVObject* above = nodes[i].get();
+						while (above && above->name != from->name) {
+							above = above->parent;
+						}
+						world = above ? from->world * (above->world.Invert() * nodes[i]->world) : from->world;
+					}
+				}
+				auto& bone = g_armBones[i];
+				bone.at = FromWorld(world.translate);
+				bone.scale = world.scale;
+				for (int j = 0; j < 3; ++j) {
+					for (int k = 0; k < 3; ++k) {
+						bone.turn.m[j][k] = world.rotate.entry[j][k];
+					}
+				}
+			}
+			Bodies::Late(body, g_armBones);
+			if (a_fresh) {
+				const auto& lines = g_test.trails.lines;
+				const auto  used = (std::min)(static_cast<std::uint32_t>(lines.size()), StreakKind::streaks);
+				g_lateStreaks.resize(used);
+				for (std::uint32_t i = 0; i < used; ++i) {
+					g_lateStreaks[i] = lines[i].ready;
+				}
+			}
+			if (!std::exchange(g_armsShown, true)) {
+				streaks->SetAppCulled(false);
+				if (auto* first = g_armFilm[0].load()) {
+					first->SetAppCulled(false);
+				}
+			}
+			// The same writing as for his body, into the arms' copy of the mesh
+			const auto swap = [&] {
+				for (std::size_t p = 0; p < g_film.size(); ++p) {
+					auto* mine = g_film[p].load();
+					g_film[p] = g_armFilm[p].load();
+					g_armFilm[p] = mine;
+				}
+				auto* mine = g_streaks.load();
+				g_streaks = g_armStreaks.load();
+				g_armStreaks = mine;
+				std::swap(g_shownFilm, g_armShownFilm);
+				std::swap(g_sentMark, g_armSentMark);
+				std::swap(g_shownStreaks, g_armShownStreaks);
+			};
+			swap();
+			g_armsOnly = true;
+			double upload = 0;
+			WriteStreaks(a_set, true, a_context, upload, true);
+			WriteFilm(a_set, true, a_context, upload, true);
+			g_armsOnly = false;
+			swap();
+		}
+
 		void DrawAgain(const Menu::Settings& a_set)
 		{
 			auto* context = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().context;
@@ -2282,6 +2442,9 @@ namespace hs::DrawTest
 			WriteStreaks(a_set, !g_ownEyes, context, upload, true);
 			WriteFilm(a_set, !g_ownEyes, context, upload, true);
 			WritePuddles(a_set, true, context, upload);
+			if (auto* camera = RE::PlayerCamera::GetSingleton()) {
+				DrawArms(a_set, context, false, g_ownEyes && camera->IsInFirstPerson());
+			}
 			WriteTubesAgain(context);
 			++g_minute.again;
 		}
@@ -2375,7 +2538,8 @@ namespace hs::DrawTest
 			auto*      body_ = player_ ? player_->Get3D(false) : nullptr;
 			// Also while his body is hidden for any other reason: the free camera, started from first
 			// person, leaves it hidden.
-			const bool ownEyes = a_set.firstPerson && ((camera_ && camera_->IsInFirstPerson()) || (body_ && body_ == g_hungRoot && body_->GetAppCulled()));
+			// (Not hidden in first person: a mod that shows his whole body there. The liquid on it is then drawn as ever.)
+			const bool ownEyes = a_set.firstPerson && body_ && body_->GetAppCulled() && ((camera_ && camera_->IsInFirstPerson()) || body_ == g_hungRoot);
 			g_ownEyes = ownEyes;
 			std::uint32_t usedLong = 0, usedShort = 0;
 			if (visible) {
@@ -2475,6 +2639,7 @@ namespace hs::DrawTest
 			WriteFilm(a_set, visible && !ownEyes, context, streakUpload);
 			WritePuddles(a_set, visible, context, streakUpload);
 			g_lateBody = visible && UsesBody(a_set.test.kind) && g_body && g_test.figure.body == &g_body->body ? g_body : nullptr;
+			DrawArms(a_set, context, true, ownEyes && camera_ && camera_->IsInFirstPerson());
 			const auto t2 = Clock::now();
 			const auto send = [&](std::uint32_t a_first, std::uint32_t a_count) {
 				if (a_count > 0) {
@@ -2820,6 +2985,90 @@ namespace hs::DrawTest
 		// Adding to his skeleton from any other thread can corrupt it while the game is using it.
 		// SKSE tasks do NOT run on the main thread in every setup, so they are never used here.
 		// Actor updates happen before drawing; the thread check makes sure of the right one.
+		// The arms' copy of the mesh (see g_armNode): on the first-person skeleton, made again when the game
+		// has made that skeleton again, taken off when the setting is off. Only ever where Attach is called.
+		void EnsureArms()
+		{
+			auto*      player = RE::PlayerCharacter::GetSingleton();
+			auto*      arms = player ? player->Get3D(true) : nullptr;
+			auto*      parent = arms ? arms->AsNode() : nullptr;
+			const bool wanted = Menu::Get().firstPerson && Menu::Get().firstArms && parent && g_geom.load();
+			if (g_armNode && (!wanted || g_armNode->parent != parent)) {
+				const std::scoped_lock lock(g_lock);
+				Jobs::Wait();
+				g_armStreaks = nullptr;
+				for (auto& piece : g_armFilm) {
+					piece = nullptr;
+				}
+				if (g_armNode->parent) {
+					g_armNode->parent->DetachChild(g_armNode.get());
+				}
+				g_armNode.reset();
+				g_armsShown = false;
+				g_armFor = nullptr;
+			}
+			static RE::NiAVObject* failedOn = nullptr;  // not tried again on the same skeleton
+			if (!wanted || g_armNode || failedOn == arms) {
+				return;
+			}
+			failedOn = arms;
+			RE::NiPointer<RE::NiNode>               model;
+			const RE::BSModelDB::DBTraits::ArgsType args{};
+			if (RE::BSModelDB::Demand("HoneyedSkin\\TestTube.nif", model, args) != RE::BSResource::ErrorCode::kNone || !model) {
+				RE::BSModelDB::Demand("meshes\\HoneyedSkin\\TestTube.nif", model, args);
+			}
+			auto*      copy = model ? model->Clone() : nullptr;
+			auto*      node = copy ? copy->AsNode() : nullptr;
+			const auto shapes = node ? FindGeometry(node) : std::vector<RE::BSGeometry*>{};
+			const int  layers = static_cast<int>(shapes.size()) - 2;
+			if (layers < 2 || layers != g_filmPieces.load() || !CheckMesh(shapes[1], StreakKind::kVerts)) {
+				SKSE::log::info("first person: the arms get no liquid (the mesh for it could not be made)");
+				return;
+			}
+			for (int p = 0; p < layers; ++p) {
+				if (!CheckMesh(shapes[static_cast<std::size_t>(p) + 2], Film::kSpots) || !CheckCorners(shapes[static_cast<std::size_t>(p) + 2])) {
+					SKSE::log::info("first person: the arms get no liquid (the mesh for it can't be used)");
+					return;
+				}
+			}
+			std::vector<RE::NiPointer<RE::NiAVObject>> old;
+			for (auto& child : parent->GetChildren()) {
+				if (child && child->name == "HoneyedSkinArms"sv) {
+					old.push_back(child);
+				}
+			}
+			for (auto& one : old) {
+				parent->DetachChild(one.get());
+			}
+			node->name = "HoneyedSkinArms";
+			for (auto* shape : shapes) {
+				shape->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 400.0f };
+				if (auto* prop = shape->GetGeometryRuntimeData().shaderProperty.get(); prop && arms->AsFadeNode()) {
+					prop->fadeNode = arms->AsFadeNode();
+				}
+				shape->SetAppCulled(true);  // all of it until there is something to draw; the strands and the puddles of this copy never
+			}
+			parent->AttachChild(node, true);
+			RE::NiUpdateData data{};
+			node->Update(data);
+			{
+				const std::scoped_lock lock(g_lock);
+				Jobs::Wait();
+				g_armNode.reset(node);
+				g_armShownFilm.fill(Film::kTriangles * 3);
+				g_armSentMark.fill(0);
+				g_armShownStreaks = StreakKind::streaks;
+				g_armsShown = false;
+				g_armFor = nullptr;
+				for (int p = 0; p < layers - 1; ++p) {  // the last piece is the puddles'
+					g_armFilm[static_cast<std::size_t>(p)] = shapes[static_cast<std::size_t>(p) + 2];
+				}
+				g_armStreaks = shapes[1];
+			}
+			failedOn = nullptr;
+			SKSE::log::info("first person: a copy of the liquid's mesh hangs on his first-person arms ({} pieces for the layer)", layers - 1);
+		}
+
 		void TryAttach(const char* a_from)
 		{
 			constexpr std::int64_t settleMs = 2000;  // let the game finish loading first
@@ -2839,6 +3088,7 @@ namespace hs::DrawTest
 			if (!parent || !ui || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) {
 				return;
 			}
+			EnsureArms();
 			const bool loaded = g_justLoaded.exchange(false);
 			auto*      wanted = Wanted(root, parent);
 			if (g_geom.load() && g_node && g_node->parent && g_node->parent != wanted && root == g_hungRoot) {

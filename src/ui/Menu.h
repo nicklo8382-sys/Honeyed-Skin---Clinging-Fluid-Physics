@@ -37,6 +37,7 @@ namespace hs::Menu
 		float        shapesReach = 10.0f;   // m around him
 		float        puddleReflection = 0.15f;  // puddles face the sky, so the same strength shows all of it
 		bool         showStrings = true, showLayer = true, showDrops = true;  // to tell which of them draws something. Not kept
+		bool         firstArms = true;    // first person: the layer and the streaks on his forearms and hands show on the arms the game draws then
 		bool         firstPerson = true;  // the liquid stays drawn when the game hides his body for first person
 		bool         partner = false;    // test: the person nearest to him is part of the body the liquid lands on
 	};
