@@ -113,6 +113,7 @@ namespace hs::DrawTest
 		bool                                                    g_armsOnly = false;      // the writing that is going on is that of the arms
 		bool                                                    g_armsShown = false;
 		bool ArmTri(int a_tri) { return a_tri >= 0 && static_cast<std::size_t>(a_tri) < g_armTri.size() && g_armTri[static_cast<std::size_t>(a_tri)]; }
+		std::vector<std::int16_t>                               g_armLead;      // for each of those triangles: the bone it hangs on most (-1: not one of them)
 		bool                                                    g_armsWant = false;   // first person with his arms shown: the liquid is to be worked out with his arms where those are
 		bool                                                    g_armsPosed = false;  // and it is
 		float                                                   g_armLift = 0;        // m: how far the arms' copy is drawn off the skin
@@ -166,6 +167,7 @@ namespace hs::DrawTest
 				}
 			}
 			g_armTri.assign(body.tris.size(), 0);
+			g_armLead.assign(body.tris.size(), -1);
 			for (std::size_t t = 0; t < body.tris.size(); ++t) {
 				bool all = true;
 				for (const auto p : body.tris[t].p) {
@@ -183,6 +185,17 @@ namespace hs::DrawTest
 					all = all && sum > 0 && onArm >= 0.9f * sum && onLower >= 0.5f * sum;
 				}
 				g_armTri[t] = all;
+				if (all) {  // the bone its first corner hangs on most
+					const auto& point = body.points[body.tris[t].p[0]];
+					float       most = 0;
+					for (int k = 0; k < 4; ++k) {
+						const auto bone = point.link[static_cast<std::size_t>(k)] < body.links.size() ? body.links[point.link[static_cast<std::size_t>(k)]].bone : 0xFFFFFFFFu;
+						if (bone < g_armFrom.size() && g_armFrom[bone] && point.weight[static_cast<std::size_t>(k)] > most) {
+							most = point.weight[static_cast<std::size_t>(k)];
+							g_armLead[t] = static_cast<std::int16_t>(bone);
+						}
+					}
+				}
 			}
 			SKSE::log::info("first person: {} of the body's {} bones are placed by the arms' own, {} of its {} triangles are forearm or hand", std::count_if(g_armFrom.begin(), g_armFrom.end(), [](auto* a_node) { return a_node != nullptr; }), nodes.size(),
 				std::count(g_armTri.begin(), g_armTri.end(), char(1)), g_armTri.size());
@@ -1202,10 +1215,25 @@ namespace hs::DrawTest
 			auto*      arms = player ? player->Get3D(true) : nullptr;
 			const bool posed = g_armsWant && arms && g_armNode && g_armNode->parent == arms;
 			if (posed) {
+				// The liquid stays on his body as that holds its arms; only which way is down on them is
+				// taken from the arms he sees.
 				ArmMap(a_body, arms);
+				a_figure.leanOf = g_armLead;
+				a_figure.lean.assign(a_body.nodes.size() * 9, 0.0f);
+				for (std::size_t i = 0; i < a_body.nodes.size(); ++i) {
+					const auto turn = g_armFrom[i] ? a_body.nodes[i]->world.rotate * ArmWorld(a_body, i, true).rotate.Transpose() : RE::NiMatrix3();
+					for (int j = 0; j < 3; ++j) {
+						for (int k = 0; k < 3; ++k) {
+							a_figure.lean[i * 9 + static_cast<std::size_t>(j * 3 + k)] = turn.entry[j][k];
+						}
+					}
+				}
+			} else {
+				a_figure.lean.clear();
+				a_figure.leanOf.clear();
 			}
 			for (std::size_t i = 0; i < a_body.nodes.size(); ++i) {
-				const auto  world = ArmWorld(a_body, i, posed);
+				const auto& world = a_body.nodes[i]->world;
 				auto&       bone = a_figure.now[i];
 				bone.at = FromWorld(world.translate);
 				bone.scale = world.scale;
@@ -1226,12 +1254,7 @@ namespace hs::DrawTest
 			}
 			if (&a_figure == &g_test.figure && posed != g_armsPosed) {
 				g_armsPosed = posed;
-				for (std::size_t i = 0; i < a_figure.now.size() && i < g_armFrom.size(); ++i) {
-					if (g_armFrom[i]) {
-						a_figure.before[i] = a_figure.now[i];  // his arms went from one place to the other at once
-					}
-				}
-				SKSE::log::info("first person: the liquid is now worked out with his arms {}", posed ? "where the game draws them" : "where his body holds them");
+				SKSE::log::info("first person: on his arms, down is now taken from {}", posed ? "the arms the game draws" : "his body");
 			}
 			BodyReader::FollowFaces(a_body, a_figure.rest);
 		}
@@ -1963,7 +1986,11 @@ namespace hs::DrawTest
 								last = d.tri;
 							}
 							const Vec3 out = pose.ToWorld(d.out) - pose.a;
-							const auto l = turn * (ToWorld(g_armsOnly ? pose.ToWorld(d.at) + out * g_armLift : pose.ToWorld(d.at)) - world.translate) * shrink;
+							// On his arms: off the skin of that other mesh, and its dry rim well under it, so the rim
+							// of the mesh never shows as a line.
+							const float shown = g_armsOnly && !ArmTri(d.tri) ? 0.0f : d.deep;
+							const float up = g_armLift - 0.003f * (1 - std::clamp(shown / 0.0002f, 0.0f, 1.0f));
+							const auto  l = turn * (ToWorld(g_armsOnly ? pose.ToWorld(d.at) + out * up : pose.ToWorld(d.at)) - world.translate) * shrink;
 							const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
 							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, g_armsOnly && !ArmTri(d.tri) ? 0.0f : d.deep, d.dry);
 						}
@@ -2476,7 +2503,7 @@ namespace hs::DrawTest
 			const auto& nodes = g_lateBody->nodes;
 			g_lateBones.resize(nodes.size());
 			for (std::size_t i = 0; i < nodes.size(); ++i) {
-				const auto  world = ArmWorld(*g_lateBody, i, g_armsPosed);
+				const auto& world = nodes[i]->world;
 				auto&       bone = g_lateBones[i];
 				bone.at = FromWorld(world.translate);
 				bone.scale = world.scale;

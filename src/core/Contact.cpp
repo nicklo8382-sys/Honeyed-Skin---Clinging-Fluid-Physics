@@ -300,6 +300,19 @@ namespace hs
 		}
 	}
 
+	Vec3 Bodies::Pull(int tri, const Vec3& g) const
+	{
+		if (!figure_ || figure_->lean.empty() || tri < 0 || static_cast<std::size_t>(tri) >= figure_->leanOf.size()) {
+			return g;
+		}
+		const int part = figure_->leanOf[static_cast<std::size_t>(tri)];
+		if (part < 0 || static_cast<std::size_t>(part) * 9 + 9 > figure_->lean.size()) {
+			return g;
+		}
+		const float* m = figure_->lean.data() + static_cast<std::size_t>(part) * 9;
+		return { m[0] * g.x + m[1] * g.y + m[2] * g.z, m[3] * g.x + m[4] * g.y + m[5] * g.z, m[6] * g.x + m[7] * g.y + m[8] * g.z };
+	}
+
 	Vec3 Bodies::Moved(int tri) const
 	{
 		const auto i = body->tris[static_cast<std::size_t>(tri)].p[0];
@@ -1176,8 +1189,17 @@ namespace hs
 		return true;
 	}
 
-	void Bodies::Carry(Thread& t, const Fluid& f, const Vec3& g, int step, float h, ContactStats& stats) const
+	void Bodies::Carry(Thread& t, const Fluid& f, const Vec3& gAll, int step, float h, ContactStats& stats) const
 	{
+		Vec3 g = gAll;
+		if (figure_ && !figure_->lean.empty()) {
+			for (const auto& k : t.touch) {
+				if (k.shape >= 0) {
+					g = Pull(k.shape, gAll);
+					break;
+				}
+			}
+		}
 		std::size_t n = t.Segments();
 		t.move.assign(n + 1, Vec3{});
 		int on = t.Touching();

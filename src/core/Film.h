@@ -159,6 +159,7 @@ namespace hs
 		float Lay(int a_tri, const Vec3& a_from, const Vec3& a_to, float a_radius, float a_volume, float a_deepest, const Bodies& a_bodies);
 		float Under(int a_tri) const;  // how deep it is on a triangle of the body
 		void TakeIn(std::vector<Thread>& a_liquid, bool a_crowded, const Fluid& a_f, const Bodies& a_bodies, float a_dt);
+		const Bodies* turned = nullptr;  // during Update: asked which way is down on a spot
 		void Flow(const Fluid& a_f, const Vec3& a_gravity, float a_dt);
 		// Strings that hang from skin: takes them along with the thick part they hang from, feeds them,
 		// and takes in what is left of them.

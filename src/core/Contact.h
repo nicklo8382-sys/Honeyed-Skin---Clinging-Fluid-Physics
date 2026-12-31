@@ -45,6 +45,11 @@ namespace hs
 		std::vector<BonePose> before, now;  // one for each bone of the body
 		std::vector<Vec3>     rest;         // where each point is in its mesh: faces move theirs
 		std::vector<char>     gone;         // for each mesh: he does not wear it any more
+		// Skin that is shown somewhere else than where the body holds it (his arms in first person): which
+		// way is down there, as nine numbers (rows of a turn) for each such part, and the part of each
+		// triangle (-1: none). Empty: nowhere.
+		std::vector<float>        lean;
+		std::vector<std::int16_t> leanOf;
 
 		Figure();
 		~Figure();
@@ -89,6 +94,8 @@ namespace hs
 		float March(const Vec3& a_from, const Vec3& a_way, float a_most) const;
 
 		int BentPoints() const { return bentPoints; }
+		// Which way things are pulled on a triangle of skin: a_g, unless that skin is shown turned another way.
+		Vec3 Pull(int a_tri, const Vec3& a_g) const;
 
 		bool        Gone(int a_tri) const;  // on something he has just taken off
 		const Body* Skin() const { return figure_ ? body : nullptr; }  // the one in use

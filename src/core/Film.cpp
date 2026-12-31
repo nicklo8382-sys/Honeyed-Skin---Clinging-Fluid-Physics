@@ -642,9 +642,11 @@ namespace hs
 		std::erase_if(liquid, [](const Thread& t) { return t.volume.empty(); });
 	}
 
-	void Film::Flow(const Fluid& f, const Vec3& g, float dt)
+	void Film::Flow(const Fluid& f, const Vec3& gAll, float dt)
 	{
 		const auto& fine = body->fine;
+		const Vec3  g = gAll;
+		const auto  G = [&](std::uint32_t a_spot) { return turned ? turned->Pull(fine.spots[a_spot].tri, gAll) : gAll; };
 		const float full = Heaviest(f);
 		const float edge = (0.22f + 0.6f * f.beading) * full;  // a dry spot is only covered by more than this
 		const float stays = Stays(f);                          // and this much stays behind
@@ -675,7 +677,7 @@ namespace hs
 					bump += w * (deep[side.to] - deep[i]);
 				}
 				const float a = 1 / fine.area[i];
-				push[i] = -f.density * Dot(g, out[i]) * deep[i] + f.surfaceTension * std::clamp((curl - bump) * a, -400.0f, 400.0f);
+				push[i] = -f.density * Dot(G(i), out[i]) * deep[i] + f.surfaceTension * std::clamp((curl - bump) * a, -400.0f, 400.0f);
 				gives[i] = 0;
 			}
 		});
@@ -704,7 +706,7 @@ namespace hs
 					const auto  j = side.to;
 					const Vec3  way = at[j] - at[i];
 					const float l = (std::max)(3e-4f, Length(way));
-					const float drive = (f.density * Dot(g, way) + push[i] - push[j]) / l;
+					const float drive = (f.density * Dot(G(i), way) + push[i] - push[j]) / l;
 					float some = 0;
 					if (drive > 0 && deep[j] < 4 * full && (deep[j] >= kNothing || (deep[i] >= edge && crowd < kFull)) && has > 0 &&
 						(still <= 0 || drive * deep[i] > still * (runs[i] > 0 ? 0.2f : 1.0f))) {
@@ -761,7 +763,7 @@ namespace hs
 			if (deep[i] <= top) {
 				continue;
 			}
-			if (Dot(out[i], g) > 0.3f * pull) {  // what hangs under him drips instead, but no thicker than this
+			if (Dot(out[i], G(i)) > 0.3f * pull) {  // what hangs under him drips instead, but no thicker than this
 				if (deep[i] > most_) {
 					ranOff += (deep[i] - most_) * fine.area[i];
 					deep[i] = most_;
@@ -776,7 +778,7 @@ namespace hs
 					continue;
 				}
 				const Vec3  way = at[j] - at[i];
-				const float slope = Dot(g, way) / (std::max)(3e-4f, Length(way));
+				const float slope = Dot(G(i), way) / (std::max)(3e-4f, Length(way));
 				if (slope > steepest) {
 					steepest = slope;
 					down = j;
@@ -877,7 +879,7 @@ namespace hs
 				Vec3  middle;
 				float all = 0;
 				for (const auto j : some) {
-					const float w = (std::max)(0.0f, deep[j] - low) * fine.area[j] * (1 + (std::max)(0.0f, Dot(out[j], g) / pull));
+					const float w = (std::max)(0.0f, deep[j] - low) * fine.area[j] * (1 + (std::max)(0.0f, Dot(out[j], bodies.Pull(fine.spots[j].tri, g)) / pull));
 					middle += at[j] * w;
 					all += w;
 				}
@@ -1119,7 +1121,7 @@ namespace hs
 		float         worst = 1;
 		std::uint32_t where = 0xFFFFFFFF;
 		for (const auto i : wet) {
-			const float hangs = Dot(out[i], g) / pull;  // 1: under him, -1: on top
+			const float hangs = Dot(out[i], bodies.Pull(fine.spots[i].tri, g)) / pull;  // 1: under him, -1: on top
 			if (known[i] != step) {
 				continue;
 			}
@@ -1140,7 +1142,7 @@ namespace hs
 			return;
 		}
 		// The liquid around it gathers into one drop, or into the start of a string. A thin layer stays.
-		const bool  string = Dot(out[where], g) > 0.35f * pull && roots.size() < 40 && std::fmod(0.618034f * static_cast<float>(shed % 1000) + 0.5f, 1.0f) < f.hanging;
+		const bool  string = Dot(out[where], bodies.Pull(fine.spots[where].tri, g)) > 0.35f * pull && roots.size() < 40 && std::fmod(0.618034f * static_cast<float>(shed % 1000) + 0.5f, 1.0f) < f.hanging;
 		const float volume = Gather(where, 0.011f, (std::max)(0.45f * full, 1.1f * Stays(f)), 1.0f, string ? 0.6e-6f : 1.2e-6f, 6e-8f);
 		if (volume <= 0) {
 			return;
@@ -1177,6 +1179,7 @@ namespace hs
 			return;
 		}
 		Use(*bodies.Skin());
+		turned = &bodies;
 		// It creeps, and what is drawn is kept in terms of the skin under it. So a big one takes its
 		// steps every second or third frame, and nobody can tell.
 		waited += dt;
