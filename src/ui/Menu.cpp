@@ -163,6 +163,10 @@ namespace hs::Menu
 				{ "BurstAway", "Burst and pour: how far in front of him it starts", "%.0f cm", 30.0f, 300.0f, 0, 100.0f, &t.burstAway, Bit(TestKind::kBurst) | Bit(TestKind::kPour) },
 				{ "BurstUp", "Burst and pour: how high above the floor it starts", "%.0f cm", 10.0f, 250.0f, 0, 100.0f, &t.burstUp, Bit(TestKind::kBurst) | Bit(TestKind::kPour) },
 				{ "PuddleLift", "Puddles are drawn this far above what they lie on (higher covers hay and rugs, and floats on a bare floor)", "%.0f mm", 1.0f, 30.0f, 0, 1000.0f, &t.puddleLift, kAll },
+				{ "StreamAngle", "Stream from the vagina or the anus: 0 = straight down, 1 = straight out of the body", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.streamAngle, Bit(TestKind::kStreamVagina) | Bit(TestKind::kStreamAnus) },
+				{ "StreamUses", "Stream from the vagina leaves from: 0 = by sex (a woman's vagina, a man's shaft), 1 = the vagina, 2 = the shaft (for a body with both)", "%.0f", 0.0f, 2.0f, 0, 1.0f, &s.streamUses, Bit(TestKind::kStreamVagina) },
+				{ "NippleSide", "Nipples: moved outward (+) or inward (-)", "%.1f cm", -8.0f, 8.0f, 0, 1.0f, &s.nippleSide, Bit(TestKind::kStreamNipples) },
+				{ "NippleUp", "Nipples: moved up (+) or down (-)", "%.1f cm", -8.0f, 8.0f, 0, 1.0f, &s.nippleUp, Bit(TestKind::kStreamNipples) },
 				{ "StainMost", "Stains in cloth at once (one more, and the oldest goes). More costs puddles their room when there are very many", "%.0f", 50.0f, 800.0f, 0, 1.0f, &t.stainMost, kAll },
 				{ "DropStay", "Drops that have come to rest on walls and things, and their streaks, stay for", "%.0f s", 5.0f, 300.0f, 32, 1.0f, &t.dropStay, kAll },
 				{ "PuddleStay", "Puddles stay wet for (0 = as long as the liquid stays wet on skin)", "%.0f s", 0.0f, 600.0f, 32, 1.0f, &t.puddleStay, kAll },
@@ -293,7 +297,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.19 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.20 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

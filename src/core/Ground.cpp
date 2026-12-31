@@ -558,7 +558,15 @@ namespace hs
 					}
 					closes = round >= (f.wetting < 0.25f ? 4 : 3);  // one that hardly wets leaves a dry spot unless it is shut in all round
 				}
-				const float room = edge ? (narrow ? deep[i] : deep[i] - 0.25f * holds) : there < here - 0.003f ? (std::min)(0.5f * (top - other), deep[i] - clings) : deep[j] > 0 || closes || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds);
+				// How readily a dry cell is taken differs from cell to cell (0.6 to 1.4 of what the liquid
+				// holds): no table is evenly clean. Even, a puddle fed at one place grew as the cells are laid
+				// out, with straight sides and corners at 45 degrees.
+				std::uint32_t mix = static_cast<std::uint32_t>(j) * 2654435761u;
+				mix ^= mix >> 15;
+				mix *= 2246822519u;
+				mix ^= mix >> 13;
+				const float uneven = 0.6f + 0.8f * static_cast<float>(mix & 0xFFFF) / 65535.0f;
+				const float room = edge ? (narrow ? deep[i] : deep[i] - 0.25f * holds) : there < here - 0.003f ? (std::min)(0.5f * (top - other), deep[i] - clings) : deep[j] > 0 || closes || there < here - 0.003f ? 0.5f * (top - other) : (std::min)(0.5f * (top - other), deep[i] - holds * uneven);
 				const float goes = (std::min)(left, (edge ? (std::min)(1.0f, narrow ? 1.0f : 3.0f * quick) : quick) * room);  // over a rim it falls: faster than it creeps along the flat
 				if (goes <= 0) {
 					continue;

@@ -71,6 +71,7 @@ namespace hs
 		float    streamSpeed = 1.5f;  // m/s as it leaves him
 		float    streamWidth = 3.0f;  // mm across as it is drawn in the air. Only a look: how much and how fast are their own
 		float    puddleLift = 0.003f;  // m a puddle is drawn above what it lies on
+		float    streamAngle = 0.5f;  // the streams from the vagina and the anus: 0 = straight down, 1 = straight out of the body
 		float    stainMost = 400.0f;  // stains in cloth at once: one more, and the oldest goes
 		float    dropStay = 30.0f;    // s a drop that has come to rest on a wall or a thing, and the streak behind one, stays before it has dried away
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
@@ -93,6 +94,7 @@ namespace hs
 		Vec3                face, middle;       // middle: of the body
 		Vec3                tip, tipDirection;  // of the shaft
 		bool                hasTip = false;
+		float               tipReach = 0;  // m the skin is looked for back from the tip, if not the 8 cm of the shaft
 		Vec3                tip2, tipDirection2;  // a second place the same stream leaves him: the other nipple
 		bool                hasTip2 = false;
 		Vec3                forward;     // away from the body

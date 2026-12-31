@@ -28,6 +28,8 @@ namespace hs::Menu
 		float        shapesPuddles = 1.0f;  // puddles lie on them
 		float        shapesFaces = 1.0f;    // liquid against a face runs down it
 		float        shapesLoose = 1.0f;    // loose things count, by kind:
+		float        streamUses = 0.0f;   // "Stream from the vagina": 0 = by sex (a woman's vagina, a man's shaft), 1 = the vagina, 2 = the shaft
+		float        nippleSide = 0.0f, nippleUp = 0.0f;  // cm the nipples are from where they are looked for: outward, and upward
 		float        looseBooks = 1.0f, looseFood = 1.0f, looseClutter = 1.0f, looseArms = 1.0f;
 		float        shapesSoft = 1.0f;     // beds, bedrolls, pillows, sacks take liquid up as stains
 		float        shapesPlants = 1.0f;   // trees, bushes, plants

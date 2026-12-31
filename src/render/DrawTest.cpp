@@ -1,3 +1,4 @@
+#include <unordered_set>
 #include "pch.h"
 
 #include "render/DrawTest.h"
@@ -668,11 +669,75 @@ namespace hs::DrawTest
 			}
 			int  budget = g_scene ? 60000 : 150000;  // triangles read in one go: more while there is nothing yet
 			bool more = false;
+			std::unordered_set<std::uint32_t> boxed;  // the books made into a box in this pass
 			++g_shapeStats.passes;
 			const auto each = [&](RE::BSGeometry* a_geom) {
 				const auto& runtime = a_geom->GetGeometryRuntimeData();
 				if (runtime.skinInstance) {
-					return;  // people, and what moves with bones
+					// People, and what moves with bones. But a book that can be read is such a mesh as well (its
+					// bones open it), and so no book was ever among the shapes: strings went through them. A
+					// book lying shut is a box: the one its record gives, where its node stands.
+					if (!wanted[kBook]) {
+						return;
+					}
+					RE::NiAVObject* root = a_geom;
+					while (root && !root->GetUserData()) {
+						root = root->parent;
+					}
+					auto* ref = root ? root->GetUserData() : nullptr;
+					auto* base = ref ? ref->GetBaseObject() : nullptr;
+					if (!base || base->GetFormType() != RE::FormType::Book) {
+						return;
+					}
+					const auto& w = root->world;
+					if (const auto had = g_shapes.find(a_geom); had != g_shapes.end()) {
+						const auto& have = *had->second;
+						bool        same = have.scale == w.scale && (have.at - w.translate).SqrLength() < 0.25f;
+						for (int r = 0; r < 3 && same; ++r) {
+							for (int c = 0; c < 3 && same; ++c) {
+								same = std::abs(have.turn.entry[r][c] - w.rotate.entry[r][c]) < 0.002f;
+							}
+						}
+						if (same) {
+							const_cast<ShapeRead&>(have).seen = g_shapePass;
+							boxed.insert(ref->GetFormID());
+							return;
+						}
+						g_shapesMoved += 1;
+						g_shapes.erase(had);
+						g_shapesChanged = true;
+					}
+					if (!boxed.insert(ref->GetFormID()).second) {
+						return;  // its cover has made the box; this is its pages
+					}
+					const auto low = ref->GetBoundMin(), high = ref->GetBoundMax();
+					if (!(high.x - low.x > 1.0f && high.y - low.y > 1.0f && high.z - low.z > 0.2f) || Length(FromWorld(w.translate) - middle) > reach) {
+						return;
+					}
+					Vec3 corner[8];
+					for (int k = 0; k < 8; ++k) {
+						const RE::NiPoint3 local{ k & 1 ? high.x : low.x, k & 2 ? high.y : low.y, k & 4 ? high.z : low.z };
+						corner[k] = FromWorld(w.rotate * (local * w.scale) + w.translate);
+					}
+					auto read = std::make_shared<ShapeRead>();
+					read->kind = kBook;
+					read->owner = ref->GetFormID();
+					read->at = w.translate;
+					read->turn = w.rotate;
+					read->scale = w.scale;
+					read->seen = g_shapePass;
+					read->around = FromWorld(w.translate);
+					static constexpr int sides[12][3] = { { 0, 2, 3 }, { 0, 3, 1 }, { 4, 5, 7 }, { 4, 7, 6 }, { 0, 1, 5 }, { 0, 5, 4 }, { 2, 6, 7 }, { 2, 7, 3 }, { 0, 4, 6 }, { 0, 6, 2 }, { 1, 3, 7 }, { 1, 7, 5 } };
+					for (const auto& t : sides) {
+						for (const int k : t) {
+							read->corners.push_back(corner[k]);
+						}
+					}
+					++g_shapeStats.read;
+					g_shapeStats.readTriangles += 12;
+					g_shapes[a_geom] = std::move(read);
+					g_shapesChanged = true;
+					return;
 				}
 				const auto it = g_shapes.find(a_geom);
 				if (it != g_shapes.end()) {
@@ -1292,67 +1357,84 @@ namespace hs::DrawTest
 					auto*        breast = k == 0 ? worn({ "R Breast03", "R Breast02", "R Breast01", "NPC R Breast" }) : worn({ "L Breast03", "L Breast02", "L Breast01", "NPC L Breast" });
 					RE::NiPoint3 way = out + side * (0.15f * to);
 					way = way / way.Length();
-					const auto   from = breast ? breast->world.translate + way * (4.0f * size) : chest + side * (0.28f * across * to) + out * (20.0f * size);
+					// From well outside him, moved as the sliders say: the skin is looked for back from there
+					const auto   moved = side * (a_set.nippleSide * 0.01f * kMetre * to) + up * (a_set.nippleUp * 0.01f * kMetre);
+					const auto   from = (breast ? breast->world.translate : chest + side * (0.28f * across * to)) + moved + way * (26.0f * size);
 					found += breast != nullptr;
 					(k == 0 ? p.tip : p.tip2) = FromWorld(from);
 					(k == 0 ? p.tipDirection : p.tipDirection2) = { way.x, way.y, way.z };
 				}
 				p.hasTip = p.hasTip2 = true;
+				p.tipReach = 0.5f;
 				static int said = -1;
 				if (said != found) {
 					said = found;
 					SKSE::log::info("stream: nipples - {} of the 2 breasts have a bone that a worn mesh is moved by{}", found, found == 2 ? "" : "; the rest is measured from the spine and the shoulders");
 				}
 			}
-			// The same stream from another place: the vagina (a body without one keeps the shaft), or the anus.
-			if (a_set.test.kind == TestKind::kStreamVagina || a_set.test.kind == TestKind::kStreamAnus) {
-				// Of the skeleton, or of the body as it was read (where another mod has put the bones only there)
-				// (For the vagina only of the body as it was read: a skeleton has those bones whether the body
-				// that is worn on it has one or not, a man's as well.)
-				const auto any = [&](const char* a_name) -> RE::NiAVObject* {
-					if (a_set.test.kind == TestKind::kStreamAnus) {
-						if (auto* node = bone(a_name)) {
-							return node;
+			// The same stream from another place. The anus: the core finds the opening itself, as for "Runs out
+			// of his bottom", from the middle of the four bones round it. The vagina: of a woman (or with
+			// StreamUses = 1); a man, or StreamUses = 2, keeps the shaft. Its bones are the skeleton's: the body
+			// worn here is not moved by them (0.9.19 asked for that, and found none on a woman).
+			if (a_set.test.kind == TestKind::kStreamAnus) {
+				const float  size = a_root->world.scale;
+				const auto   pelvis = at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 });
+				RE::NiPoint3 ring{};
+				int          found = 0;
+				for (const char* name : { "NPC LB Anus2", "NPC RB Anus2", "NPC LT Anus2", "NPC RT Anus2" }) {
+					RE::NiAVObject* node = bone(name);
+					for (std::size_t i = 0; !node && g_body && i < g_body->body.bones.size() && i < g_body->nodes.size(); ++i) {
+						if (g_body->body.bones[i].name == name) {
+							node = g_body->nodes[i].get();
 						}
 					}
-					if (g_body) {
-						for (std::size_t i = 0; i < g_body->body.bones.size() && i < g_body->nodes.size(); ++i) {
-							if (g_body->body.bones[i].name == a_name || g_body->body.bones[i].name.ends_with(std::string(" ") + a_name)) {
-								return g_body->nodes[i].get();
-							}
-						}
-					}
-					return nullptr;
-				};
-				const float        size = a_root->world.scale;
-				const auto         pelvis = at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 });
-				const bool         behind = a_set.test.kind == TestKind::kStreamAnus;
-				RE::NiPoint3       sum{};
-				int                found = 0;
-				for (const char* name : behind ? std::initializer_list<const char*>{ "NPC LB Anus2", "NPC RB Anus2", "NPC LT Anus2", "NPC RT Anus2" } :
-				                                 std::initializer_list<const char*>{ "NPC L Pussy02", "NPC R Pussy02", "VaginaB1", "Clitoral1" }) {
-					if (auto* node = any(name)) {
-						sum += node->world.translate;
+					if (node) {
+						ring += node->world.translate;
 						++found;
 					}
 				}
-				static int said = -2;
-				if (said != (behind ? 100 : 0) + found) {
-					said = (behind ? 100 : 0) + found;
-					SKSE::log::info("stream: {} of the 4 bones of the {} found{}", found, behind ? "anus" : "vagina", found ? "" : behind ? ", so the place is a guess from the pelvis" : p.hasTip ? ", so it leaves from the shaft" : " and there is no shaft either");
-				}
-				if (found || behind) {
-					const auto opening = found ? sum / static_cast<float>(found) : pelvis - front * (7.0f * size) - RE::NiPoint3{ 0, 0, 9.0f * size };
+				const auto opening = found ? ring / static_cast<float>(found) : pelvis - front * (7.0f * size) - RE::NiPoint3{ 0, 0, 9.0f * size };
+				auto       way = opening - pelvis;
+				way = way.Length() > 0.5f ? way / way.Length() : RE::NiPoint3{ 0, 0, -1 };
+				p.seepAt[0] = FromWorld(opening);
+				p.seepOut = { way.x, way.y, way.z };
+				p.tipDirection = { way.x, way.y, way.z };
+				p.tip = FromWorld(opening + way * (5.2f * size));  // (only if the opening is not found on his skin)
+				p.hasTip = true;
+			}
+			if (a_set.test.kind == TestKind::kStreamVagina) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				const auto* being = player ? player->GetActorBase() : nullptr;
+				const int   uses = static_cast<int>(a_set.streamUses + 0.5f);
+				const bool  vagina = uses == 1 || (uses == 0 && being && being->IsFemale());
+				static int  said = -2;
+				if (vagina) {
+					const float  size = a_root->world.scale;
+					const auto   pelvis = at("NPC Pelvis [Pelv]", base + RE::NiPoint3{ 0, 0, 68 });
+					RE::NiPoint3 sum{};
+					int          found = 0;
+					for (const char* name : { "NPC L Pussy02", "NPC R Pussy02", "VaginaB1", "Clitoral1" }) {
+						if (auto* node = bone(name)) {
+							sum += node->world.translate;
+							++found;
+						}
+					}
+					const auto opening = found ? sum / static_cast<float>(found) : pelvis + front * (2.0f * size) - RE::NiPoint3{ 0, 0, 10.0f * size };
 					auto       way = opening - pelvis;
 					way = way.Length() > 0.5f ? way / way.Length() : RE::NiPoint3{ 0, 0, -1 };
-					if (!behind) {
-						way = way + front * 0.45f;  // down and a little forward
-						way = way / way.Length();
-					}
+					way = way + front * 0.45f;  // down and a little forward
+					way = way / way.Length();
 					p.tipDirection = { way.x, way.y, way.z };
-					// Clear of the skin: the bones of the anus sit 5.5 cm inside him, those of the vagina at its lips
-					p.tip = FromWorld(opening + way * ((behind ? 5.2f : 2.2f) * size));
+					p.tip = FromWorld(opening + way * (14.0f * size));  // from outside: the skin is looked for back from there
+					p.tipReach = 0.3f;
 					p.hasTip = true;
+					if (said != found) {
+						said = found;
+						SKSE::log::info("stream: vagina - {} of the 4 bones in the skeleton{}", found, found ? "" : ", so the place is a guess from the pelvis");
+					}
+				} else if (said != -1) {
+					said = -1;
+					SKSE::log::info("stream: vagina - from the shaft (StreamUses {}, {})", uses, being && being->IsFemale() ? "a woman" : "a man");
 				}
 			}
 			return p;
@@ -1821,6 +1903,29 @@ namespace hs::DrawTest
 			for (const auto& r : g_test.runs.runs) {
 				const float one[8] = { r.at.x, r.at.y, r.at.z, r.normal.x, r.normal.y, r.normal.z, r.volume * 1e6f, (r.rests ? 1.0f : 0.0f) + (r.loose ? 2.0f : 0.0f) + (r.soft ? 4.0f : 0.0f) };
 				put(one, sizeof(one));
+			}
+			// And every cell either level knows the height of within 1.6 m of him, wet or dry: where a puddle
+			// stops at a straight line, this says whether the cells past it were ever looked at, and how high.
+			{
+				std::vector<float> known;
+				const Vec3         from = g_scene->middle;
+				int                level = 0;
+				for (const auto* g : { &g_test.ground, &g_test.upper }) {
+					for (int y = -40; y <= 40; ++y) {
+						for (int x = -40; x <= 40; ++x) {
+							const float px = from.x + static_cast<float>(x) * Ground::kCell, py = from.y + static_cast<float>(y) * Ground::kCell;
+							if (g->Knows(px, py)) {
+								known.insert(known.end(), { px, py, g->Own(px, py), g->Deep(px, py), static_cast<float>(level) });
+							}
+						}
+					}
+					++level;
+				}
+				const std::uint32_t count = static_cast<std::uint32_t>(known.size() / 5);
+				put(&count, sizeof(count));
+				if (count) {
+					put(known.data(), known.size() * sizeof(float));
+				}
 			}
 			SKSE::log::info("shapes: wrote {} triangles, {} places, {} wet cells and {} drops to {}", g_scene->Count(), g_test.shapes.nones.size(), cells, drops, path.string());
 		}

@@ -911,15 +911,42 @@ namespace hs
 				// From the skin, wherever the bones put that. It breathes and swells, so ease towards it.
 				// (The nipples are looked for on the chest from further off: where they are is measured from the
 				// shoulders and the spine, and a chest is as deep as it is.)
+				// (The nipples and the vagina are looked for from well outside him, over a longer way: where they
+				// are is measured from bones that lie deep in the chest and the pelvis. Looked for from a
+				// start inside him, the way back led on through him to the skin of his back: 0.9.19.)
 				const bool  second = i == 1 && place.hasTip2;
 				const Vec3& tip = second ? place.tip2 : place.tip;
-				const float reach = set.kind == TestKind::kStreamNipples ? 0.3f : 0.08f;
-				j.dir = second ? place.tipDirection2 : place.tipDirection;
-				if (const float d = bodies.March(tip + j.dir * 0.03f, j.dir * -1.0f, reach); d >= 0) {
+				const float reach = place.tipReach > 0 ? place.tipReach : 0.08f;
+				Vec3        look = second ? place.tipDirection2 : place.tipDirection;
+				j.dir = look;
+				if (set.kind == TestKind::kStreamAnus && figure.body) {
+					// From the opening itself, as "Runs out of his bottom" finds it: the middle of the rim.
+					if (seepBody != figure.body) {
+						FindOpening(place.seepAt[0]);
+					}
+					Vec3 rim{};
+					for (const int t : seepRim) {
+						rim += bodies.Placed(t).a;
+					}
+					if (!seepRim.empty()) {
+						rim = rim * (1.0f / static_cast<float>(seepRim.size()));
+						const float k = std::clamp(set.streamAngle, 0.0f, 1.0f);
+						j.dir = Unit(Vec3{ 0, 0, -1 } * (1 - k) + look * k, look);
+						j.pos = rim + j.dir * 0.004f;
+						j.out = 0;
+						goto placed;
+					}
+				}
+				if (set.kind == TestKind::kStreamVagina && place.tipReach > 0) {
+					const float k = std::clamp(set.streamAngle, 0.0f, 1.0f);
+					j.dir = Unit(Vec3{ 0, 0, -1 } * (1 - k) + look * k, look);
+				}
+				if (const float d = bodies.March(tip + look * 0.03f, look * -1.0f, reach); d >= 0) {
 					const float to = std::clamp(0.03f - d + 0.001f, 0.03f - reach, 0.03f);
 					j.out = time == 0 || j.out == 0 ? to : j.out + (to - j.out) * (1 - std::exp(-dt * 12));
 				}
-				j.pos = tip + j.dir * j.out;
+				j.pos = tip + look * j.out;
+			placed:;
 			} else {
 				if (set.kind == TestKind::kBurst || set.kind == TestKind::kPour) {
 					// Where the sliders put it, in front of him as he stands now: worked out once at the
