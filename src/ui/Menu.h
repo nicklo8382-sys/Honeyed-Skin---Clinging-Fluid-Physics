@@ -39,6 +39,7 @@ namespace hs::Menu
 		bool         showStrings = true, showLayer = true, showDrops = true;  // to tell which of them draws something. Not kept
 		float        firstLift = 0.0f;    // mm: how far off the skin the liquid on those arms is drawn (they are another mesh than his body's)
 		bool         firstArms = true;    // first person: the layer and the streaks on his forearms and hands show on the arms the game draws then
+		bool         inFirst = true, inThird = true;  // the liquid is worked out and drawn in first person / in third person
 		bool         firstPerson = true;  // the liquid stays drawn when the game hides his body for first person
 		bool         partner = false;    // test: the person nearest to him is part of the body the liquid lands on
 	};

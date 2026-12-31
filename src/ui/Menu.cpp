@@ -300,12 +300,13 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.29 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.31 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
 				<< "\n; 1 = does not start over at the end, to watch it dry\nKeepGoing = " << s.test.keepGoing
 				<< "\n; 1 = test: the liquid also lands on the person nearest to him. Children are always left out\nPartner = " << s.partner
+				<< "\n; 1 = the liquid is worked out and drawn in first person / in third person. 0 for a view never played in: it costs nothing there\nInFirstPerson = " << s.inFirst << "\nInThirdPerson = " << s.inThird
 				<< "\n; 1 = drops, strings and puddles stay drawn in first person\nFirstPerson = " << s.firstPerson
 				<< "\n; 1 = in first person the layer and the streaks on his forearms and hands show on his arms\nFirstArms = " << s.firstArms
 				<< "\n; mm: how far off the skin the liquid on his first-person arms is drawn\nFirstLift = " << s.firstLift
@@ -449,7 +450,10 @@ namespace hs::Menu
 		{
 			std::string status, saved;
 			Settings    s = Open(status, saved);
-			bool        changed = Checkbox("Show the test", &s.show);
+			// For someone who only ever plays in one view: the other costs nothing then.
+			bool        changed = Checkbox("Liquid in first person", &s.inFirst);
+			changed = Checkbox("Liquid in third person", &s.inThird) || changed;
+			changed = Checkbox("Show the test", &s.show) || changed;
 			for (int i = 0; i < static_cast<int>(TestKind::kTotal); ++i) {
 				const auto kind = static_cast<TestKind>(i);
 				bool       on = s.test.kind == kind;
@@ -572,6 +576,10 @@ namespace hs::Menu
 				s.partner = val != 0;
 			} else if (k == "FirstPerson") {
 				s.firstPerson = val != 0;
+			} else if (k == "InFirstPerson") {
+				s.inFirst = val != 0;
+			} else if (k == "InThirdPerson") {
+				s.inThird = val != 0;
 			} else if (k == "FirstArms") {
 				s.firstArms = val != 0;
 			} else if (k == "FirstLift") {

@@ -46,10 +46,18 @@ namespace hs::DrawTest
 			std::uint64_t over = 0;        // frames over 0.1 ms
 			std::uint64_t snaps = 0;
 			std::uint64_t again = 0;       // frames the liquid was late for, drawn again on his body as it is now
+			double        armsUs = 0.0;    // the first-person arms' copy: all of it
+			std::uint64_t armFrames = 0;   // frames it was drawn
+			std::uint64_t armMost = 0;     // most drops and strings on it at once
+			std::uint64_t armOver = 0;     // times there were more than it draws
 
 			void Add(const Stats& a_o)
 			{
 				again += a_o.again;
+				armsUs += a_o.armsUs;
+				armFrames += a_o.armFrames;
+				armMost = (std::max)(armMost, a_o.armMost);
+				armOver += a_o.armOver;
 				frames += a_o.frames;
 				paused += a_o.paused;
 				still += a_o.still;
@@ -115,20 +123,30 @@ namespace hs::DrawTest
 		bool                                                    g_armsShown = false;
 		bool ArmTri(int a_tri) { return a_tri >= 0 && static_cast<std::size_t>(a_tri) < g_armTri.size() && g_armTri[static_cast<std::size_t>(a_tri)]; }
 		std::vector<std::int16_t>                               g_armLead;      // for each of those triangles: the bone it hangs on most (-1: not one of them)
-		// The forearm or hand a strand lies on or hangs from: one of its triangles, or -1.
+		constexpr std::size_t kArmMost = 40;  // drops and strings drawn on his first-person arms at once
+		// The forearm or hand a strand lies on or hangs from: one of its triangles, or -1. Also -1 for one that
+		// lies on or hangs from anything else of him as well (his other side, his body): it is moved as a whole
+		// with the arm, and its other end would miss what it sticks to.
 		int ArmAnchor(const Thread& a_t)
 		{
+			int on = -1;
 			for (const auto& touch : a_t.touch) {
-				if (touch.shape >= 0 && ArmTri(touch.shape)) {
-					return touch.shape;
+				if (touch.shape >= 0) {
+					if (!ArmTri(touch.shape)) {
+						return -1;
+					}
+					on = on < 0 ? touch.shape : on;
 				}
 			}
 			for (const int e : { 0, 1 }) {
-				if (a_t.Rooted(e) && ArmTri(a_t.root[e].tri)) {
-					return a_t.root[e].tri;
+				if (a_t.Rooted(e)) {
+					if (!ArmTri(a_t.root[e].tri)) {
+						return -1;
+					}
+					on = on < 0 ? a_t.root[e].tri : on;
 				}
 			}
-			return -1;
+			return on;
 		}
 		bool IsArmGeom(const RE::BSGeometry* a_geom)
 		{
@@ -145,6 +163,9 @@ namespace hs::DrawTest
 		bool                                                    g_armsWant = false;   // first person with his arms shown: the liquid is to be worked out with his arms where those are
 		bool                                                    g_armsPosed = false;  // and it is
 		float                                                   g_armLift = 0;        // m: how far the arms' copy is drawn off the skin
+		int                                                     g_armRef = -1;        // the bone of his chest both skeletons have, and the arms' own node for it:
+		RE::NiAVObject*                                         g_armRefFp = nullptr; // his arms are worked out as the first-person arms stand to that
+		bool                                                    g_armsPlaced = false; // the liquid is worked out with his arms held as the first-person arms are
 
 		// Which bones of his body the first-person arms place, and which of its triangles are forearm or hand.
 		void ArmMap(const BodyReader::Ready& a_ready, RE::NiAVObject* a_arms)
@@ -190,6 +211,27 @@ namespace hs::DrawTest
 					if (auto* found = a_arms->GetObjectByName(up->name)) {
 						g_armFrom[i] = found;
 						g_armDirect[i] = steps == 0;
+						break;
+					}
+				}
+			}
+			g_armRef = -1;
+			g_armRefFp = nullptr;
+			for (std::size_t i = 0; i < nodes.size() && g_armRef < 0; ++i) {
+				std::string name(nodes[i] && nodes[i]->name.c_str() ? nodes[i]->name.c_str() : "");
+				for (auto& c : name) {
+					c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				}
+				if (name.find("spine2") == std::string::npos) {
+					continue;
+				}
+				int climbed = 0;
+				for (RE::NiAVObject* up = nodes[i].get(); up && climbed < 64; up = up->parent, ++climbed) {
+					if (up == own) {
+						if (auto* found = a_arms->GetObjectByName(nodes[i]->name)) {
+							g_armRef = static_cast<int>(i);
+							g_armRefFp = found;
+						}
 						break;
 					}
 				}
@@ -1236,6 +1278,26 @@ namespace hs::DrawTest
 			}
 		}
 
+		// What carries the first-person arms over to his body: they stand to his chest there as they stand to
+		// the chest of their own skeleton. So his body's arms are held as he sees them, without being
+		// pulled off his shoulders, and move with his body only. False: the skeletons share no chest bone.
+		bool ArmCarry(const BodyReader::Ready& a_ready, RE::NiTransform& a_out)
+		{
+			if (g_armFor != &a_ready || g_armRef < 0 || !g_armRefFp || static_cast<std::size_t>(g_armRef) >= a_ready.nodes.size()) {
+				return false;
+			}
+			a_out = a_ready.nodes[static_cast<std::size_t>(g_armRef)]->world * g_armRefFp->world.Invert();
+			return true;
+		}
+		// Where a bone of his body is for the liquid: an arm bone carried over (a_carry), any other its own.
+		RE::NiTransform ArmSim(const BodyReader::Ready& a_ready, std::size_t a_bone, const RE::NiTransform* a_carry)
+		{
+			if (a_carry && g_armFor == &a_ready && a_bone < g_armFrom.size() && g_armFrom[a_bone]) {
+				return *a_carry * ArmWorld(a_ready, a_bone, true);
+			}
+			return a_ready.nodes[a_bone]->world;
+		}
+
 		// Puts a figure where his bones are now. a_still: it has not come from anywhere.
 		void PoseBody(BodyReader::Ready& a_body, Figure& a_figure, RE::NiAVObject* a_root, bool a_still)
 		{
@@ -1247,14 +1309,30 @@ namespace hs::DrawTest
 			auto*      player = RE::PlayerCharacter::GetSingleton();
 			auto*      arms = player ? player->Get3D(true) : nullptr;
 			const bool posed = g_armsWant && arms && g_armNode && g_armNode->parent == arms;
+			RE::NiTransform carry;
+			bool            placed = false;
 			if (posed) {
-				// The liquid stays on his body as that holds its arms; only which way is down on them is
-				// taken from the arms he sees.
+				// His body's arms are held as the first-person arms are (see ArmCarry), so the liquid on them
+				// is not thrown about by what his hidden body does with its arms. Which way is down on them
+				// is taken from the arms he sees.
 				ArmMap(a_body, arms);
+				placed = ArmCarry(a_body, carry);
+				for (std::size_t i = 0; placed && i < a_body.nodes.size(); ++i) {
+					if (g_armFrom[i] && g_armDirect[i]) {  // the first of them: the shoulders must still be near each other
+						if ((carry * g_armFrom[i]->world).translate.GetDistance(a_body.nodes[i]->world.translate) > 0.45f * kMetre) {
+							placed = false;
+							static bool said = false;
+							if (!std::exchange(said, true)) {
+								SKSE::log::info("first person: his arms are left where his body holds them (the two skeletons do not fit on each other)");
+							}
+						}
+						break;
+					}
+				}
 				a_figure.leanOf = g_armLead;
 				a_figure.lean.assign(a_body.nodes.size() * 9, 0.0f);
 				for (std::size_t i = 0; i < a_body.nodes.size(); ++i) {
-					const auto turn = g_armFrom[i] ? a_body.nodes[i]->world.rotate * ArmWorld(a_body, i, true).rotate.Transpose() : RE::NiMatrix3();
+					const auto turn = g_armFrom[i] ? ArmSim(a_body, i, placed ? &carry : nullptr).rotate * ArmWorld(a_body, i, true).rotate.Transpose() : RE::NiMatrix3();
 					for (int j = 0; j < 3; ++j) {
 						for (int k = 0; k < 3; ++k) {
 							a_figure.lean[i * 9 + static_cast<std::size_t>(j * 3 + k)] = turn.entry[j][k];
@@ -1265,8 +1343,14 @@ namespace hs::DrawTest
 				a_figure.lean.clear();
 				a_figure.leanOf.clear();
 			}
+			if (&a_figure == &g_test.figure) {
+				if (placed != g_armsPlaced) {
+					SKSE::log::info("first person: his body's arms are now held {} for the liquid", placed ? "as the arms the game draws" : "as his body holds them");
+				}
+				g_armsPlaced = placed;
+			}
 			for (std::size_t i = 0; i < a_body.nodes.size(); ++i) {
-				const auto& world = a_body.nodes[i]->world;
+				const auto  world = ArmSim(a_body, i, placed ? &carry : nullptr);
 				auto&       bone = a_figure.now[i];
 				bone.at = FromWorld(world.translate);
 				bone.scale = world.scale;
@@ -2493,6 +2577,10 @@ namespace hs::DrawTest
 				if (on < 0) {
 					continue;
 				}
+				if (jobs.size() >= kArmMost) {
+					++g_minute.armOver;
+					break;
+				}
 				const bool wantsLong = piece.Segments() > 6;
 				if ((wantsLong && usedLong < kLong.tubes) || (usedShort == kShort.tubes && usedLong < kLong.tubes)) {
 					jobs.push_back({ &piece, &kLong, g_armVerts.data() + usedLong * kLong.TubeVerts(), on });
@@ -2502,6 +2590,7 @@ namespace hs::DrawTest
 					++usedShort;
 				}
 			}
+			g_minute.armMost = (std::max)(g_minute.armMost, static_cast<std::uint64_t>(jobs.size()));
 			const auto& body = g_lateBody->body;
 			Jobs::Run(static_cast<int>(jobs.size()), [&](int a_index) {
 				static thread_local std::vector<Vec3>  points, press, at;
@@ -2587,6 +2676,7 @@ namespace hs::DrawTest
 				}
 				return;
 			}
+			const auto  begun = Clock::now();
 			const auto& body = g_lateBody->body;
 			const auto& nodes = g_lateBody->nodes;
 			ArmMap(*g_lateBody, arms);
@@ -2640,7 +2730,9 @@ namespace hs::DrawTest
 			swap();
 			if (a_fresh) {  // on a late frame they stay as they are: they hang on the arms and go along
 				WriteArmTubes(a_set, a_context);
+				++g_minute.armFrames;
 			}
+			g_minute.armsUs += std::chrono::duration<double, std::micro>(Clock::now() - begun).count();
 		}
 
 		void DrawAgain(const Menu::Settings& a_set)
@@ -2651,8 +2743,10 @@ namespace hs::DrawTest
 			}
 			const auto& nodes = g_lateBody->nodes;
 			g_lateBones.resize(nodes.size());
+			RE::NiTransform carry;
+			const bool      placed = g_armsPlaced && ArmCarry(*g_lateBody, carry);
 			for (std::size_t i = 0; i < nodes.size(); ++i) {
-				const auto& world = nodes[i]->world;
+				const auto  world = ArmSim(*g_lateBody, i, placed ? &carry : nullptr);
 				auto&       bone = g_lateBones[i];
 				bone.at = FromWorld(world.translate);
 				bone.scale = world.scale;
@@ -2752,7 +2846,10 @@ namespace hs::DrawTest
 			}
 			SetSurface(a_geom, a_set);
 			const auto t0 = Clock::now();
-			const auto now = a_set.show ? Simulate(a_set, a_dt) : Now{};
+			// Someone who only ever plays in one view switches the other off: nothing is worked out or drawn there.
+			auto*      view = RE::PlayerCamera::GetSingleton();
+			const bool viewOn = view && view->IsInFirstPerson() ? a_set.inFirst : a_set.inThird;
+			const auto now = a_set.show && viewOn ? Simulate(a_set, a_dt) : Now{};
 			const bool visible = now.visible;
 			const auto t1 = Clock::now();
 
@@ -2921,6 +3018,10 @@ namespace hs::DrawTest
 				a_label, (a_s.solveUs + a_s.buildUs + a_s.uploadUs + a_s.waitUs) / n, a_s.solveUs / n, a_s.buildUs / n, a_s.uploadUs / n, a_s.waitUs / n, a_s.worst, a_s.over, a_s.writes, a_s.besideUs / n, a_s.snaps);
 			SKSE::log::info("{}: drawn {} frames ({} paused), stood still {}, changed mid-frame {}, drawn again on a late frame {} | player updates {}",
 				a_label, a_s.frames, a_s.paused, a_s.still, a_s.midFrame, a_s.again, a_s.updates);
+			if (a_s.armFrames > 0) {
+				SKSE::log::info("{}: first-person arms drawn {} frames, cost a frame {:.0f} us, up to {} drops and strings on them ({} times more than the {} it draws)",
+					a_label, a_s.armFrames, a_s.armsUs / static_cast<double>(a_s.armFrames), a_s.armMost, a_s.armOver, kArmMost);
+			}
 		}
 
 		// With g_lock held.
@@ -3232,7 +3333,7 @@ namespace hs::DrawTest
 			auto*      player = RE::PlayerCharacter::GetSingleton();
 			auto*      arms = player ? player->Get3D(true) : nullptr;
 			auto*      parent = arms ? arms->AsNode() : nullptr;
-			const bool wanted = Menu::Get().firstPerson && Menu::Get().firstArms && parent && g_geom.load();
+			const bool wanted = Menu::Get().inFirst && Menu::Get().firstPerson && Menu::Get().firstArms && parent && g_geom.load();
 			if (g_armNode && (!wanted || g_armNode->parent != parent)) {
 				const std::scoped_lock lock(g_lock);
 				Jobs::Wait();
