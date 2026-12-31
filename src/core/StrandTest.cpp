@@ -445,7 +445,19 @@ namespace hs
 	{
 		const float c = Ground::kCell;
 		const float mx = (static_cast<float>(Ground::Number(x)) + 0.5f) * c, my = (static_cast<float>(Ground::Number(y)) + 0.5f) * c;
-		const float h = Lies(mx, my, from);
+		float       h = Lies(mx, my, from);
+		// The upper level holds what stands on a floor: a table top, a shelf. Where the floor itself is on that
+		// level (a room upstairs: there is something under its boards), a cell under a table was learned as
+		// floor when liquid lay beside the table, and the table's own puddle then had no cell there: a gap
+		// with straight sides, and what ran into it went to the floor. So a cell of the upper level is the top
+		// of what stands over that spot, if something does (a quarter of a metre to 1.2 m up); liquid that
+		// does come down under it goes to the lower level, as before.
+		if (&g == &upper && h > 0.5f * Scene::kNone) {
+			const float over = Lies(mx, my, h + 1.2f);
+			if (over > h + 0.25f) {
+				h = over;
+			}
+		}
 		g.Set(mx, my, h);
 		++shapes.learned;
 		if (h <= 0.5f * Scene::kNone) {
@@ -939,13 +951,19 @@ namespace hs
 				}
 				if (set.kind == TestKind::kStreamVagina && place.tipReach > 0) {
 					const float k = std::clamp(set.streamAngle, 0.0f, 1.0f);
-					j.dir = Unit(Vec3{ 0, 0, -1 } * (1 - k) + look * k, look);
+					const Vec3  aim = place.hasAim ? place.tipAim : look;
+					j.dir = Unit(Vec3{ 0, 0, -1 } * (1 - k) + aim * k, aim);
+				}
+				if (set.kind == TestKind::kStreamNipples && place.hasAim) {
+					j.dir = second ? place.tipAim2 : place.tipAim;
 				}
 				if (const float d = bodies.March(tip + look * 0.03f, look * -1.0f, reach); d >= 0) {
 					const float to = std::clamp(0.03f - d + 0.001f, 0.03f - reach, 0.03f);
 					j.out = time == 0 || j.out == 0 ? to : j.out + (to - j.out) * (1 - std::exp(-dt * 12));
+				} else if (j.out == 0 && place.tipBack > 0) {
+					j.out = -place.tipBack;  // no skin found: where the bones put it, not out in the air where the looking started
 				}
-				j.pos = tip + look * j.out;
+				j.pos = tip + look * (j.out + place.tipForward);
 			placed:;
 			} else {
 				if (set.kind == TestKind::kBurst || set.kind == TestKind::kPour) {
@@ -1443,7 +1461,7 @@ namespace hs
 		const int   steps = (std::max)(1, static_cast<int>(std::ceil(dt / kStep - 0.01f)));
 		const float h = dt / static_cast<float>(steps);
 		if (body) {
-			const Vec3* spot = set.kind == TestKind::kDrop ? &handStart : FromShaft(set.kind) && place.hasTip ? &place.tip : Seeps(set.kind) && place.seeps > 0 ? &place.seepAt[0] : nullptr;
+			const Vec3* spot = set.kind == TestKind::kDrop ? &handStart : FromShaft(set.kind) && place.hasSpot ? &place.spot : FromShaft(set.kind) && place.hasTip ? &place.tip : Seeps(set.kind) && place.seeps > 0 ? &place.seepAt[0] : nullptr;
 			bodies.Begin(figure, pieces, spot, dt);
 		} else {
 			bodies.Clear();

@@ -1351,21 +1351,37 @@ namespace hs::DrawTest
 					}
 					return nullptr;
 				};
-				int found = 0;
+				int          found = 0;
+				const auto*  self = RE::PlayerCharacter::GetSingleton();
+				const bool   woman = self && self->GetActorBase() && self->GetActorBase()->IsFemale();
+				RE::NiPoint3 between{};
 				for (int k = 0; k < 2; ++k) {
 					const float  to = k == 0 ? 1.0f : -1.0f;  // right, then left
 					auto*        breast = k == 0 ? worn({ "R Breast03", "R Breast02", "R Breast01", "NPC R Breast" }) : worn({ "L Breast03", "L Breast02", "L Breast01", "NPC L Breast" });
 					RE::NiPoint3 way = out + side * (0.15f * to);
 					way = way / way.Length();
 					// From well outside him, moved as the sliders say: the skin is looked for back from there
-					const auto   moved = side * (a_set.nippleSide * 0.01f * kMetre * to) + up * (a_set.nippleUp * 0.01f * kMetre);
+					// (To start with as Nick set them by eye: on a man 1.8 cm out and 5.8 cm down from where his
+					// breast bones lie, on a woman 0.2 cm in and 2.2 cm down. The sliders add to that.)
+					const auto   moved = side * ((a_set.nippleSide + (woman ? -0.2f : 1.8f)) * 0.01f * kMetre * to) + up * ((a_set.nippleUp + (woman ? -2.2f : -5.8f)) * 0.01f * kMetre);
 					const auto   from = (breast ? breast->world.translate : chest + side * (0.28f * across * to)) + moved + way * (26.0f * size);
 					found += breast != nullptr;
+					between += (from - way * (26.0f * size)) * 0.5f;
 					(k == 0 ? p.tip : p.tip2) = FromWorld(from);
 					(k == 0 ? p.tipDirection : p.tipDirection2) = { way.x, way.y, way.z };
+					// The way it leaves: outward and upward by the sliders (8 degrees outward to start with)
+					const float  outward = a_set.nippleAngleOut * 0.017453f, upward = a_set.nippleAngleUp * 0.017453f;
+					RE::NiPoint3 aim = out * (std::cos(outward) * std::cos(upward)) + side * (to * std::sin(outward) * std::cos(upward)) + up * std::sin(upward);
+					aim = aim / (std::max)(0.01f, aim.Length());
+					(k == 0 ? p.tipAim : p.tipAim2) = { aim.x, aim.y, aim.z };
 				}
 				p.hasTip = p.hasTip2 = true;
+				p.hasAim = true;
 				p.tipReach = 0.5f;
+				p.tipBack = 26.0f * size / kMetre;
+				p.tipForward = a_set.nippleForward * 0.01f;
+				p.spot = FromWorld(between);  // between the two: his chest is worked out round there, so that the skin can be found before any liquid is near it
+				p.hasSpot = true;
 				static int said = -1;
 				if (said != found) {
 					said = found;
@@ -1420,12 +1436,21 @@ namespace hs::DrawTest
 						}
 					}
 					const auto opening = found ? sum / static_cast<float>(found) : pelvis + front * (2.0f * size) - RE::NiPoint3{ 0, 0, 10.0f * size };
-					auto       way = opening - pelvis;
+					// The skin is looked for straight up between the legs, from under the opening: looked for
+					// along a line that leant forward, it was a thigh's as often as not (0.9.20). The stream
+					// then leaves between straight down and forward and down, as StreamAngle says.
+					auto way = opening - pelvis;
 					way = way.Length() > 0.5f ? way / way.Length() : RE::NiPoint3{ 0, 0, -1 };
-					way = way + front * 0.45f;  // down and a little forward
+					way = way + RE::NiPoint3{ 0, 0, -1.5f };
 					way = way / way.Length();
+					auto aim = RE::NiPoint3{ 0, 0, -1 } + front * 0.9f;
+					aim = aim / aim.Length();
 					p.tipDirection = { way.x, way.y, way.z };
+					p.tipAim = { aim.x, aim.y, aim.z };
+					p.hasAim = true;
 					p.tip = FromWorld(opening + way * (14.0f * size));  // from outside: the skin is looked for back from there
+					p.spot = FromWorld(opening);
+					p.hasSpot = true;
 					p.tipReach = 0.3f;
 					p.hasTip = true;
 					if (said != found) {

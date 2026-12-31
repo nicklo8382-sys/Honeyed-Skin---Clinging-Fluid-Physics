@@ -94,6 +94,13 @@ namespace hs
 		Vec3                face, middle;       // middle: of the body
 		Vec3                tip, tipDirection;  // of the shaft
 		bool                hasTip = false;
+		Vec3                tipAim2;       // and of the second place
+		float               tipBack = 0;   // m from the tip back to where the place is taken to be if no skin is found
+		float               tipForward = 0;  // m the stream starts in front of (+) or behind (-) the place found: the user's own
+		Vec3                tipAim;        // the way a stream leaves with StreamAngle = 1, if that is not the way the skin is looked for
+		bool                hasAim = false;
+		Vec3                spot;          // about where on him that is: the skin round there is worked out, so that it can be looked for
+		bool                hasSpot = false;
 		float               tipReach = 0;  // m the skin is looked for back from the tip, if not the 8 cm of the shaft
 		Vec3                tip2, tipDirection2;  // a second place the same stream leaves him: the other nipple
 		bool                hasTip2 = false;

@@ -167,6 +167,9 @@ namespace hs::Menu
 				{ "StreamUses", "Stream from the vagina leaves from: 0 = by sex (a woman's vagina, a man's shaft), 1 = the vagina, 2 = the shaft (for a body with both)", "%.0f", 0.0f, 2.0f, 0, 1.0f, &s.streamUses, Bit(TestKind::kStreamVagina) },
 				{ "NippleSide", "Nipples: moved outward (+) or inward (-)", "%.1f cm", -8.0f, 8.0f, 0, 1.0f, &s.nippleSide, Bit(TestKind::kStreamNipples) },
 				{ "NippleUp", "Nipples: moved up (+) or down (-)", "%.1f cm", -8.0f, 8.0f, 0, 1.0f, &s.nippleUp, Bit(TestKind::kStreamNipples) },
+				{ "NippleForward", "Nipples: moved forward (+) or back (-) from the skin found there (or from the bones, if none is found)", "%.1f cm", -10.0f, 15.0f, 0, 1.0f, &s.nippleForward, Bit(TestKind::kStreamNipples) },
+				{ "NippleAngleOut", "Nipples: the streams leave outward (+) or inward (-) by", "%.0f deg", -40.0f, 80.0f, 0, 1.0f, &s.nippleAngleOut, Bit(TestKind::kStreamNipples) },
+				{ "NippleAngleUp", "Nipples: the streams leave upward (+) or downward (-) by", "%.0f deg", -85.0f, 85.0f, 0, 1.0f, &s.nippleAngleUp, Bit(TestKind::kStreamNipples) },
 				{ "StainMost", "Stains in cloth at once (one more, and the oldest goes). More costs puddles their room when there are very many", "%.0f", 50.0f, 800.0f, 0, 1.0f, &t.stainMost, kAll },
 				{ "DropStay", "Drops that have come to rest on walls and things, and their streaks, stay for", "%.0f s", 5.0f, 300.0f, 32, 1.0f, &t.dropStay, kAll },
 				{ "PuddleStay", "Puddles stay wet for (0 = as long as the liquid stays wet on skin)", "%.0f s", 0.0f, 600.0f, 32, 1.0f, &t.puddleStay, kAll },
@@ -297,7 +300,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.20 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.21 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
