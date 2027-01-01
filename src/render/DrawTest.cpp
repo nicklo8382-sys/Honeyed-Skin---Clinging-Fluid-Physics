@@ -2351,6 +2351,12 @@ namespace hs::DrawTest
 						const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
 						r.out = { n.x, n.y, n.z };
 						r.high *= kMetre * shrink;
+						if (off) {
+							// Nothing at all: with its height left it stood up from the skin as a thin solid fin
+							// along the whole streak, on skin that is not to show any liquid.
+							r.high = 0;
+							r.solid = 0;
+						}
 						ribs.push_back(r);
 					}
 					BuildStreak(g_streakVerts.data() + static_cast<std::size_t>(a_index) * StreakKind::kEach, ribs);
@@ -3018,7 +3024,8 @@ namespace hs::DrawTest
 			};
 			auto*      player = RE::PlayerCharacter::GetSingleton();
 			auto*      arms = player ? player->Get3D(true) : nullptr;
-			const bool on = a_on && a_set.firstArms && g_lateBody && arms && node->parent == arms && !g_swapping;
+			// (Not with the liquid switched off for first person: the arms' copy went on showing what it last held.)
+			const bool on = a_on && a_set.show && a_set.inFirst && a_set.firstArms && g_lateBody && arms && node->parent == arms && !g_swapping;
 			if (!on) {
 				if (std::exchange(g_armsShown, false)) {
 					each([](RE::BSGeometry* a_geom) { a_geom->SetAppCulled(true); });
@@ -3095,6 +3102,10 @@ namespace hs::DrawTest
 		{
 			auto* context = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().context;
 			if (!g_lateBody || g_swapping || !context) {
+				return;
+			}
+			// Nothing is drawn again in a view the liquid is switched off for: it has been cleared there.
+			if (auto* view = RE::PlayerCamera::GetSingleton(); !a_set.show || !(view && view->IsInFirstPerson() ? a_set.inFirst : a_set.inThird)) {
 				return;
 			}
 			const auto& nodes = g_lateBody->nodes;

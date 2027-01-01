@@ -1586,7 +1586,10 @@ namespace hs
 			last = run;
 			event = kRunEnded;
 		}
-		if (!known || again || more || jumped || (finished && !set.keepGoing) || set.kind != run.kind) {
+		// (On his body a jump does not start the test over: that cleared away everything there was, also what
+		// lay on the ground behind him, whenever a frame took long while he ran. His skin has its own rule
+		// for jumps.)
+		if (!known || again || more || (jumped && !body) || (finished && !set.keepGoing) || set.kind != run.kind) {
 			Begin(set, place, a, b, va, vb);
 		}
 		known = true;
