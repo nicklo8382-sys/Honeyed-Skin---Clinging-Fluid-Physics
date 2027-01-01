@@ -1760,6 +1760,36 @@ namespace hs
 						}
 					}
 				}
+				// A safety net for what the other rules leave out. They part a string that hangs too far or spans
+				// too far between two places it is stuck to with air between; they do not see two neighbouring
+				// points stuck to two parts of him that move apart (his hand and his thigh as he runs: spikes
+				// standing off his hand), nor a piece in the air that is drawn out by its own ends flying apart
+				// (over a metre long in the log). And a thick string only snaps by itself when it has thinned to
+				// the break radius, metres on. So: no stretch between two points is longer than 7 cm, and no
+				// piece longer than a metre; it parts there, or at its thinnest place.
+				if (body && !t.feeding && !t.bead && t.Segments() >= 2) {
+					std::size_t at = t.Segments();
+					float       most = 0.07f, all = 0;
+					for (std::size_t k = 0; k < t.Segments(); ++k) {
+						all += t.len[k];
+						if (t.len[k] > most) {
+							most = t.len[k];
+							at = k;
+						}
+					}
+					if (at == t.Segments() && all > 1.0f) {
+						at = t.Segments() / 2;
+						for (std::size_t k = 1; k + 1 < t.Segments(); ++k) {
+							if (t.Radius(k) < t.Radius(at)) {
+								at = k;
+							}
+						}
+					}
+					if (at < t.Segments() && Cut(t, at, r.fresh)) {
+						++r.snaps;
+						++r.parted;
+					}
+				}
 				if (!t.feeding && Snap(t, fluid, r.fresh)) {
 					++r.snaps;
 					for (const Thread* p : { static_cast<const Thread*>(&t), r.fresh.empty() ? nullptr : static_cast<const Thread*>(&r.fresh.back()) }) {
