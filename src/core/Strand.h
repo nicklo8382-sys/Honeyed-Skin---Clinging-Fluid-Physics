@@ -66,6 +66,7 @@ namespace hs
 		float stain[3] = { 150.0f, 140.0f, 120.0f };  // red, green, blue, 0..255: a stain in a bed, a bedroll, a sack
 		float settle = 6.0f;           // s: how long a string lies on the ground before it runs into a puddle
 		float gathers = 0.3f;          // ml: less than this, alone on dry ground, lies there four times as long
+		float lasts = 0.0f;            // s: this liquid's own longest time before it is cleared away, whatever else happens. 0: as the safety net for all liquids says
 	};
 
 	// The same liquid after some time on the skin. a_thick: this piece against the rest, 1 = the same.

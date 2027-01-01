@@ -46,6 +46,13 @@ namespace hs
 		std::size_t Count() const { return tris.size(); }
 		const std::vector<Tri>& Tris() const { return tris; }
 		bool        Covers(const Vec3& a_at) const { return reach > 0 && Length(a_at - middle) < reach; }
+		// Further off than what was read, less a_margin m: nothing is known about what is there. (Never,
+		// when nobody has said how far it was read.)
+		bool        Beyond(const Vec3& a_at, float a_margin = 0) const
+		{
+			const float dx = a_at.x - middle.x, dy = a_at.y - middle.y;
+			return reach > 0 && dx * dx + dy * dy > (reach - a_margin) * (reach - a_margin);
+		}
 
 		// The highest face liquid can lie on at or under this height, straight down. kNone: none within a_down m.
 		// a_withLoose false: loose things are not there (what a puddle lies on). a_isLoose: whether it is one.

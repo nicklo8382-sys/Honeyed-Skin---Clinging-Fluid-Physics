@@ -144,7 +144,7 @@ namespace hs
 		for (int k = 0; k < 80 && !marks.empty(); ++k) {
 			auto& m = marks[markTurn++ % marks.size()];
 			Scene::Hit hit;
-			if (m.loose && !scene.Beside((m.a + m.b) * 0.5f + m.normal * 0.004f, 0.012f, hit)) {
+			if (m.loose && !scene.Beyond((m.a + m.b) * 0.5f, 1.0f) && !scene.Beside((m.a + m.b) * 0.5f + m.normal * 0.004f, 0.012f, hit)) {
 				m.age = 3 * stay;  // gone at the next turn
 			}
 		}
@@ -160,6 +160,13 @@ namespace hs
 				continue;
 			}
 			r.old += dt;
+			if (oldest > 0 && r.old > oldest) {
+				r.volume = 0;  // the safety net: a stain in cloth goes this way too
+				continue;
+			}
+			if (scene.Beyond(r.at, 1.0f)) {
+				continue;  // too far off to know whether its face is still there: it stays as it is
+			}
 			Scene::Hit hit;
 			// None lasts for ever, whatever it does: one that goes round and round in the rim of a basket
 			// comes to rest after a while, like any other.

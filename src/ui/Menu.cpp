@@ -109,6 +109,7 @@ namespace hs::Menu
 				{ "Hold", "Slow to start: lies still until pulled harder than this, or shaken", "%.0f Pa", 0.0f, 100.0f, 0, 1.0f, &f.hold, kSkin },
 				{ "Warming", "Gets runnier as it warms up on the skin", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.warming, kSkin },
 				{ "Stay", "Dries after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
+				{ "Lasts", "This liquid's own longest time before all of it is cleared away (0: as the safety net for all liquids says)", "%.0f min", 0.0f, 600.0f, 0, 1.0f / 60.0f, &f.lasts, kAll },
 				{ "Drying", "Drying: how much it dulls, slows and leaves a mark. Any value above 0.33 turns fully pale (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
 				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
 				{ "Fling", "Thrown off by a hard swing of an arm or a leg (0: never, it always rides along)", "%.2f", 0.0f, 2.0f, 0, 1.0f, &f.fling, kSkin },
@@ -174,6 +175,7 @@ namespace hs::Menu
 				{ "NippleAngleUp", "Nipples: the streams leave upward (+) or downward (-) by", "%.0f deg", -85.0f, 85.0f, 0, 1.0f, &s.nippleAngleUp, Bit(TestKind::kStreamNipples) },
 				{ "StainMost", "Stains in cloth at once (one more, and the oldest goes). More costs puddles their room when there are very many", "%.0f", 50.0f, 800.0f, 0, 1.0f, &t.stainMost, kAll },
 				{ "DropStay", "Drops that have come to rest on walls and things, and their streaks, stay for", "%.0f s", 5.0f, 300.0f, 32, 1.0f, &t.dropStay, kAll },
+				{ "KeepFor", "Safety net: nothing of the liquid stays longer than this, wherever it is and whatever went wrong (0: no such net)", "%.0f min", 0.0f, 120.0f, 0, 1.0f / 60.0f, &t.keepFor, kAll },
 				{ "PuddleStay", "Puddles stay wet for (0 = as long as the liquid stays wet on skin)", "%.0f s", 0.0f, 600.0f, 32, 1.0f, &t.puddleStay, kAll },
 				{ "Seep", "Amount inside him", "%.0f ml", 1.0f, 300.0f, 32, 1.0f, &t.seep, kSeeps },
 				{ "SeepOpen", "How open he is (sets how fast it runs out)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &t.seepOpen, kSeeps },
@@ -302,7 +304,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.45 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.46 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show

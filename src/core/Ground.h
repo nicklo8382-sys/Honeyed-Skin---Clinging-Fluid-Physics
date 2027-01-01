@@ -34,8 +34,24 @@ namespace hs
 		float dryAfter = 0;  // s a puddle stays wet. 0: as long as the liquid does on skin
 		float landed = 0, missed = 0;  // m3 that came down on it, and that came down outside it or left with a cell
 
-		// Moves the square to be around this place, and the puddles with it. What leaves it is gone.
+		// Moves the square to be around this place, and the puddles with it. What leaves it is put in
+		// left: whoever owns this keeps it, and gives it back with Restore when the square is there again.
 		void Centre(const Vec3& a_middle, float a_flat);
+		// A wet cell that is not in the square: which cell of the world, what it lay on and how much.
+		struct Kept
+		{
+			int   x = 0, y = 0;
+			float high = 0, deep = 0, age = 0;
+		};
+		std::vector<Kept> left;  // only while nothing else uses this
+		bool              Holds(int a_x, int a_y, int a_margin) const;  // is that cell of the world in the square, this many cells from its edge
+		// Puts one back. False: its cell is not in the square (or too near its edge) now.
+		bool Restore(const Kept& a_kept);
+		// Liquid only runs within this far of this place (0: everywhere). Further off nobody knows for
+		// sure what it lies on any more: it stands as it is, and goes on drying.
+		Vec3  liveAt;
+		float liveWithin = 0;
+		float oldest = 0;  // s: a cell that has been wet for longer is cleared, whatever else. 0: never
 		// Heights from a square of the same size that may lie a little differently. Only while nothing
 		// else uses this.
 		void Take(int a_firstX, int a_firstY, const std::vector<float>& a_high, const std::vector<std::uint8_t>& a_wall);

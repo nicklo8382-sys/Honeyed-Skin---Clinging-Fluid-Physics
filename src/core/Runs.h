@@ -60,6 +60,7 @@ namespace hs
 		std::vector<Mark> marks;
 		std::size_t       markTurn = 0;  // which marks on loose things are looked at next
 		float             stay = 30;  // s until a streak is a dried mark; as long again until it is gone
+		float             oldest = 0;  // s: the safety net. A drop or a stain older than this is cleared, whatever kind it is. 0: never
 		std::vector<Run> runs;
 		std::vector<Off> off;
 		int              joined = 0, landed = 0, fell = 0;  // so far, for the log

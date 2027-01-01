@@ -80,6 +80,7 @@ namespace hs::DrawTest
 		std::vector<Vertex> g_streakVerts;
 		std::uint32_t       g_shownStreaks = StreakKind::streaks;
 		std::vector<Vertex> g_filmVerts;
+		std::vector<char>   g_filmOff;  // on the arms' copy: 1 this spot is not on his forearms or hands, 2 and has been put where one that is lies
 		std::vector<std::uint16_t> g_filmCorners;
 		std::array<std::uint32_t, Film::kPieces> g_shownFilm{};  // corners the graphics card still shows, for each piece
 		std::array<std::uint64_t, Film::kPieces> g_sentMark{};   // and the mark of the ones it has
@@ -2152,6 +2153,7 @@ namespace hs::DrawTest
 			g_test.ground.Unlearn();
 			g_test.upper.Unlearn();
 			g_test.runs.Clear();
+			g_test.ForgetFar();  // what was kept out of reach counted from the same place and room
 			g_test.scene.reset();
 			SKSE::log::info("shapes: {}; all shapes are read again", a_why);
 		}
@@ -2424,10 +2426,53 @@ namespace hs::DrawTest
 							if (!g_armsOnly && g_hideHis && HisTri(d.tri)) {
 								l = RE::NiPoint3{};
 							}
+							if (g_armsOnly) {
+								g_filmOff[k] = !ArmTri(d.tri);  // (each spot by one thread only)
+							}
 							const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
 							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, shown, d.dry);
 						}
 					});
+				}
+				// The arms' copy holds the layer of his whole body and of everyone with him, and only what is on
+				// his forearms and hands is to show. The rest had no depth and lay 3 mm under the skin, which
+				// is still drawn: in the pass for his arms, over everything else, as a dim figure where he or
+				// the others stand. Now the rest is no triangle at all. The spots right beside his arms stay
+				// where they are (the layer thins out to them); every other spot off his arms goes to where
+				// one of those lies if it shares a triangle with one, and to one point if not.
+				if (g_armsOnly && corners > 0) {
+					const auto three = [&](std::uint32_t c, std::size_t v[3]) {
+						v[0] = piece->corners[c], v[1] = piece->corners[c + 1], v[2] = piece->corners[c + 2];
+						return v[0] < spots && v[1] < spots && v[2] < spots;
+					};
+					std::size_t v[3];
+					for (std::uint32_t c = 0; c + 2 < corners; c += 3) {
+						if (three(c, v) && (!g_filmOff[v[0]] || !g_filmOff[v[1]] || !g_filmOff[v[2]])) {
+							for (const auto e : v) {
+								g_filmOff[e] = g_filmOff[e] ? 3 : 0;  // beside his arms
+							}
+						}
+					}
+					for (std::uint32_t c = 0; c + 2 < corners; c += 3) {
+						if (!three(c, v)) {
+							continue;
+						}
+						const auto stays = [&](std::size_t e) { return g_filmOff[e] == 0 || g_filmOff[e] == 3; };
+						const int  at = stays(v[0]) ? 0 : stays(v[1]) ? 1 : stays(v[2]) ? 2 : -1;
+						for (const auto e : v) {
+							if (stays(e)) {
+								continue;
+							}
+							auto& p = g_filmVerts[e].pos;
+							if (at >= 0) {
+								const auto& q = g_filmVerts[v[static_cast<std::size_t>(at)]].pos;
+								p[0] = q[0], p[1] = q[1], p[2] = q[2];
+								g_filmOff[e] = 2;  // placed
+							} else if (g_filmOff[e] == 1) {
+								p[0] = p[1] = p[2] = 0;
+							}
+						}
+					}
 				}
 				const auto t0 = Clock::now();
 				const auto send = [&](auto* a_buffer, const void* a_from, std::size_t a_bytes) {
@@ -3393,6 +3438,12 @@ namespace hs::DrawTest
 			g_total.Add(g_minute);
 			g_minute = {};
 			LogLine("TOTAL", g_total);
+			{
+				const auto& f = g_test.outThere;
+				SKSE::log::info("out of reach: {} puddle cells and {} strings are kept there now | so far {} cells kept, {} back; {} strings kept, {} back; {} cleared by the safety net (its time {:.0f} min), {} for being too many, everything cleared {} times",
+					g_test.parked[0].size() + g_test.parked[1].size(), g_test.asleep.size(), f.parked, f.back, f.slept, f.woke, f.expired,
+					(Menu::Get().test.fluid.lasts > 0 ? Menu::Get().test.fluid.lasts : Menu::Get().test.keepFor) / 60.0f, f.over, f.wiped);
+			}
 			SKSE::log::info("threads: player update {}, draw {} | attached {} times", g_updateThread.load(), g_drawThread.load(), g_attaches.load());
 		}
 
@@ -3627,6 +3678,7 @@ namespace hs::DrawTest
 				g_verts.resize(kVerts);
 				g_streakVerts.resize(StreakKind::kVerts);
 				g_filmVerts.resize(Film::kSpots);
+				g_filmOff.resize(Film::kSpots);
 				g_filmCorners.assign(Film::kTriangles * 3, 0);
 				g_shownFilm.fill(Film::kTriangles * 3);
 				g_sentMark.fill(0);

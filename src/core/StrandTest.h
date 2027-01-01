@@ -75,6 +75,7 @@ namespace hs
 		float    stainMost = 400.0f;  // stains in cloth at once: one more, and the oldest goes
 		float    dropStay = 30.0f;    // s a drop that has come to rest on a wall or a thing, and the streak behind one, stays before it has dried away
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
+		float    keepFor = 1800.0f;   // s: the safety net. Nothing of the liquid stays longer than this, wherever it is and whatever went wrong (a liquid can have its own time: Fluid::lasts). 0: no such net
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
 		bool     keepGoing = false;   // do not start over at the end
@@ -187,6 +188,28 @@ namespace hs
 			};
 			std::vector<None> nones;  // cells looked up, moved from the upper level to the lower, let go because what they lay on moved, strings that became runs
 		} shapes;
+		// Liquid that lies further off than anything is known about the world: puddles the square of ground
+		// has left behind, and strings that lie or hang out there. It is kept as it was, costs nothing, is
+		// not drawn, and comes back when he does. None of it for ever: see TestSettings::keepFor.
+		struct Parked
+		{
+			Ground::Kept cell;
+			float        since = 0;  // on farClock
+		};
+		std::vector<Parked>                   parked[2];  // of the ground, and of the upper level
+		std::vector<std::pair<Thread, float>> asleep;     // and since when
+		struct OutThere
+		{
+			int parked = 0, back = 0, slept = 0, woke = 0, expired = 0, over = 0, wiped = 0;  // so far, for the log
+		} outThere;
+		void ForgetFar()
+		{
+			parked[0].clear();
+			parked[1].clear();
+			asleep.clear();
+			ground.left.clear();
+			upper.left.clear();
+		}
 		Figure              figure;  // the body, filled in by the caller before each update
 		float               time = 0;
 		float               slowMotion = 1;  // how fast time runs for the liquid: his body does not slow down
@@ -209,6 +232,7 @@ namespace hs
 			ground.Clear();
 			upper.Clear();
 			runs.Clear();
+			ForgetFar();
 			bodies.Clear();  // the next body may be another one
 			again = true;
 		}
@@ -306,6 +330,8 @@ namespace hs
 		bool    Level(float a_x, float a_y, float a_on) const;  // enough of it around for a puddle: not the top of one stone in a wall
 		float   Solid(float a_x, float a_y, float a_from, float a_down = 8.0f, float a_least = Scene::kFlat) const;
 		void    Survey(Ground& a_g, int a_which);
+		void    FarAway(const TestSettings& a_set, float a_dt);  // see parked
+		float   farClock = 0, farLook = 0, sinceFresh = 0, pouredSeen = 0;
 		void    HandOver();
 	};
 }

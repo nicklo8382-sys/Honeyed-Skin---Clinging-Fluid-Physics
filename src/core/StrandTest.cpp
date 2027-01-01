@@ -228,6 +228,7 @@ namespace hs
 			trails.Clear();
 			film.Clear();
 			ground.Clear();
+			ForgetFar();
 			poured = drained = removed = 0;
 			run = {};
 		}
@@ -445,6 +446,9 @@ namespace hs
 	{
 		const float c = Ground::kCell;
 		const float mx = (static_cast<float>(Ground::Number(x)) + 0.5f) * c, my = (static_cast<float>(Ground::Number(y)) + 0.5f) * c;
+		if (scene && scene->Beyond({ mx, my, from }, 0.5f)) {
+			return;  // further off than the shapes were read: "nothing there" would not be true. It stays unknown
+		}
 		float       h = Lies(mx, my, from);
 		// The upper level holds what stands on a floor: a table top, a shelf. Where the floor itself is on that
 		// level (a room upstairs: there is something under its boards), a cell under a table was learned as
@@ -589,6 +593,9 @@ namespace hs
 		for (std::size_t i = 0; i < (std::min<std::size_t>)(wet, 3000) && learn > 0; ++i) {
 			float x = 0, y = 0;
 			g.WetPlace(surveyTurn[which]++, x, y);
+			if (scene && scene->Beyond({ x, y, 0.0f }, 1.0f)) {
+				continue;  // out where nothing is known: it stands as it is (see Ground::liveWithin)
+			}
 			float own = g.Own(x, y);
 			if (own <= 0.5f * Ground::kUnknown) {
 				// Wet, and nobody knows what it lies on: looked up from a little above him.
@@ -1364,6 +1371,133 @@ namespace hs
 		std::erase_if(pieces, [](const Thread& t) { return t.volume.empty(); });
 	}
 
+	// Liquid too far off for anything to be known about what it lies on. Until 0.9.46 it was lost there:
+	// puddles when the square of ground moved on without them, strings when the shapes under them were
+	// no longer read and they fell through the floor.
+	void StrandTest::FarAway(const TestSettings& set, float dt)
+	{
+		farClock += dt;
+		// The safety net: nothing stays longer than this, whatever else happens to it or fails to.
+		const float most = set.fluid.lasts > 0 ? set.fluid.lasts : set.keepFor;
+		ground.oldest = upper.oldest = runs.oldest = (std::max)(0.0f, most);
+		const bool read = scene && scene->reach > 0 && useHeights;
+		for (Ground* g : { &ground, &upper }) {
+			g->liveAt = read ? scene->middle : Vec3{};
+			g->liveWithin = read ? (std::max)(1.0f, scene->reach - 1.0f) : 0.0f;
+		}
+		for (int w = 0; w < 2; ++w) {
+			Ground& g = w ? upper : ground;
+			for (const auto& k : g.left) {
+				parked[w].push_back({ k, farClock });
+			}
+			outThere.parked += static_cast<int>(g.left.size());
+			g.left.clear();
+		}
+		if (poured != pouredSeen) {
+			pouredSeen = poured;
+			sinceFresh = 0;
+		} else {
+			sinceFresh += dt;
+		}
+		if (most > 0) {
+			// A string or drop older than that is gone, wherever it is.
+			std::erase_if(pieces, [&](const Thread& t) {
+				if (t.age <= most || t.feeding) {
+					return false;
+				}
+				removed += t.TotalVolume();
+				++outThere.expired;
+				return true;
+			});
+			// And when nothing new has come for that long, everything there is must be that old: all of it
+			// goes, also what no other rule would ever have taken away.
+			if (sinceFresh > most + 10.0f) {
+				sinceFresh = 0;
+				if (!pieces.empty() || !film.Empty() || !trails.lines.empty() || ground.Wet() + upper.Wet() > 0 || !runs.runs.empty() || !runs.marks.empty() || !parked[0].empty() || !parked[1].empty() || !asleep.empty()) {
+					++outThere.wiped;
+					pieces.clear();
+					trails.Clear();
+					film.Clear();
+					ground.Clear();
+					upper.Clear();
+					runs.Clear();
+					ForgetFar();
+				}
+			}
+		}
+		if ((farLook -= dt) > 0) {
+			return;
+		}
+		farLook = 0.5f;
+		for (int w = 0; w < 2; ++w) {
+			Ground& g = w ? upper : ground;
+			auto&   list = parked[w];
+			for (std::size_t k = 0; k < list.size();) {
+				Ground::Kept cell = list[k].cell;
+				cell.age += farClock - list[k].since;  // it went on drying out there
+				bool done = most > 0 && cell.age > most;
+				outThere.expired += done;
+				if (!done && g.Holds(cell.x, cell.y, 8) && g.Restore(cell)) {
+					done = true;
+					++outThere.back;
+				}
+				if (done) {
+					list[k] = list.back();
+					list.pop_back();
+				} else {
+					++k;
+				}
+			}
+			// No more than this is kept: the oldest goes first.
+			constexpr std::size_t kMost = 150000, kDownTo = 120000;
+			if (list.size() > kMost) {
+				std::nth_element(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(list.size() - kDownTo), list.end(), [](const Parked& a, const Parked& b) { return a.since < b.since; });
+				outThere.over += static_cast<int>(list.size() - kDownTo);
+				list.erase(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(list.size() - kDownTo));
+			}
+		}
+		if (!(scene && scene->reach > 0 && useStrands)) {
+			return;
+		}
+		const auto beyond = [&](const Thread& t, float margin) {
+			return !t.pos.empty() && scene->Beyond(t.pos[0], margin) && scene->Beyond(t.pos[t.pos.size() / 2], margin) && scene->Beyond(t.pos.back(), margin);
+		};
+		for (std::size_t k = 0; k < asleep.size();) {
+			auto&       t = asleep[k].first;
+			const float slept = farClock - asleep[k].second;
+			bool        done = most > 0 && t.age + slept > most;
+			outThere.expired += done;
+			if (!done && !beyond(t, 2.0f) && pieces.size() + 16 < kMaxPieces) {
+				t.age += slept;
+				pieces.push_back(std::move(t));
+				done = true;
+				++outThere.woke;
+			}
+			if (done) {
+				asleep.erase(asleep.begin() + static_cast<std::ptrdiff_t>(k));  // in order: the oldest stay first
+			} else {
+				++k;
+			}
+		}
+		// What lies or hangs out there, on nothing of him and fed by nothing, and has come to rest.
+		for (std::size_t k = 0; k < pieces.size();) {
+			auto&      t = pieces[k];
+			const bool rests = !t.volume.empty() && !t.feeding && t.trail < 0 && t.Touching() == 0 && !t.Rooted(0) && !t.Rooted(1) && !t.held[1] && (!t.held[0] || t.pinned > 0) &&
+			                   (t.lain > 0.3f || t.pinned > 0 || t.faced > 0.2f);
+			if (rests && beyond(t, 1.0f)) {
+				asleep.emplace_back(std::move(t), farClock);
+				pieces.erase(pieces.begin() + static_cast<std::ptrdiff_t>(k));
+				++outThere.slept;
+			} else {
+				++k;
+			}
+		}
+		if (constexpr std::size_t kMost = 300; asleep.size() > kMost) {
+			outThere.over += static_cast<int>(asleep.size() - kMost);
+			asleep.erase(asleep.begin(), asleep.begin() + static_cast<std::ptrdiff_t>(asleep.size() - kMost));
+		}
+	}
+
 	StrandTest::Event StrandTest::Update(const TestSettings& set, const TestPlace& place, float dt)
 	{
 		if (dt <= 0) {
@@ -1378,6 +1512,7 @@ namespace hs
 				// The two ways know different heights for the same cell: it starts with none, and dry.
 				ground.Unlearn();
 				upper.Unlearn();
+				ForgetFar();
 			}
 			usePuddles = puddles;
 			useStrands = have && set.realStrands;
@@ -1396,6 +1531,7 @@ namespace hs
 				recheck[1] = upper.Wet() * 3 / 2 + 16;
 			}
 		}
+		FarAway(set, dt);
 		film.use = std::clamp(static_cast<int>(set.layerPieces + 0.5f), 1, Film::kPieces);
 		const float real = dt;  // after a hitch the hands have moved for this long, not for the clamped time
 		dt = (std::min)(dt, 0.05f);
@@ -1937,6 +2073,9 @@ namespace hs
 		run.mostPieces = (std::max)(run.mostPieces, static_cast<int>(pieces.size()));
 		float left = trails.Volume() + trails.dried + film.Volume() + film.dried + film.soak.volume;
 		for (const auto& t : pieces) {
+			left += t.TotalVolume();
+		}
+		for (const auto& [t, since] : asleep) {
 			left += t.TotalVolume();
 		}
 		if (poured > 0) {

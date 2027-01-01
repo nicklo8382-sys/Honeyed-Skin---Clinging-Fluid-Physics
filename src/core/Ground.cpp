@@ -83,6 +83,12 @@ namespace hs
 			return;
 		}
 		const int dx = x - firstX, dy = y - firstY;
+		for (const auto i : wet) {  // what the square leaves behind
+			const int ox = static_cast<int>(i % wide), oy = static_cast<int>(i / wide);
+			if (deep[i] > 0 && (ox - dx < 0 || oy - dy < 0 || ox - dx >= wide || oy - dy >= wide) && left.size() < 400000) {
+				left.push_back({ ox + firstX, oy + firstY, high[i], deep[i], age[i] });
+			}
+		}
 		firstX = x;
 		firstY = y;
 		std::vector<float> h(high.size(), kUnknown), d(deep.size(), 0.0f), a(age.size(), 0.0f);
@@ -119,6 +125,36 @@ namespace hs
 		rim[1].swap(r1);
 		deep.swap(d);
 		age.swap(a);
+	}
+
+	bool Ground::Holds(int a_x, int a_y, int a_margin) const
+	{
+		const int cx = a_x - firstX, cy = a_y - firstY;
+		return !deep.empty() && cx >= a_margin && cy >= a_margin && cx < wide - a_margin && cy < wide - a_margin;
+	}
+
+	bool Ground::Restore(const Kept& a_kept)
+	{
+		if (!Holds(a_kept.x, a_kept.y, 4) || a_kept.deep <= 0) {
+			return false;
+		}
+		const auto i = Cell(a_kept.x - firstX, a_kept.y - firstY);
+		if (!high.empty() && high[i] <= 0.5f * kUnknown && a_kept.high > 0.5f * kNone) {
+			high[i] = a_kept.high;  // nobody has looked there since: it lies on what it lay on
+			++known;
+		}
+		if (Pit(i)) {
+			missed += a_kept.deep * kCell * kCell;  // what it lay on has been found to be gone
+			return true;
+		}
+		if (deep[i] <= 0) {
+			wet.push_back(static_cast<std::uint32_t>(i));
+			age[i] = a_kept.age;
+		} else {
+			age[i] = (age[i] * deep[i] + a_kept.age * a_kept.deep) / (deep[i] + a_kept.deep);
+		}
+		deep[i] += a_kept.deep;
+		return true;
 	}
 
 	void Ground::Take(int a_firstX, int a_firstY, const std::vector<float>& a_high, const std::vector<std::uint8_t>& a_wall)
@@ -482,6 +518,13 @@ namespace hs
 		for (std::size_t k = 0; k < n; ++k) {
 			const auto  i = wet[k];
 			const int   cx = static_cast<int>(i % wide), cy = static_cast<int>(i / wide);
+			if (liveWithin > 0) {
+				const float px = (static_cast<float>(cx + firstX) + 0.5f) * kCell - liveAt.x, py = (static_cast<float>(cy + firstY) + 0.5f) * kCell - liveAt.y;
+				if (px * px + py * py > liveWithin * liveWithin) {
+					age[i] += dt;  // too far off to know what is around it: it stands as it is
+					continue;
+				}
+			}
 			if (Pit(i)) {
 				// Wet, and found since to be over nothing (it lay where nobody knew the height, and that was
 				// looked up afterwards: at the edge of the world there is none). It is gone. Left there it
@@ -635,6 +678,11 @@ namespace hs
 			const int   cx = static_cast<int>(i % wide) + firstX, cy = static_cast<int>(i / wide) + firstY;
 			const auto  patch = static_cast<std::uint32_t>(Number(static_cast<float>(cx) * kCell * 0.08f) * 73856093) ^ static_cast<std::uint32_t>(Number(static_cast<float>(cy) * kCell * 0.08f) * 19349663);
 			const float stays = (std::max)(1.0f, dryAfter > 0 ? dryAfter : f.stay) * (0.75f + 0.5f * static_cast<float>((patch * 2654435761u) >> 24) / 255.0f);
+			if (oldest > 0 && age[i] > oldest) {  // the safety net: nothing lies for ever
+				dried += deep[i] * kCell * kCell;
+				deep[i] = 0;
+				continue;
+			}
 			const float past = age[i] - stays;
 			if (past <= 0) {
 				continue;
@@ -675,6 +723,7 @@ namespace hs
 	{
 		std::fill(deep.begin(), deep.end(), 0.0f);
 		wet.clear();
+		left.clear();
 		over.clear();
 		spills.clear();
 		waiting.clear();
