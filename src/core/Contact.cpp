@@ -1296,6 +1296,7 @@ namespace hs
 			const Vec3  carried = At(c.shape, step + 1).ToWorld(c.local);
 			const Vec3  speed = (carried - t.pos[i]) * (1 / h);
 			const Vec3  jolt = (speed - c.carry) * (0.25f / h);  // smoothed over about four steps
+			c.jolt = Length(jolt);
 			c.carry += (speed - c.carry) * 0.25f;
 			const Vec3  carriedSpeed = c.carry;
 			c.grown = (std::min)(1.0f, c.grown + h / 0.15f);

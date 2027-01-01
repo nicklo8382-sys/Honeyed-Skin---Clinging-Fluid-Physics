@@ -112,6 +112,7 @@ namespace hs::Menu
 				{ "Drying", "Drying: how much it dulls, slows and leaves a mark. Any value above 0.33 turns fully pale (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
 				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
 				{ "Fling", "Thrown off by a hard swing of an arm or a leg (0: never, it always rides along)", "%.2f", 0.0f, 2.0f, 0, 1.0f, &f.fling, kSkin },
+				{ "Jerk", "A string on skin comes apart into drops when the skin is jerked harder than this (0: never; lower: sooner)", "%.0f m/s2", 0.0f, 100.0f, 0, 1.0f, &f.jerk, kSkin },
 				{ "SplashSpeed", "Speed needed to splash: higher = fewer splashes", "%.1f m/s", 0.5f, 12.0f, 0, 1.0f, &f.splashSpeed, kSkin },
 				{ "SplashFlight", "Fall needed to splash: higher = fewer splashes", "%.0f cm", 0.0f, 200.0f, 0, 100.0f, &f.splashFlight, kSkin },
 				{ "Drag", "Air drag", "%.2f", 0.0f, 2.0f, 0, 1.0f, &f.drag, kAll },
@@ -301,13 +302,15 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.43 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.44 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
 				<< "\n; 1 = does not start over at the end, to watch it dry\nKeepGoing = " << s.test.keepGoing
 				<< "\n; 1 = the liquid also lands on the people near him. Children are always left out\nPartner = " << s.partner
 				<< "\n; how many people besides him at most (1 to 8), and within how many metres (1 to 8)\nPeopleMost = " << s.peopleMost << "\nPeopleReach = " << s.peopleReach
+				<< "\n; 1 = someone with liquid on them keeps it when they walk away\nPeopleKeep = " << s.peopleKeep
+				<< "\n; 1 = a safety net: all liquid is dropped when he has gone 28 m from where it began. 0 = not before 500 m\nDropFar = " << s.dropFar
 				<< "\n; 1 = the liquid is worked out and drawn in first person / in third person. 0 for a view never played in: it costs nothing there\nInFirstPerson = " << s.inFirst << "\nInThirdPerson = " << s.inThird
 				<< "\n; 1 = drops, strings and puddles stay drawn in first person\nFirstPerson = " << s.firstPerson
 				<< "\n; 1 = in first person the layer and the streaks on his forearms and hands show on his arms\nFirstArms = " << s.firstArms
@@ -459,6 +462,7 @@ namespace hs::Menu
 			bool        changed = Checkbox("Liquid in first person", &s.inFirst);
 			changed = Checkbox("Liquid in third person", &s.inThird) || changed;
 			changed = Checkbox("Show the test", &s.show) || changed;
+			changed = Checkbox("Safety net: all liquid is dropped when he has gone 28 m from where it began (off: not before 500 m)", &s.dropFar) || changed;
 			for (int i = 0; i < static_cast<int>(TestKind::kTotal); ++i) {
 				const auto kind = static_cast<TestKind>(i);
 				bool       on = s.test.kind == kind;
@@ -481,6 +485,7 @@ namespace hs::Menu
 				if (s.partner) {
 					changed = SliderFloat("People besides him, at most (the nearest first; each one costs)", &s.peopleMost, 1.0f, 8.0f, "%.0f", 0) || changed;
 					changed = SliderFloat("How near they must be", &s.peopleReach, 1.0f, 8.0f, "%.1f m", 0) || changed;
+					changed = Checkbox("Someone with liquid on them keeps it when they walk away (off: it goes when they are out of reach)", &s.peopleKeep) || changed;
 				}
 			}
 			static bool firstOpen = false;  // folded away until asked for
@@ -592,6 +597,10 @@ namespace hs::Menu
 				s.partner = val != 0;
 			} else if (k == "PeopleMost") {
 				s.peopleMost = std::clamp(std::round(val), 1.0f, 8.0f);
+			} else if (k == "PeopleKeep") {
+				s.peopleKeep = val != 0;
+			} else if (k == "DropFar") {
+				s.dropFar = val != 0;
 			} else if (k == "PeopleReach") {
 				s.peopleReach = std::clamp(val, 1.0f, 8.0f);
 			} else if (k == "FirstPerson") {

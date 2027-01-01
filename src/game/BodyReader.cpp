@@ -25,6 +25,64 @@ namespace hs::BodyReader
 		std::atomic<bool>            g_forget{ true };
 		std::atomic<bool>            g_keptClear{ false };  // the skin kept of each person is to be thrown away
 		std::atomic<int>             g_madeLast{ 0 };
+		// The skin kept of each person, by who they are and what they look like. A person can be kept
+		// more than once: small loose pieces come and go, and each way they look is its own skin.
+		struct Kept
+		{
+			std::uint32_t               id = 0;
+			std::uint64_t               looks = 0;
+			std::shared_ptr<const Body> body;
+			std::uint64_t               used = 0;
+			std::vector<std::uint64_t>  meshes;  // the meshes it was made from, in their order
+			std::vector<std::string>    bones;   // and the bones: a body is only used again for the very same ones in the same order
+		};
+		std::vector<Kept> g_kept;
+		std::mutex        g_keptLock;
+		std::uint64_t     g_keptTurn = 0;
+		constexpr std::size_t kKeptMost = 16;
+
+		std::vector<std::uint64_t> MeshIds(const BodySource& a_source)
+		{
+			std::vector<std::uint64_t> ids;
+			for (const auto& mesh : a_source.meshes) {
+				ids.push_back(mesh.id);
+			}
+			return ids;
+		}
+		std::vector<std::string> BoneNames(const BodySource& a_source)
+		{
+			std::vector<std::string> names;
+			for (const auto& bone : a_source.bones) {
+				names.push_back(bone.name);
+			}
+			return names;
+		}
+		// The body kept for this person as they are now, or null. Any thread.
+		std::shared_ptr<const Body> KeptFor(std::uint32_t a_id, std::uint64_t a_looks, const BodySource& a_source)
+		{
+			const std::scoped_lock lock(g_keptLock);
+			for (auto& k : g_kept) {
+				if (k.id == a_id && k.looks == a_looks && k.meshes == MeshIds(a_source) && k.bones == BoneNames(a_source)) {
+					k.used = ++g_keptTurn;
+					return k.body;
+				}
+			}
+			return nullptr;
+		}
+		bool IsKept(std::uint32_t a_id, std::uint64_t a_looks)
+		{
+			const std::scoped_lock lock(g_keptLock);
+			return std::any_of(g_kept.begin(), g_kept.end(), [&](const Kept& a_k) { return a_k.id == a_id && a_k.looks == a_looks; });
+		}
+		void Keep(std::uint32_t a_id, std::uint64_t a_looks, const BodySource& a_source, std::shared_ptr<const Body> a_body)
+		{
+			const std::scoped_lock lock(g_keptLock);
+			std::erase_if(g_kept, [&](const Kept& a_k) { return a_k.id == a_id && a_k.looks == a_looks; });
+			if (g_kept.size() >= kKeptMost) {  // the one not used for longest goes
+				g_kept.erase(std::min_element(g_kept.begin(), g_kept.end(), [](const Kept& a_a, const Kept& a_b) { return a_a.used < a_b.used; }));
+			}
+			g_kept.push_back({ a_id, a_looks, std::move(a_body), ++g_keptTurn, MeshIds(a_source), BoneNames(a_source) });
+		}
 		std::atomic<std::uint32_t>   g_serial{ 0 };
 
 		// Main thread only.
@@ -462,6 +520,54 @@ namespace hs::BodyReader
 
 	void Forget() { g_forget = true; }
 
+	void Warm(const std::vector<Who>& a_ahead, const RE::BSGeometry* a_ours)
+	{
+		static Clock::time_point last;
+		const auto               now = Clock::now();
+		if (g_busy || g_making || g_forget.load() || now - last < std::chrono::milliseconds(300)) {
+			return;
+		}
+		last = now;
+		for (const auto& who : a_ahead) {
+			if (!who.root || who.id == 0) {
+				continue;
+			}
+			std::vector<RE::BSGeometry*> found;
+			std::uint64_t                looks = 0;
+			RE::BSVisit::TraverseScenegraphGeometries(who.root, [&](RE::BSGeometry* a_geom) {
+				if (a_geom && Counts(a_geom, a_ours, nullptr)) {
+					found.push_back(a_geom);
+					const auto count = a_geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount;
+					looks += (std::hash<std::string>{}(a_geom->name.c_str() ? a_geom->name.c_str() : "") ^ count) * 1099511628211ull + 1;
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			if (found.empty() || IsKept(who.id, looks)) {
+				continue;
+			}
+			auto got = std::make_shared<Gathered>();
+			for (auto* geom : found) {
+				Read(geom, *got, 0, who.id);
+			}
+			// Only the plain numbers go to the helper: nodes and meshes are let go of here.
+			got->nodes.clear();
+			got->meshes.clear();
+			got->faces.clear();
+			if (got->source.meshes.empty()) {
+				continue;
+			}
+			g_busy = true;
+			std::thread([got, id = who.id, looks] {
+				const auto t0 = Clock::now();
+				auto       body = std::make_shared<const Body>(MakeBody(got->source));
+				Keep(id, looks, got->source, body);
+				SKSE::log::info("body: the skin of {:08X}, who is not near enough yet, made ahead in {:.0f} ms ({} triangles)", id, std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), body->tris.size());
+				g_busy = false;
+			}).detach();
+			return;  // one at a time
+		}
+	}
+
 	void Inner(bool a_on)
 	{
 		if (g_inner != a_on) {
@@ -633,42 +739,21 @@ namespace hs::BodyReader
 		g_busy = true;
 		std::thread([ready = ready.get(), parts, ms, meshCount] {
 			const auto t0 = Clock::now();
-			// The skin kept of each person, by who they are and what they look like. Only this helper
-			// touches it, and there is only one at a time.
-			struct Kept
-			{
-				std::uint32_t               id = 0;
-				std::uint64_t               looks = 0;
-				std::shared_ptr<const Body> body;
-				std::uint64_t               used = 0;
-			};
-			static std::vector<Kept> kept;
-			static std::uint64_t     turn = 0;
 			if (g_keptClear.exchange(false)) {
-				kept.clear();
+				const std::scoped_lock lock(g_keptLock);
+				g_kept.clear();
 			}
-			++turn;
 			int           made = 0;
 			std::uint32_t meshes = 0;
 			bool          first = true;
 			for (const auto& part : *parts) {
-				std::shared_ptr<const Body> body;
-				for (auto& k : kept) {
-					if (k.id == part.id && k.looks == part.looks) {
-						k.used = turn;
-						body = k.body;
-						break;
-					}
-				}
+				std::shared_ptr<const Body> body = KeptFor(part.id, part.looks, part.got->source);
 				if (!body) {
 					body = std::make_shared<const Body>(MakeBody(part.got->source));
 					++made;
-					std::erase_if(kept, [&](const Kept& a_k) { return a_k.id == part.id; });  // how they looked before
-					if (kept.size() >= 10) {  // the one not used for longest goes
-						kept.erase(std::min_element(kept.begin(), kept.end(), [](const Kept& a_a, const Kept& a_b) { return a_a.used < a_b.used; }));
-					}
-					kept.push_back({ part.id, part.looks, body, turn });
+					Keep(part.id, part.looks, part.got->source, body);
 				}
+				ready->people.push_back({ part.id, static_cast<std::uint32_t>(first ? 0 : ready->body.tris.size()), 0 });
 				if (first) {
 					ready->body = *body;
 					first = false;
@@ -676,6 +761,7 @@ namespace hs::BodyReader
 					Join(ready->body, *body, meshes);
 				}
 				meshes += static_cast<std::uint32_t>(part.got->source.meshes.size());
+				ready->people.back()[2] = static_cast<std::uint32_t>(ready->body.tris.size());
 			}
 			g_madeLast = made;
 			for (std::uint32_t i = 0; i < ready->body.points.size(); ++i) {

@@ -1760,6 +1760,28 @@ namespace hs
 						}
 					}
 				}
+				// A string lying loose on skin that is jerked (a stride, a turn, a blow) does not whip about: it
+				// comes apart into drops, which ride with the skin. A long one a drop at a time from its end, a
+				// short one all at once. Not one that is held, hangs or is still fed.
+				if (body && fluid.jerk > 0 && !t.feeding && !t.bead && !t.hangs && !t.held[0] && !t.held[1] && t.Segments() > 2) {
+					float worst = 0;
+					for (const auto& k : t.touch) {
+						if (k.shape >= 0) {
+							worst = (std::max)(worst, k.jolt);
+						}
+					}
+					if (worst > fluid.jerk) {
+						if (t.Segments() >= 5) {
+							// The drop comes off its far end, so that the rest goes on being worked this frame.
+							// (What is cut off waits for the next one.)
+							if (Cut(t, t.Segments() - 3, r.fresh)) {
+								++r.parted;
+							}
+						} else {
+							t.RoundOff();
+						}
+					}
+				}
 				// A safety net for what the other rules leave out. They part a string that hangs too far or spans
 				// too far between two places it is stuck to with air between; they do not see two neighbouring
 				// points stuck to two parts of him that move apart (his hand and his thigh as he runs: spikes
@@ -1767,7 +1789,16 @@ namespace hs
 				// (over a metre long in the log). And a thick string only snaps by itself when it has thinned to
 				// the break radius, metres on. So: no stretch between two points is longer than 7 cm, and no
 				// piece longer than a metre; it parts there, or at its thinnest place.
-				if (body && !t.feeding && !t.bead && t.Segments() >= 2) {
+				if (body && !t.feeding && !t.bead && !t.held[0] && !t.held[1] && t.Segments() <= 2) {
+					// A drop cannot part: drawn out between two places it is gathered up into one again.
+					for (std::size_t k = 0; k < t.Segments(); ++k) {
+						if (t.len[k] > 0.07f) {
+							t.RoundOff();
+							++r.parted;
+							break;
+						}
+					}
+				} else if (body && !t.feeding && !t.bead && t.Segments() >= 3) {
 					std::size_t at = t.Segments();
 					float       most = 0.07f, all = 0;
 					for (std::size_t k = 0; k < t.Segments(); ++k) {

@@ -44,6 +44,8 @@ namespace hs::Menu
 		bool         firstArms = true;    // first person: the layer and the streaks on his forearms and hands show on the arms the game draws then
 		bool         inFirst = true, inThird = true;  // the liquid is worked out and drawn in first person / in third person
 		bool         firstPerson = true;  // the liquid stays drawn when the game hides his body for first person
+		bool         peopleKeep = true;  // someone with liquid on them stays in it when they walk away
+		bool         dropFar = true;     // a safety net: all liquid is dropped when he has gone 28 m from where it began
 		float        peopleMost = 3.0f;  // how many people besides him, at most
 		float        peopleReach = 3.0f; // m: how near they must be
 		bool         partner = false;    // test: the person nearest to him is part of the body the liquid lands on

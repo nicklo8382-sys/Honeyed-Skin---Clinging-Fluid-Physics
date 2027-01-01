@@ -38,6 +38,7 @@ namespace hs::BodyReader
 		std::vector<Face>                          faces;
 		std::uint32_t                              serial = 0;
 		std::vector<char>                          gone;    // for each mesh: missing for longer than a swap takes
+		std::vector<std::array<std::uint32_t, 3>>  people;  // each person in it: who (0 the player), their first triangle, one past their last
 	};
 
 	// Puts the faces' points where they are now. a_rest: one for each point of the body.
@@ -52,6 +53,11 @@ namespace hs::BodyReader
 	void Follow(Ready& a_ready, const std::vector<Who>& a_who, const RE::BSGeometry* a_ours, std::vector<std::uint32_t>& a_new);
 
 	void Forget();  // read again at the next check
+
+	// Main thread, after Check. Makes and keeps the skin of people who are not in the body yet (a_ahead,
+	// the nearest first), one at a time and only while nothing else is being read, so that they are
+	// there at once when they come near enough.
+	void Warm(const std::vector<Who>& a_ahead, const RE::BSGeometry* a_ours);
 
 	// Whether what is inside him is read as well: the rim and passage of his bottom, the lining of his
 	// mouth. For the tests that start there. A change reads him again.

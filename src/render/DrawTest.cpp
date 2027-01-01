@@ -403,6 +403,9 @@ namespace hs::DrawTest
 			Clock::time_point seen;  // last within reach
 		};
 		std::vector<Person>                     g_people;            // the others, in the order they came
+		std::vector<BodyReader::Who>            g_comers;            // people not near enough yet, the nearest first: their skin is made ahead
+		std::vector<std::uint32_t>              g_wetPeople;         // who has liquid on them (from the drawing, where it may be looked at)
+		Clock::time_point                       g_wetLooked;
 		Clock::time_point                       g_partnerLooked{};
 		std::vector<std::uint32_t>              g_leftOut;           // those the search has said it left out, once each
 		std::size_t         g_mostSpots = 0;
@@ -478,13 +481,14 @@ namespace hs::DrawTest
 		// a_reach metres. Children never are: see ChildCheck. Main thread. Looked for twice a second. Someone
 		// who is in stays in until they have been further away than a third more for two seconds, so that
 		// one who stands at the edge does not come and go (each change has everybody's skin read again).
-		void FindPeople(RE::Actor* a_player, bool a_wanted, bool a_again, int a_most, float a_reach)
+		void FindPeople(RE::Actor* a_player, bool a_wanted, bool a_again, int a_most, float a_reach, bool a_keepWet)
 		{
 			if (!a_wanted) {
 				if (!g_people.empty()) {
 					SKSE::log::info("people: none (switched off)");
 				}
 				g_people.clear();
+				g_comers.clear();
 				return;
 			}
 			const auto now = Clock::now();
@@ -506,24 +510,33 @@ namespace hs::DrawTest
 				return a_actor && a_actor != a_player && a_actor->Is3DLoaded() && a_actor->Get3D(false) && a_actor->GetPosition().GetDistance(here) < a_within;
 			};
 			const auto name = [](RE::Actor* a_actor) { return a_actor && a_actor->GetDisplayFullName() ? a_actor->GetDisplayFullName() : "someone"; };
+			// Someone with liquid on them stays in it however far they walk, for as long as the game has them
+			// there (a_keepWet). At most four such besides those who are near; the one away longest goes first.
+			const auto wet = [&](RE::Actor* a_actor) {
+				return a_keepWet && a_actor && a_actor->Is3DLoaded() && a_actor->Get3D(false) && std::find(g_wetPeople.begin(), g_wetPeople.end(), a_actor->GetFormID()) != g_wetPeople.end();
+			};
+			std::size_t away_ = 0;
 			for (std::size_t i = g_people.size(); i-- > 0;) {
 				const auto kept = g_people[i].who.get();
 				if (usable(kept.get(), keep)) {
 					g_people[i].seen = now;
+				} else if (wet(kept.get()) && away_ < 4) {
+					++away_;  // (seen is left as it is: it tells how long they have been away)
 				} else if (!kept || !kept->Is3DLoaded() || now - g_people[i].seen > std::chrono::seconds(2)) {
 					SKSE::log::info("people: {} is out of it (gone or too far away), {} left", name(kept.get()), g_people.size() - 1);
 					g_people.erase(g_people.begin() + static_cast<std::ptrdiff_t>(i));
 				}
 			}
-			while (g_people.size() > most) {  // the limit was lowered: the last to come goes
+			const std::size_t full = most + away_;  // those kept for their liquid do not take the place of someone near
+			while (g_people.size() > full) {  // the limit was lowered: the last to come goes
 				SKSE::log::info("people: {} is out of it (over the limit of {})", name(g_people.back().who.get().get()), most);
 				g_people.pop_back();
 			}
-			std::vector<std::pair<float, RE::Actor*>> near_;
+			std::vector<std::pair<float, RE::Actor*>> near_, ahead;
 			if (auto* lists = RE::ProcessLists::GetSingleton()) {
 				for (const auto& handle : lists->highActorHandles) {
 					const auto actor = handle.get();
-					if (!usable(actor.get(), reach)) {
+					if (!usable(actor.get(), 15.0f * kMetre)) {
 						continue;
 					}
 					if (std::any_of(g_people.begin(), g_people.end(), [&](const Person& a_p) { return a_p.who == handle; })) {
@@ -537,18 +550,27 @@ namespace hs::DrawTest
 						}
 						continue;
 					}
-					near_.emplace_back(actor->GetPosition().GetDistance(here), actor.get());
+					const float d = actor->GetPosition().GetDistance(here);
+					(d < reach ? near_ : ahead).emplace_back(d, actor.get());
 				}
 			}
 			std::sort(near_.begin(), near_.end(), [](const auto& a_a, const auto& a_b) { return a_a.first < a_b.first; });
+			// Those within 15 m who are not near enough yet: their skin is made ahead, one at a time (BodyReader::Warm).
+			std::sort(ahead.begin(), ahead.end(), [](const auto& a_a, const auto& a_b) { return a_a.first < a_b.first; });
+			g_comers.clear();
+			for (const auto& [d, actor] : ahead) {
+				if (g_comers.size() < 5) {
+					g_comers.push_back({ actor->Get3D(false), actor->GetFormID() });
+				}
+			}
 			for (const auto& [away, actor] : near_) {
-				if (g_people.size() >= most) {
+				if (g_people.size() >= full) {
 					// Full: someone a good metre nearer than the furthest of them takes that one's place.
 					std::size_t furthest = 0;
 					float       far_ = -1;
 					for (std::size_t i = 0; i < g_people.size(); ++i) {
 						const auto  kept = g_people[i].who.get();
-						const float d = kept ? kept->GetPosition().GetDistance(here) : 1e9f;
+						const float d = kept && !wet(kept.get()) ? kept->GetPosition().GetDistance(here) : -2.0f;
 						if (d > far_) {
 							far_ = d;
 							furthest = i;
@@ -1659,11 +1681,12 @@ namespace hs::DrawTest
 				BodyReader::Forget();
 			}
 			if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-				FindPeople(player, a_set.partner, again, static_cast<int>(a_set.peopleMost), a_set.peopleReach);
+				FindPeople(player, a_set.partner, again, static_cast<int>(a_set.peopleMost), a_set.peopleReach, a_set.peopleKeep);
 			}
 			People(a_root);
 			BodyReader::Inner(g_inner);
 			BodyReader::Check(g_who, g_geom.load());
+			BodyReader::Warm(g_comers, g_geom.load());
 			if (g_next) {
 				if (g_test.figure.body == &g_next->body) {  // the last update has moved the liquid over
 					g_body = g_next;
@@ -2182,7 +2205,9 @@ namespace hs::DrawTest
 				}
 			}
 			// Positions far from the world's middle are coarse, so everything counts from where he stands.
-			if (root->world.translate.GetDistance(g_origin) > 2000.0f) {
+			// (28 m, as a safety net: everything is dropped then. Switched off, not before 500 m: positions are
+			// still fine to a thirtieth of a millimetre there.)
+			if (root->world.translate.GetDistance(g_origin) > (a_set.dropFar ? 2000.0f : 35000.0f)) {
 				g_test.Restart();
 				g_origin = root->world.translate;
 				g_test.pieces.clear();
@@ -3156,6 +3181,38 @@ namespace hs::DrawTest
 				g_shownStreaks = StreakKind::streaks;
 			}
 			g_hideHis = split;
+			// Who has liquid on them, for FindPeople: looked at here, where nothing works beside the game.
+			if (g_body && Clock::now() - g_wetLooked > std::chrono::milliseconds(400)) {
+				g_wetLooked = Clock::now();
+				g_wetPeople.clear();
+				const auto& people = g_body->people;
+				const auto  whose = [&](int a_tri) {
+					for (const auto& p : people) {
+						if (a_tri >= 0 && static_cast<std::uint32_t>(a_tri) >= p[1] && static_cast<std::uint32_t>(a_tri) < p[2]) {
+							if (p[0] != 0 && std::find(g_wetPeople.begin(), g_wetPeople.end(), p[0]) == g_wetPeople.end()) {
+								g_wetPeople.push_back(p[0]);
+							}
+							return;
+						}
+					}
+				};
+				if (people.size() > 1) {
+					int last = -1;
+					for (const auto& d : g_test.film.drawn) {
+						if (d.deep > 0 && d.tri != last) {
+							whose(last = d.tri);
+						}
+					}
+					for (const auto& piece : g_test.pieces) {
+						for (const auto& touch : piece.touch) {
+							if (touch.shape >= 0) {
+								whose(touch.shape);
+								break;
+							}
+						}
+					}
+				}
+			}
 			g_armsWant = ownEyes && a_set.firstArms && camera_ && camera_->IsInFirstPerson();
 			g_armLift = a_set.firstLift * 0.001f;
 			g_armFollow = std::clamp(a_set.firstFollow, 0.0f, 1.0f);

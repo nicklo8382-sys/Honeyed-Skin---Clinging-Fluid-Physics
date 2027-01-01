@@ -40,6 +40,7 @@ namespace hs
 		float skin = 10.0f;            // Pa s: resists sliding over skin
 		float grip = 60.0f;            // Pa: how hard it holds on to skin
 		float splatter = 0.5f;         // 0..1: how much flies off on a hard hit
+		float jerk = 20.0f;            // m/s2: a string lying on skin that is jerked harder than this comes apart into drops (0: never)
 		float fling = 1.0f;            // 0..2: how easily a hard swing of a limb throws liquid off it (0: never)
 		float splashSpeed = 4.0f;      // m/s: nothing flies off below this, for a drop of 0.2 ml. Bigger ones need less
 		float splashFlight = 0.2f;     // m: nor before it has flown this far
@@ -90,6 +91,7 @@ namespace hs
 		Vec3  carry;       // speed of the skin under it
 		Vec3  normal;      // away from the skin
 		float grown = 0;   // 0..1: how far it has flattened, for drawing
+		float jolt = 0;    // m/s2: how hard the skin under it was jerked in the last step
 		float flown = 0;   // m through the air since it last touched skin
 	};
 
