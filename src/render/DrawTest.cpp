@@ -122,9 +122,74 @@ namespace hs::DrawTest
 		bool                                                    g_armsOnly = false;      // the writing that is going on is that of the arms
 		bool                                                    g_armsShown = false;
 		bool ArmTri(int a_tri) { return a_tri >= 0 && static_cast<std::size_t>(a_tri) < g_armTri.size() && g_armTri[static_cast<std::size_t>(a_tri)]; }
+		std::vector<char>                                       g_armHand;      // for each triangle of his body: of a hand or a finger
 		std::vector<char>                                       g_armNear;      // for each triangle of his body: of his arms at all, the upper arm too
 		std::vector<std::int16_t>                               g_armLead;      // for each of those triangles: the bone it hangs on most (-1: not one of them)
 		std::size_t g_armMost = 80;  // drops and strings drawn on his first-person arms at once (a setting)
+		// With other people in the body: which of its triangles are his own. In first person only what lies on
+		// him is hidden, and what lies on the others stays drawn.
+		std::vector<char>        g_hisTri;
+		const BodyReader::Ready* g_hisFor = nullptr;
+		RE::NiAVObject*          g_hisRoot = nullptr;
+		bool                     g_hideHis = false;  // this frame his own skin's liquid is left out of his body's copy, the others' is drawn
+		void HisMap(const BodyReader::Ready& a_ready)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* own = player ? player->Get3D(false) : nullptr;
+			const auto& body = a_ready.body;
+			if (g_hisFor == &a_ready && g_hisRoot == own && g_hisTri.size() == body.tris.size()) {
+				return;
+			}
+			g_hisFor = &a_ready;
+			g_hisRoot = own;
+			std::vector<char> his(a_ready.nodes.size(), 0);
+			for (std::size_t i = 0; i < a_ready.nodes.size(); ++i) {
+				int climbed = 0;
+				for (RE::NiAVObject* up = a_ready.nodes[i].get(); up && climbed < 64; up = up->parent, ++climbed) {
+					if (up == own) {
+						his[i] = 1;
+						break;
+					}
+				}
+			}
+			g_hisTri.assign(body.tris.size(), 1);
+			for (std::size_t t = 0; t < body.tris.size(); ++t) {
+				const auto& point = body.points[body.tris[t].p[0]];
+				float       most = -1;
+				for (int k = 0; k < 4; ++k) {
+					const auto bone = point.link[static_cast<std::size_t>(k)] < body.links.size() ? body.links[point.link[static_cast<std::size_t>(k)]].bone : 0xFFFFFFFFu;
+					if (bone < his.size() && point.weight[static_cast<std::size_t>(k)] > most) {
+						most = point.weight[static_cast<std::size_t>(k)];
+						g_hisTri[t] = his[bone];
+					}
+				}
+			}
+			SKSE::log::info("people: {} of the body's {} triangles are his own", std::count(g_hisTri.begin(), g_hisTri.end(), char(1)), g_hisTri.size());
+		}
+		bool HisTri(int a_tri) { return a_tri < 0 || static_cast<std::size_t>(a_tri) >= g_hisTri.size() || g_hisTri[static_cast<std::size_t>(a_tri)]; }
+		// A strand held by or lying on his own skin only (none of it on anyone else).
+		bool OnHimself(const Thread& a_t)
+		{
+			bool his = false;
+			for (const int e : { 0, 1 }) {
+				if (a_t.Rooted(e)) {
+					if (!HisTri(a_t.root[e].tri)) {
+						return false;
+					}
+					his = true;
+				}
+			}
+			for (const auto& touch : a_t.touch) {
+				if (touch.shape >= 0) {
+					if (!HisTri(touch.shape)) {
+						return false;
+					}
+					his = true;
+				}
+			}
+			return his;
+		}
+
 		// The forearm or hand a strand lies on or hangs from: one of its triangles, or -1. Also -1 for one that
 		// lies on or hangs from anything else of him as well (his other side, his body): it is moved as a whole
 		// with the arm, and its other end would miss what it sticks to.
@@ -151,6 +216,17 @@ namespace hs::DrawTest
 				}
 			}
 			return on;
+		}
+		// A strand touches or hangs from a hand or a finger.
+		bool OnHand(const Thread& a_t)
+		{
+			const auto is = [](int a_tri) { return a_tri >= 0 && static_cast<std::size_t>(a_tri) < g_armHand.size() && g_armHand[static_cast<std::size_t>(a_tri)]; };
+			for (const auto& touch : a_t.touch) {
+				if (is(touch.shape)) {
+					return true;
+				}
+			}
+			return (a_t.Rooted(0) && is(a_t.root[0].tri)) || (a_t.Rooted(1) && is(a_t.root[1].tri));
 		}
 		bool IsArmGeom(const RE::BSGeometry* a_geom)
 		{
@@ -188,6 +264,7 @@ namespace hs::DrawTest
 			auto*             player = RE::PlayerCharacter::GetSingleton();
 			auto*             own = player ? player->Get3D(false) : nullptr;
 			std::vector<char> lower(nodes.size(), 0);  // of a forearm or a hand, not the upper arm
+			std::vector<char> hand(nodes.size(), 0);   // of a hand or a finger
 			for (std::size_t i = 0; i < nodes.size(); ++i) {
 				std::string name(nodes[i] && nodes[i]->name.c_str() ? nodes[i]->name.c_str() : "");
 				for (auto& c : name) {
@@ -210,6 +287,7 @@ namespace hs::DrawTest
 					continue;
 				}
 				lower[i] = name.find("upperarm") == std::string::npos;
+				hand[i] = name.find("hand") != std::string::npos || name.find("finger") != std::string::npos || name.find("thumb") != std::string::npos;
 				// The bone itself on the first-person arms, or the nearest above it that they have (they
 				// leave out the small ones that only turn a sleeve).
 				int steps = 0;
@@ -256,6 +334,7 @@ namespace hs::DrawTest
 			g_armTri.assign(body.tris.size(), 0);
 			g_armLead.assign(body.tris.size(), -1);
 			g_armNear.assign(body.tris.size(), 0);
+			g_armHand.assign(body.tris.size(), 0);
 			for (std::size_t t = 0; t < body.tris.size(); ++t) {
 				bool all = true, any = true;
 				for (const auto p : body.tris[t].p) {
@@ -285,6 +364,7 @@ namespace hs::DrawTest
 							g_armLead[t] = static_cast<std::int16_t>(bone);
 						}
 					}
+					g_armHand[t] = g_armLead[t] >= 0 && hand[static_cast<std::size_t>(g_armLead[t])];
 				}
 			}
 			SKSE::log::info("first person: {} of the body's {} bones are placed by the arms' own, {} of its {} triangles are forearm or hand", std::count_if(g_armFrom.begin(), g_armFrom.end(), [](auto* a_node) { return a_node != nullptr; }), nodes.size(),
@@ -317,7 +397,12 @@ namespace hs::DrawTest
 		std::uint64_t                           g_puddleMark = 0;
 		std::uint32_t                           g_puddleShown = Film::kTriangles * 3;
 		std::vector<BodyReader::Who>            g_who;               // whose skin makes up the body: him, and the partner if there is one
-		RE::ActorHandle                         g_partner;
+		struct Person
+		{
+			RE::ActorHandle   who;
+			Clock::time_point seen;  // last within reach
+		};
+		std::vector<Person>                     g_people;            // the others, in the order they came
 		Clock::time_point                       g_partnerLooked{};
 		std::vector<std::uint32_t>              g_leftOut;           // those the search has said it left out, once each
 		std::size_t         g_mostSpots = 0;
@@ -389,15 +474,17 @@ namespace hs::DrawTest
 			return { d.x, d.y, d.z };
 		}
 
-		// The person nearest to him, for the test with a partner. Children never are: see ChildCheck.
-		// Main thread. Looked for twice a second; the one found is kept while they stay close.
-		void FindPartner(RE::Actor* a_player, bool a_wanted, bool a_again)
+		// The people near him the liquid lands on as well: the nearest first, up to a_most of them within
+		// a_reach metres. Children never are: see ChildCheck. Main thread. Looked for twice a second. Someone
+		// who is in stays in until they have been further away than a third more for two seconds, so that
+		// one who stands at the edge does not come and go (each change has everybody's skin read again).
+		void FindPeople(RE::Actor* a_player, bool a_wanted, bool a_again, int a_most, float a_reach)
 		{
 			if (!a_wanted) {
-				if (g_partner) {
-					SKSE::log::info("partner: none (switched off)");
+				if (!g_people.empty()) {
+					SKSE::log::info("people: none (switched off)");
 				}
-				g_partner = {};
+				g_people.clear();
 				return;
 			}
 			const auto now = Clock::now();
@@ -407,43 +494,59 @@ namespace hs::DrawTest
 			g_partnerLooked = now;
 			if (a_again) {
 				g_leftOut.clear();  // asked again: everyone is looked at afresh
-				g_partner = {};
+				g_people.clear();
 			}
-			const auto here = a_player->GetPosition();
-			const auto usable = [&](RE::Actor* a_actor, float a_within) {
+			const std::size_t most = static_cast<std::size_t>(std::clamp(a_most, 1, 8));
+			const float       reach = std::clamp(a_reach, 1.0f, 8.0f) * kMetre, keep = reach * 1.33f;
+			const auto        here = a_player->GetPosition();
+			const auto        usable = [&](RE::Actor* a_actor, float a_within) {
 				return a_actor && a_actor != a_player && a_actor->Is3DLoaded() && a_actor->Get3D(false) && a_actor->GetPosition().GetDistance(here) < a_within;
 			};
-			if (const auto kept = g_partner.get(); usable(kept.get(), 300.0f)) {
+			const auto name = [](RE::Actor* a_actor) { return a_actor && a_actor->GetDisplayFullName() ? a_actor->GetDisplayFullName() : "someone"; };
+			for (std::size_t i = g_people.size(); i-- > 0;) {
+				const auto kept = g_people[i].who.get();
+				if (usable(kept.get(), keep)) {
+					g_people[i].seen = now;
+				} else if (!kept || !kept->Is3DLoaded() || now - g_people[i].seen > std::chrono::seconds(2)) {
+					SKSE::log::info("people: {} is out of it (gone or too far away), {} left", name(kept.get()), g_people.size() - 1);
+					g_people.erase(g_people.begin() + static_cast<std::ptrdiff_t>(i));
+				}
+			}
+			while (g_people.size() > most) {  // the limit was lowered: the last to come goes
+				SKSE::log::info("people: {} is out of it (over the limit of {})", name(g_people.back().who.get().get()), most);
+				g_people.pop_back();
+			}
+			if (g_people.size() >= most) {
 				return;
 			}
-			RE::Actor* best = nullptr;
-			float      nearest = 180.0f;  // game units: a little over two and a half metres
+			std::vector<std::pair<float, RE::Actor*>> near_;
 			if (auto* lists = RE::ProcessLists::GetSingleton()) {
 				for (const auto& handle : lists->highActorHandles) {
 					const auto actor = handle.get();
-					if (!usable(actor.get(), nearest)) {
+					if (!usable(actor.get(), reach)) {
+						continue;
+					}
+					if (std::any_of(g_people.begin(), g_people.end(), [&](const Person& a_p) { return a_p.who == handle; })) {
 						continue;
 					}
 					std::string why;
 					if (ChildCheck::IsChild(actor.get(), why)) {
 						if (std::find(g_leftOut.begin(), g_leftOut.end(), actor->GetFormID()) == g_leftOut.end()) {
 							g_leftOut.push_back(actor->GetFormID());
-							SKSE::log::info("partner: left out {} ({:08X}), a child: {}", actor->GetDisplayFullName(), actor->GetFormID(), why);
+							SKSE::log::info("people: left out {} ({:08X}), a child: {}", actor->GetDisplayFullName(), actor->GetFormID(), why);
 						}
 						continue;
 					}
-					nearest = actor->GetPosition().GetDistance(here);
-					best = actor.get();
+					near_.emplace_back(actor->GetPosition().GetDistance(here), actor.get());
 				}
 			}
-			const auto before = g_partner;
-			g_partner = best ? best->GetHandle() : RE::ActorHandle{};
-			if (g_partner != before) {
-				if (best) {
-					SKSE::log::info("partner: {} ({:08X}), {:.0f} cm away", best->GetDisplayFullName(), best->GetFormID(), nearest * 1.42875f);
-				} else {
-					SKSE::log::info("partner: nobody within reach");
+			std::sort(near_.begin(), near_.end(), [](const auto& a_a, const auto& a_b) { return a_a.first < a_b.first; });
+			for (const auto& [away, actor] : near_) {
+				if (g_people.size() >= most) {
+					break;
 				}
+				g_people.push_back({ actor->GetHandle(), now });
+				SKSE::log::info("people: {} ({:08X}) is in, {:.0f} cm away; {} besides him now (at most {}, within {:.1f} m)", name(actor), actor->GetFormID(), away * 1.42875f, g_people.size(), most, reach / kMetre);
 			}
 		}
 
@@ -451,9 +554,11 @@ namespace hs::DrawTest
 		void People(RE::NiAVObject* a_root)
 		{
 			g_who.assign(1, { a_root, 0 });
-			if (const auto partner = g_partner.get()) {
-				if (auto* root = partner->Get3D(false)) {
-					g_who.push_back({ root, partner->GetFormID() });
+			for (const auto& person : g_people) {
+				if (const auto actor = person.who.get()) {
+					if (auto* root = actor->Get3D(false)) {
+						g_who.push_back({ root, actor->GetFormID() });
+					}
 				}
 			}
 		}
@@ -1496,7 +1601,7 @@ namespace hs::DrawTest
 		}
 
 		// His body, where its bones are now. False while there is no body yet.
-		bool PlaceBody(RE::NiAVObject* a_root, bool a_empty, bool& a_fresh, bool a_partner)
+		bool PlaceBody(RE::NiAVObject* a_root, bool a_empty, bool& a_fresh, const Menu::Settings& a_set)
 		{
 			// Here and not in his update: that stops during scenes.
 			const bool again = Menu::RereadWanted();
@@ -1504,7 +1609,7 @@ namespace hs::DrawTest
 				BodyReader::Forget();
 			}
 			if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-				FindPartner(player, a_partner, again);
+				FindPeople(player, a_set.partner, again, static_cast<int>(a_set.peopleMost), a_set.peopleReach);
 			}
 			People(a_root);
 			BodyReader::Inner(g_inner);
@@ -2036,7 +2141,7 @@ namespace hs::DrawTest
 			}
 			bool other = false;
 			g_inner = a_set.test.kind == TestKind::kMouth || a_set.test.kind == TestKind::kInMouth;  // his tongue is read for these: two of the places are on it
-			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other, a_set.partner)) {
+			if (UsesBody(a_set.test.kind) && !PlaceBody(root, fresh, other, a_set)) {
 				Menu::SetStatus("Waiting for his body to be read.");
 				return now;
 			}
@@ -2160,7 +2265,7 @@ namespace hs::DrawTest
 					for (const auto& h : g_lateStreaks[static_cast<std::size_t>(a_index)]) {
 						const Pose here = SkinNow(h.tri, a_late);
 						Rib        r = h.rib;
-						const bool off = g_armsOnly && !ArmTri(h.tri);  // not on an arm: drawn as nothing
+						const bool off = g_armsOnly ? !ArmTri(h.tri) : g_hideHis && HisTri(h.tri);  // not on an arm (or, on his body's copy, on himself): drawn as nothing
 						const Vec3 out = here.ToWorld(r.out) - here.a;
 						for (auto& p : r.at) {
 							const auto l = turn * (ToWorld(off ? here.a : g_armsOnly ? here.ToWorld(p) + out * g_armLift : here.ToWorld(p)) - world.translate) * shrink;
@@ -2235,11 +2340,11 @@ namespace hs::DrawTest
 							const Vec3 out = pose.ToWorld(d.out) - pose.a;
 							// On his arms: off the skin of that other mesh, and its dry rim well under it, so the rim
 							// of the mesh never shows as a line.
-							const float shown = g_armsOnly && !ArmTri(d.tri) ? 0.0f : d.deep;
+							const float shown = (g_armsOnly ? !ArmTri(d.tri) : g_hideHis && HisTri(d.tri)) ? 0.0f : d.deep;
 							const float up = g_armLift - 0.003f * (1 - std::clamp(shown / 0.0002f, 0.0f, 1.0f));
 							const auto  l = turn * (ToWorld(g_armsOnly ? pose.ToWorld(d.at) + out * up : pose.ToWorld(d.at)) - world.translate) * shrink;
 							const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
-							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, g_armsOnly && !ArmTri(d.tri) ? 0.0f : d.deep, d.dry);
+							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, shown, d.dry);
 						}
 					});
 				}
@@ -2696,6 +2801,11 @@ namespace hs::DrawTest
 				if (on < 0) {
 					continue;
 				}
+				// Strings on his hands are left out: the fist he sees is shaped unlike his body's hand, and
+				// strings between its fingers were dragged about. Drops, the layer and the streaks stay.
+				if (piece.Segments() > 2 && !a_set.firstHands && OnHand(piece)) {
+					continue;
+				}
 				g_armMost = static_cast<std::size_t>(std::clamp(a_set.firstMost, 10.0f, 200.0f));
 				if (jobs.size() >= g_armMost) {
 					++g_minute.armOver;
@@ -2879,8 +2989,8 @@ namespace hs::DrawTest
 			HoldFace(g_lateBody->body, g_lateBones);
 			Bodies::Late(g_lateBody->body, g_lateBones);
 			double upload = 0;
-			WriteStreaks(a_set, !g_ownEyes, context, upload, true);
-			WriteFilm(a_set, !g_ownEyes, context, upload, true);
+			WriteStreaks(a_set, !g_ownEyes || g_hideHis, context, upload, true);
+			WriteFilm(a_set, !g_ownEyes || g_hideHis, context, upload, true);
 			WritePuddles(a_set, true, context, upload);
 			if (auto* camera = RE::PlayerCamera::GetSingleton()) {
 				DrawArms(a_set, context, false, g_ownEyes && camera->IsInFirstPerson());
@@ -2984,6 +3094,18 @@ namespace hs::DrawTest
 			// (Not hidden in first person: a mod that shows his whole body there. The liquid on it is then drawn as ever.)
 			const bool ownEyes = a_set.firstPerson && body_ && body_->GetAppCulled() && ((camera_ && camera_->IsInFirstPerson()) || body_ == g_hungRoot);
 			g_ownEyes = ownEyes;
+			// Other people are part of the body: what lies on them stays drawn, only his own is left out. (Not
+			// when the arms' copy shares his body's mesh file: then his body's copy cannot be drawn beside it.)
+			const bool split = ownEyes && g_who.size() > 1 && g_body && (g_armTube.load() || !g_armNode);
+			if (split) {
+				HisMap(*g_body);
+			}
+			if (split != g_hideHis) {  // what is drawn of the layer changes without the layer changing: all of it is written out afresh
+				g_shownFilm.fill(Film::kTriangles * 3);
+				g_sentMark.fill(0);
+				g_shownStreaks = StreakKind::streaks;
+			}
+			g_hideHis = split;
 			g_armsWant = ownEyes && a_set.firstArms && camera_ && camera_->IsInFirstPerson();
 			g_armLift = a_set.firstLift * 0.001f;
 			g_armFollow = std::clamp(a_set.firstFollow, 0.0f, 1.0f);
@@ -3024,7 +3146,7 @@ namespace hs::DrawTest
 					if (!(piece.Segments() == 2 ? a_set.showDrops : a_set.showStrings)) {
 						continue;
 					}
-					if (ownEyes && (OnHim(piece) || atEyes(piece))) {
+					if (ownEyes && ((split ? OnHimself(piece) : OnHim(piece)) || atEyes(piece))) {
 						continue;  // on a body that is not drawn: it would hang in the air where the body is
 					}
 					const bool wantsLong = piece.Segments() > 6;
@@ -3092,8 +3214,8 @@ namespace hs::DrawTest
 			ProbeShapes(a_set.probe >= 0.5f);
 			DumpScene(a_set.probe >= 1.5f, now.place);
 			Recolour(a_set.test.fluid, context);
-			WriteStreaks(a_set, visible && !ownEyes, context, streakUpload);
-			WriteFilm(a_set, visible && !ownEyes, context, streakUpload);
+			WriteStreaks(a_set, visible && (!ownEyes || split), context, streakUpload);
+			WriteFilm(a_set, visible && (!ownEyes || split), context, streakUpload);
 			WritePuddles(a_set, visible, context, streakUpload);
 			g_lateBody = visible && UsesBody(a_set.test.kind) && g_body && g_test.figure.body == &g_body->body ? g_body : nullptr;
 			g_armPlace = now.place;

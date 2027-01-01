@@ -37,12 +37,15 @@ namespace hs::Menu
 		float        shapesReach = 10.0f;   // m around him
 		float        puddleReflection = 0.15f;  // puddles face the sky, so the same strength shows all of it
 		bool         showStrings = true, showLayer = true, showDrops = true;  // to tell which of them draws something. Not kept
+		bool         firstHands = false;  // first person: strings on his hands and fingers are drawn as well (those on his forearms always are)
 		float        firstFollow = 0.35f; // s: how slowly his arms follow his chest for the liquid in first person
 		float        firstMost = 80.0f;   // drops and strings drawn on those arms at once
 		float        firstLift = 0.0f;    // mm: how far off the skin the liquid on those arms is drawn (they are another mesh than his body's)
 		bool         firstArms = true;    // first person: the layer and the streaks on his forearms and hands show on the arms the game draws then
 		bool         inFirst = true, inThird = true;  // the liquid is worked out and drawn in first person / in third person
 		bool         firstPerson = true;  // the liquid stays drawn when the game hides his body for first person
+		float        peopleMost = 3.0f;  // how many people besides him, at most
+		float        peopleReach = 3.0f; // m: how near they must be
 		bool         partner = false;    // test: the person nearest to him is part of the body the liquid lands on
 	};
 

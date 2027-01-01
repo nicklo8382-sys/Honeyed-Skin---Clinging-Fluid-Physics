@@ -300,16 +300,18 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.35 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.37 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
 				<< "\n; 1 = does not start over at the end, to watch it dry\nKeepGoing = " << s.test.keepGoing
-				<< "\n; 1 = test: the liquid also lands on the person nearest to him. Children are always left out\nPartner = " << s.partner
+				<< "\n; 1 = the liquid also lands on the people near him. Children are always left out\nPartner = " << s.partner
+				<< "\n; how many people besides him at most (1 to 8), and within how many metres (1 to 8)\nPeopleMost = " << s.peopleMost << "\nPeopleReach = " << s.peopleReach
 				<< "\n; 1 = the liquid is worked out and drawn in first person / in third person. 0 for a view never played in: it costs nothing there\nInFirstPerson = " << s.inFirst << "\nInThirdPerson = " << s.inThird
 				<< "\n; 1 = drops, strings and puddles stay drawn in first person\nFirstPerson = " << s.firstPerson
 				<< "\n; 1 = in first person the layer and the streaks on his forearms and hands show on his arms\nFirstArms = " << s.firstArms
 				<< "\n; mm: how far off the skin the liquid on his first-person arms is drawn\nFirstLift = " << s.firstLift
+				<< "\n; 1 = in first person strings on his hands and fingers are drawn as well (those on his forearms always are)\nFirstHands = " << s.firstHands
 				<< "\n; drops and strings drawn on his first-person arms at once, 10 to 200\nFirstMost = " << s.firstMost
 				<< "\n; seconds, 0 to 1: how slowly his arms follow his body's sway for the liquid in first person\nFirstFollow = " << s.firstFollow
 				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress, 9 runs out of his bottom, 10 of his mouth,\n; 11 starts inside his bottom, 12 inside his mouth, 13 stream from the shaft\nTest = " << static_cast<int>(s.test.kind) << "\n; One of the files in HoneyedSkin\\Liquids. What is set below goes before what is in that file.\nLiquid = " << s.liquid << "\n";
@@ -474,7 +476,11 @@ namespace hs::Menu
 				changed = Checkbox("Show strings", &s.showStrings) || changed;
 				changed = Checkbox("Show the layer and the streaks on the skin", &s.showLayer) || changed;
 				changed = Checkbox("Show loose drops", &s.showDrops) || changed;
-				changed = Checkbox("Test: the liquid also lands on the person nearest to him (within arm's reach). Children are always left out", &s.partner) || changed;
+				changed = Checkbox("The liquid also lands on the people near him. Children are always left out", &s.partner) || changed;
+				if (s.partner) {
+					changed = SliderFloat("People besides him, at most (the nearest first; each one costs)", &s.peopleMost, 1.0f, 8.0f, "%.0f", 0) || changed;
+					changed = SliderFloat("How near they must be", &s.peopleReach, 1.0f, 8.0f, "%.1f m", 0) || changed;
+				}
 			}
 			static bool firstOpen = false;  // folded away until asked for
 			Checkbox("Show the settings for first person", &firstOpen);
@@ -482,6 +488,7 @@ namespace hs::Menu
 				changed = Checkbox("Drops, strings and puddles stay drawn", &s.firstPerson) || changed;
 				changed = Checkbox("The liquid on his forearms and hands shows on his arms", &s.firstArms) || changed;
 				changed = SliderFloat("Liquid on his arms drawn this far off the skin", &s.firstLift, 0.0f, 5.0f, "%.1f mm", 0) || changed;
+				changed = Checkbox("Strings on his hands and fingers are drawn as well (they can shake: the fist he sees is shaped unlike his body's hand)", &s.firstHands) || changed;
 				changed = SliderFloat("Drops and strings drawn on his arms at once (more than this are left out)", &s.firstMost, 10.0f, 200.0f, "%.0f", 0) || changed;
 				changed = SliderFloat("His arms follow his body's sway this slowly (more: calmer strings on his arms)", &s.firstFollow, 0.0f, 1.0f, "%.2f s", 0) || changed;
 			}
@@ -582,6 +589,10 @@ namespace hs::Menu
 				s.show = val != 0;
 			} else if (k == "Partner") {
 				s.partner = val != 0;
+			} else if (k == "PeopleMost") {
+				s.peopleMost = std::clamp(std::round(val), 1.0f, 8.0f);
+			} else if (k == "PeopleReach") {
+				s.peopleReach = std::clamp(val, 1.0f, 8.0f);
 			} else if (k == "FirstPerson") {
 				s.firstPerson = val != 0;
 			} else if (k == "InFirstPerson") {
@@ -590,6 +601,8 @@ namespace hs::Menu
 				s.inThird = val != 0;
 			} else if (k == "FirstArms") {
 				s.firstArms = val != 0;
+			} else if (k == "FirstHands") {
+				s.firstHands = val != 0;
 			} else if (k == "FirstFollow") {
 				s.firstFollow = std::clamp(static_cast<float>(val), 0.0f, 1.0f);
 			} else if (k == "FirstMost") {
