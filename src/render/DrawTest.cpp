@@ -1429,6 +1429,8 @@ namespace hs::DrawTest
 		float             g_armFollow = 0.35f;  // s: how slowly (a setting)
 		float             g_armBlend = 0;       // 0 his arms as his body holds them .. 1 as the first-person arms: goes over in a quarter of a second
 		Clock::time_point g_armBlendAt;
+		bool              g_armBack = false;    // this frame his arms are on their way back to his body's own pose
+		std::uint64_t     g_armStale = 0;       // frames the first-person skeleton was not where he is
 		RE::NiTransform   g_armHold;
 		bool              g_armHoldSet = false;
 		Clock::time_point g_armHoldAt;
@@ -1439,12 +1441,43 @@ namespace hs::DrawTest
 			if (!own || g_armFor != &a_ready || g_armRef < 0 || !g_armRefFp || static_cast<std::size_t>(g_armRef) >= a_ready.nodes.size()) {
 				return false;
 			}
-			const auto back = own->world.Invert();
+			const auto  back = own->world.Invert();
+			const auto& chest = a_ready.nodes[static_cast<std::size_t>(g_armRef)]->world;
+			if (!a_step && g_armBack) {
+				// On the way back to his body's own pose (third person again): the first-person skeleton is no
+				// longer moved along with him, so it is taken as it stands to its own chest, nothing followed.
+				a_out = chest * g_armRefFp->world.Invert();
+				return true;
+			}
 			if (a_step) {
-				const RE::NiTransform want = (back * a_ready.nodes[static_cast<std::size_t>(g_armRef)]->world) * (back * g_armRefFp->world).Invert();
+				// The first-person skeleton is only where he is while he looks through his own eyes, and for a
+				// frame or more after a change of view it still stands where he last did so: metres away, or
+				// facing another way. Taken like that and then followed slowly (0.9.34 to 0.9.40), his arms
+				// were off by that for half a second: strands were thrown across the room. Not used until the
+				// two chests are near each other and face much the same way.
+				const auto& theirs = g_armRefFp->world;
+				float       facing = 0;
+				for (int j = 0; j < 3; ++j) {
+					for (int k = 0; k < 3; ++k) {
+						facing += chest.rotate.entry[j][k] * theirs.rotate.entry[j][k];
+					}
+				}
+				if (chest.translate.GetDistance(theirs.translate) > 2.0f * kMetre || facing < 0) {
+					g_armHoldSet = false;
+					++g_armStale;
+					return false;
+				}
+				const RE::NiTransform want = (back * chest) * (back * theirs).Invert();
 				const auto            now = Clock::now();
 				const float           gone = std::chrono::duration<float>(now - g_armHoldAt).count();
-				if (!g_armHoldSet || gone > 0.5f || gone < 0) {
+				float                 alike = 0;
+				for (int j = 0; j < 3; ++j) {
+					for (int k = 0; k < 3; ++k) {
+						alike += want.rotate.entry[j][k] * g_armHold.rotate.entry[j][k];
+					}
+				}
+				// A step too big to be sway (over 20 cm, or 25 degrees) is taken at once, not followed.
+				if (!g_armHoldSet || gone > 0.5f || gone < 0 || want.translate.GetDistance(g_armHold.translate) > 0.2f * kMetre || alike < 2.81f) {
 					g_armHold = want;
 				} else {
 					const float k = g_armFollow > 0.01f ? 1 - std::exp(-gone / g_armFollow) : 1.0f;
@@ -1573,10 +1606,12 @@ namespace hs::DrawTest
 				const float gone = std::clamp(std::chrono::duration<float>(at - g_armBlendAt).count(), 0.0f, 0.1f);
 				g_armBlendAt = at;
 				g_armBlend = placed ? (std::min)(1.0f, g_armBlend + gone / 0.25f) : (std::max)(0.0f, g_armBlend - gone / 0.25f);
-				if (!placed && g_armBlend > 0) {
-					// on the way back: still carried as last, while the first-person arms are there to ask
+				g_armBack = !placed && g_armBlend > 0;
+				if (g_armBack) {
+					// on the way back: still carried, while the first-person arms are there to ask
 					if (!(arms && g_armRootFor == arms && g_armFit == 1 && ArmCarry(a_body, carry, false))) {
 						g_armBlend = 0;
+						g_armBack = false;
 					}
 				}
 				part = g_armBlend;
@@ -1584,7 +1619,7 @@ namespace hs::DrawTest
 					g_armHoldSet = false;  // taken afresh when he next looks through his own eyes
 				}
 				if ((part > 0) != g_armsPlaced) {
-					SKSE::log::info("first person: his body's arms are now held {} for the liquid", part > 0 ? "as the arms the game draws" : "as his body holds them");
+					SKSE::log::info("first person: his body's arms are now held {} for the liquid ({} frames so far the first-person skeleton was not where he is)", part > 0 ? "as the arms the game draws" : "as his body holds them", g_armStale);
 				}
 				g_armsPlaced = part > 0;
 			}
