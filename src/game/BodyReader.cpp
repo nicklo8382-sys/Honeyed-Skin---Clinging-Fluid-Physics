@@ -23,6 +23,8 @@ namespace hs::BodyReader
 		std::shared_ptr<Ready>       g_making;   // the helper is at work on it while busy; main thread only
 		std::atomic<bool>            g_busy{ false };
 		std::atomic<bool>            g_forget{ true };
+		std::atomic<bool>            g_keptClear{ false };  // the skin kept of each person is to be thrown away
+		std::atomic<int>             g_madeLast{ 0 };
 		std::atomic<std::uint32_t>   g_serial{ 0 };
 
 		// Main thread only.
@@ -518,6 +520,7 @@ namespace hs::BodyReader
 		};
 		std::vector<Found> found;
 		std::uint64_t      signature = 0, big = 0;
+		std::vector<std::uint64_t> own(a_who.size(), 0);  // what each person looks like, for the skin kept of them
 		for (std::size_t nth = 0; nth < a_who.size(); ++nth) {
 		if (!a_who[nth].root) {
 			continue;
@@ -532,6 +535,7 @@ namespace hs::BodyReader
 				const auto count = a_geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount;
 				const auto part = (std::hash<std::string>{}(a_geom->name.c_str() ? a_geom->name.c_str() : "") ^ count) * 1099511628211ull;
 				signature += part;
+				own[nth] += part + 1;
 				if (count >= kSmallPiece) {
 					big += part;
 				}
@@ -574,27 +578,106 @@ namespace hs::BodyReader
 			SKSE::log::info("body: {} has {} bones, {} of them not there: {}", f.geom->name.c_str() ? f.geom->name.c_str() : "?", count, none, list);
 		}
 
-		auto gathered = std::make_shared<Gathered>();
-		for (const auto& f : found) {
-			Read(f.geom, *gathered, f.nth, f.id);
+		// Each person by themselves: their skin is made once and kept (see Kept), so that someone coming or
+		// going costs their own skin only and not everybody's again.
+		struct Part
+		{
+			std::shared_ptr<Gathered> got;
+			std::uint32_t             id = 0;
+			std::uint64_t             looks = 0;
+		};
+		auto parts = std::make_shared<std::vector<Part>>();
+		for (std::size_t nth = 0; nth < a_who.size(); ++nth) {
+			Part part{ std::make_shared<Gathered>(), a_who[nth].id, own[nth] };
+			for (const auto& f : found) {
+				if (f.nth == nth) {
+					Read(f.geom, *part.got, 0, f.id);
+				}
+			}
+			if (!part.got->source.meshes.empty()) {
+				parts->push_back(std::move(part));
+			}
 		}
 		const double ms = std::chrono::duration<double, std::milli>(Clock::now() - now).count();
-		if (gathered->source.meshes.empty()) {
+		if (parts->empty()) {
 			SKSE::log::error("body: no skin could be read from {} meshes", found.size());
 			return;
 		}
 
 		// Nodes and faces may only be let go of on this thread. The helper gets the plain numbers; what
 		// it hands back is taken over at a later check, on this thread again.
-		auto ready = std::make_shared<Ready>();
-		ready->nodes = std::move(gathered->nodes);
-		ready->meshes = std::move(gathered->meshes);
-		ready->faces = std::move(gathered->faces);
+		auto          ready = std::make_shared<Ready>();
+		std::uint32_t bonesBefore = 0, meshesBefore = 0;
+		std::size_t   meshCount = 0;
+		for (auto& part : *parts) {
+			auto& got = *part.got;
+			for (auto& mesh : got.meshes) {
+				for (auto& b : mesh.bones) {
+					b[0] += bonesBefore;
+				}
+			}
+			for (auto& face : got.faces) {
+				face.mesh += meshesBefore;
+			}
+			ready->nodes.insert(ready->nodes.end(), std::make_move_iterator(got.nodes.begin()), std::make_move_iterator(got.nodes.end()));
+			ready->meshes.insert(ready->meshes.end(), std::make_move_iterator(got.meshes.begin()), std::make_move_iterator(got.meshes.end()));
+			ready->faces.insert(ready->faces.end(), std::make_move_iterator(got.faces.begin()), std::make_move_iterator(got.faces.end()));
+			bonesBefore += static_cast<std::uint32_t>(got.source.bones.size());
+			meshesBefore += static_cast<std::uint32_t>(got.source.meshes.size());
+			meshCount += got.source.meshes.size();
+		}
+		if (forget) {
+			g_keptClear = true;  // asked to read again: nothing kept is trusted
+		}
 		g_making = ready;
 		g_busy = true;
-		std::thread([ready = ready.get(), gathered, ms] {
+		std::thread([ready = ready.get(), parts, ms, meshCount] {
 			const auto t0 = Clock::now();
-			ready->body = MakeBody(gathered->source);
+			// The skin kept of each person, by who they are and what they look like. Only this helper
+			// touches it, and there is only one at a time.
+			struct Kept
+			{
+				std::uint32_t               id = 0;
+				std::uint64_t               looks = 0;
+				std::shared_ptr<const Body> body;
+				std::uint64_t               used = 0;
+			};
+			static std::vector<Kept> kept;
+			static std::uint64_t     turn = 0;
+			if (g_keptClear.exchange(false)) {
+				kept.clear();
+			}
+			++turn;
+			int           made = 0;
+			std::uint32_t meshes = 0;
+			bool          first = true;
+			for (const auto& part : *parts) {
+				std::shared_ptr<const Body> body;
+				for (auto& k : kept) {
+					if (k.id == part.id && k.looks == part.looks) {
+						k.used = turn;
+						body = k.body;
+						break;
+					}
+				}
+				if (!body) {
+					body = std::make_shared<const Body>(MakeBody(part.got->source));
+					++made;
+					std::erase_if(kept, [&](const Kept& a_k) { return a_k.id == part.id; });  // how they looked before
+					if (kept.size() >= 10) {  // the one not used for longest goes
+						kept.erase(std::min_element(kept.begin(), kept.end(), [](const Kept& a_a, const Kept& a_b) { return a_a.used < a_b.used; }));
+					}
+					kept.push_back({ part.id, part.looks, body, turn });
+				}
+				if (first) {
+					ready->body = *body;
+					first = false;
+				} else {
+					Join(ready->body, *body, meshes);
+				}
+				meshes += static_cast<std::uint32_t>(part.got->source.meshes.size());
+			}
+			g_madeLast = made;
 			for (std::uint32_t i = 0; i < ready->body.points.size(); ++i) {
 				for (auto& f : ready->faces) {
 					if (ready->body.points[i].mesh == f.mesh) {
@@ -605,7 +688,8 @@ namespace hs::BodyReader
 			ready->serial = ++g_serial;
 			const auto& b = ready->body;
 			SKSE::log::info("body: {} points and {} triangles from {} meshes and {} bones ({} triangles under another layer left out, {} meshes that move by themselves), read in {:.1f} ms, sorted in {:.1f} ms beside the game (placing {:.0f}, seams {:.0f}, covered and patches {:.0f}, finer skin {:.0f})",
-				b.points.size(), b.tris.size(), gathered->source.meshes.size(), b.bones.size(), b.hidden, ready->faces.size(), ms, std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), b.took[0], b.took[1], b.took[2], b.took[3]);
+				b.points.size(), b.tris.size(), meshCount, b.bones.size(), b.hidden, ready->faces.size(), ms, std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), b.took[0], b.took[1], b.took[2], b.took[3]);
+			SKSE::log::info("body: {} people, the skin of {} made anew, of {} kept from before", parts->size(), g_madeLast.load(), parts->size() - static_cast<std::size_t>(g_madeLast.load()));
 			g_busy = false;
 		}).detach();
 	}

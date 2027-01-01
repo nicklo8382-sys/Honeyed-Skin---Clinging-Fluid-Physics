@@ -118,6 +118,12 @@ namespace hs
 	// Joins seams, leaves out skin that lies under another layer and sorts the rest into patches.
 	Body MakeBody(const BodySource& a_source);
 
+	// Adds another body to one: the two keep their own bones, skin and finer skin, numbered on from the
+	// first's. So each person can be made once and kept, and several put together in no time, where
+	// making all of them as one takes seconds. a_meshes: how many meshes the first was made from (the
+	// points of the second count on from there).
+	void Join(Body& a_to, const Body& a_add, std::uint32_t a_meshes);
+
 	// The small bones of a face are often replaced, and an old one stays behind where he was. Any that
 	// is further from its place on the head than a face can stretch is put back there.
 	// Returns how many were.

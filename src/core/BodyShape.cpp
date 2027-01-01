@@ -507,6 +507,115 @@ namespace hs
 		return out;
 	}
 
+	void Join(Body& to, const Body& add, std::uint32_t meshes)
+	{
+		const auto B = static_cast<std::uint32_t>(to.bones.size()), L = static_cast<std::uint32_t>(to.links.size()), P = static_cast<std::uint32_t>(to.points.size());
+		const auto T = static_cast<std::uint32_t>(to.tris.size()), A = static_cast<std::uint32_t>(to.around.size()), Pa = static_cast<std::uint32_t>(to.patches.size());
+		const auto G = static_cast<std::uint32_t>(to.groups.size());
+		to.bones.insert(to.bones.end(), add.bones.begin(), add.bones.end());
+		for (const int h : add.heldBy) {
+			to.heldBy.push_back(h < 0 ? h : h + static_cast<int>(B));
+		}
+		for (auto link : add.links) {
+			link.bone += B;
+			to.links.push_back(link);
+		}
+		for (auto point : add.points) {
+			for (std::size_t k = 0; k < 4; ++k) {
+				point.link[k] = static_cast<std::uint16_t>(point.link[k] + L);
+			}
+			point.mesh += meshes;
+			to.points.push_back(point);
+		}
+		to.rest.insert(to.rest.end(), add.rest.begin(), add.rest.end());
+		for (auto tri : add.tris) {
+			for (auto& p : tri.p) {
+				p += P;
+			}
+			tri.group += G;
+			to.tris.push_back(tri);
+		}
+		for (const auto t : add.around) {
+			to.around.push_back(t + T);
+		}
+		if (to.aroundAt.empty()) {
+			to.aroundAt.push_back(0);
+		}
+		for (std::size_t i = 1; i < add.aroundAt.size(); ++i) {
+			to.aroundAt.push_back(add.aroundAt[i] + A);
+		}
+		for (auto patch : add.patches) {
+			patch.first += P;
+			patch.last += P;
+			to.patches.push_back(patch);
+		}
+		for (auto group : add.groups) {
+			group.firstPatch += Pa;
+			group.lastPatch += Pa;
+			group.first += P;
+			group.last += P;
+			for (auto& b : group.beyond) {
+				b[0] += P;
+				b[1] += G;
+			}
+			for (auto& ball : group.balls) {
+				ball.link += L;
+			}
+			to.groups.push_back(std::move(group));
+		}
+		to.hidden += add.hidden;
+		for (int k = 0; k < 4; ++k) {
+			to.took[k] += add.took[k];
+		}
+		to.keys.insert(to.keys.end(), add.keys.begin(), add.keys.end());
+		for (const auto& [key, tri] : add.byKey) {
+			to.byKey.push_back({ key, tri + T });
+		}
+		std::sort(to.byKey.begin(), to.byKey.end());
+
+		auto&       f = to.fine;
+		const auto& g = add.fine;
+		const auto  S = static_cast<std::uint32_t>(f.spots.size()), FT = static_cast<std::uint32_t>(f.tris.size()), Si = static_cast<std::uint32_t>(f.sides.size());
+		const auto  Ar = static_cast<std::uint32_t>(f.around.size());
+		for (auto spot : g.spots) {
+			spot.tri += static_cast<int>(T);
+			f.spots.push_back(spot);
+		}
+		for (const auto c : g.corner) {
+			f.corner.push_back(c + S);
+		}
+		f.area.insert(f.area.end(), g.area.begin(), g.area.end());
+		for (auto tri : g.tris) {
+			for (auto& p : tri.p) {
+				p += S;
+			}
+			f.tris.push_back(tri);
+		}
+		const auto prefix = [](std::vector<std::uint32_t>& a_to, const std::vector<std::uint32_t>& a_add, std::uint32_t a_by) {
+			if (a_to.empty()) {
+				a_to.push_back(0);
+			}
+			for (std::size_t i = 1; i < a_add.size(); ++i) {
+				a_to.push_back(a_add[i] + a_by);
+			}
+		};
+		prefix(f.trisAt, g.trisAt, FT);
+		for (auto side : g.sides) {
+			side.to += S;
+			f.sides.push_back(side);
+		}
+		prefix(f.sidesAt, g.sidesAt, Si);
+		for (const auto t : g.around) {
+			f.around.push_back(t + FT);
+		}
+		prefix(f.aroundAt, g.aroundAt, Ar);
+		for (auto twin : g.twins) {
+			twin[0] += S;
+			twin[1] += S;
+			f.twins.push_back(twin);
+		}
+	}
+
 	int Body::Find(std::uint64_t key) const
 	{
 		const auto at = std::lower_bound(byKey.begin(), byKey.end(), std::pair<std::uint64_t, std::uint32_t>{ key, 0 });

@@ -40,6 +40,7 @@ namespace hs
 		float skin = 10.0f;            // Pa s: resists sliding over skin
 		float grip = 60.0f;            // Pa: how hard it holds on to skin
 		float splatter = 0.5f;         // 0..1: how much flies off on a hard hit
+		float fling = 1.0f;            // 0..2: how easily a hard swing of a limb throws liquid off it (0: never)
 		float splashSpeed = 4.0f;      // m/s: nothing flies off below this, for a drop of 0.2 ml. Bigger ones need less
 		float splashFlight = 0.2f;     // m: nor before it has flown this far
 		float coat = 0.00025f;         // m: the layer a running drop leaves behind

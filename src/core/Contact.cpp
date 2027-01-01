@@ -19,6 +19,7 @@ namespace hs
 		constexpr float kLump = 4e-6f;    // m3: more than this does not hang from a single point
 		constexpr float kWetEase = 1.7f;  // how much quicker it runs over wet skin
 		constexpr int   kPatience = 12;   // steps before liquid that let go may stick again
+		constexpr float kThrown = 0.6f;   // of what holds it: a swing of the limb stronger than this throws liquid off, a weaker one does nothing
 
 		// How easily quick movement throws liquid off each part. Torso and head: never.
 		float Fling(Region r)
@@ -949,7 +950,7 @@ namespace hs
 		const float area = 3.8f * big * big;
 		// A drop that hardly moves over the skin just goes with it, and feels around only now and then.
 		if (t.bead && !t.hangs && c.grown >= 1 && Length(c.slide) < 0.0015f && c.idle < 3 &&
-			Fling(region) * m * Length(jolt) < 0.3f * f.grip * area && std::all_of(t.touch.begin(), t.touch.end(), [&](const Touch& k) { return Known(k.shape); })) {
+			f.fling * Fling(region) * m * Length(jolt) < kThrown * f.grip * area && std::all_of(t.touch.begin(), t.touch.end(), [&](const Touch& k) { return Known(k.shape); })) {
 			t.move.assign(3, Vec3{});
 			for (std::size_t i = 0; i < 3; ++i) {
 				auto&      k = t.touch[i];
@@ -1001,7 +1002,22 @@ namespace hs
 
 		const Vec3  force = g * m;
 		const float weight = Dot(force, out);
-		const float fling = Fling(region) * m * (std::max)(0.0f, -Dot(jolt, out));
+		// A swing of the limb either throws it off or does nothing: below kThrown of what holds it, it rides
+		// with the skin. (It used to count in part: a running man's drops began to hang at every stride,
+		// went back, and began again.) Thrown, it leaves with the skin's speed and is not taken back at once.
+		const float swing = f.fling * Fling(region) * m * (std::max)(0.0f, -Dot(jolt, out));
+		if (!t.hangs && swing > kThrown * f.grip * area && weight <= f.grip * area * (t.bead ? 1.0f : 0.8f)) {
+			for (std::size_t i = 0; i < t.touch.size(); ++i) {
+				if (t.touch[i].shape >= 0) {
+					t.touch[i] = {};
+					t.vel[i] = c.carry;
+				}
+				t.touch[i].wait = 6 * kPatience;
+			}
+			t.bead = false;
+			return false;
+		}
+		const float fling = 0;
 		// Kept a little below its limit when it settles, so it does not switch back and forth.
 		// Once it hangs it goes on until it is a string, unless he turned and it now lies on top. In a
 		// hollow, as beside the nose, it would sag and settle in turns and never get away.
@@ -1315,7 +1331,7 @@ namespace hs
 			}
 			const float area = 2 * r * (std::max)(length, r);
 			const float out = Dot(force, c.normal);
-			const float fling = Fling(region) * m * (std::max)(0.0f, -Dot(jolt, c.normal));
+			const float swing = f.fling * Fling(region) * m * (std::max)(0.0f, -Dot(jolt, c.normal));
 
 			// Too heavy for its hold: it lets go. The last point always stays, so a string forms from
 			// it and a little is left behind. Only a hard flick takes that off, and only from some parts.
@@ -1324,9 +1340,12 @@ namespace hs
 			const bool  last = on == 1 && !t.held[0] && !t.held[1];
 			// Nor does one spot hold up a whole lump.
 			const float lump = f.density * Length(g) * kLump;
+			// A swing throws it off or does nothing (see CarryBead).
+			const float fling = swing > kThrown * hold ? swing : 0.0f;
 			if (last ? fling > 6 * hold || (out > 3 * hold && Length(force) > lump) : out + fling > hold) {
+				const bool thrown = fling > 0 && out <= hold;
 				c = {};
-				c.wait = kPatience;
+				c.wait = thrown ? 6 * kPatience : kPatience;
 				t.vel[i] = carriedSpeed;
 				--on;
 				++stats.letGo;
