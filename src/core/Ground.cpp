@@ -56,6 +56,7 @@ namespace hs
 			rim[0].assign(n, 255);
 			rim[1].assign(n, 255);
 			over.clear();
+			undrawn.clear();
 			spills.clear();
 			wants.clear();
 			near_.clear();
@@ -651,6 +652,15 @@ namespace hs
 			deep[i] -= gone;
 			dried += gone * kCell * kCell;
 		}
+		for (const auto i : undrawn) {  // more than can be drawn: see there
+			if (i < deep.size() && deep[i] > 0) {
+				const float gone = (std::min)(deep[i], deep[i] * (std::min)(1.0f, 2.5f * dt) + 0.00002f);
+				deep[i] -= gone;
+				dried += gone * kCell * kCell;
+				faded += deep[i] <= 0;
+			}
+		}
+		undrawn.clear();
 		std::erase_if(wet, [&](std::uint32_t i) {
 			if (deep[i] <= 0) {
 				deep[i] = age[i] = 0;
@@ -1006,7 +1016,12 @@ namespace hs
 		// and all of it drawn.
 		const bool plain = 4 * kinds[1] + 2 * kinds[2] + 6 * kinds[3] > static_cast<int>(most * 9 / 10);
 		// A square between four cells is drawn when one of them is wet and they are one surface.
+		std::size_t nth = 0, cutAt = near_.size();
 		for (const auto w : near_) {
+			if (cutAt == near_.size() && spots.size() + 16 >= most) {
+				cutAt = nth;  // from here on (the furthest from him) nothing more can be drawn
+			}
+			++nth;
 			const int qx = static_cast<int>(w % wide), qy = static_cast<int>(w / wide);
 			if (qx >= wide - 2 || qy >= wide - 2) {
 				continue;
@@ -1148,6 +1163,12 @@ namespace hs
 			for (const int k : { 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7 }) {
 				corners.push_back(static_cast<std::uint16_t>(c[k]));
 				mark = (mark ^ c[k]) * 1099511628211ull;
+			}
+		}
+		undrawn.clear();
+		for (std::size_t n = cutAt; n < near_.size(); ++n) {
+			if (deep[near_[n]] > 0) {
+				undrawn.push_back(near_[n]);
 			}
 		}
 		mark ^= corners.size();

@@ -56,7 +56,12 @@ namespace hs::BodyReader
 			return a_lower.find("maw") != std::string::npos ? 3 : 0;
 		}
 
-		bool Counts(RE::BSGeometry* a_geom, const RE::BSGeometry* a_ours)
+		// a_own: the root of the player's body, when the mesh is his. The game hides that root in first person
+		// (all of him at once); he is still there for the liquid, so that does not count as hidden. What is
+		// hidden below it (something taken off, a part a mod switched off) still does. Until 0.9.37 a body
+		// read while he looked through his own eyes, as happens when someone near him comes or goes, was
+		// the others' only, with nothing of him in it.
+		bool Counts(RE::BSGeometry* a_geom, const RE::BSGeometry* a_ours, const RE::NiAVObject* a_own = nullptr)
 		{
 			if (a_geom == a_ours || a_geom->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
 				return false;
@@ -89,7 +94,7 @@ namespace hs::BodyReader
 			if (const auto in = Inside(name); in != 0 && !(g_inner && in == 4)) {  // only his tongue, and only when asked
 				return false;
 			}
-			for (const RE::NiAVObject* up = a_geom->parent; up; up = up->parent) {
+			for (const RE::NiAVObject* up = a_geom->parent; up && up != a_own; up = up->parent) {
 				if (up->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
 					return false;
 				}
@@ -402,7 +407,7 @@ namespace hs::BodyReader
 			continue;
 		}
 		RE::BSVisit::TraverseScenegraphGeometries(who.root, [&](RE::BSGeometry* a_geom) {
-			if (!a_geom || !Counts(a_geom, a_ours)) {
+			if (!a_geom || !Counts(a_geom, a_ours, who.id == 0 ? who.root : nullptr)) {
 				return RE::BSVisit::BSVisitControl::kContinue;
 			}
 			auto*      skin = a_geom->GetGeometryRuntimeData().skinInstance.get();
@@ -510,7 +515,7 @@ namespace hs::BodyReader
 		signature += whose;
 		big += whose;
 		RE::BSVisit::TraverseScenegraphGeometries(a_who[nth].root, [&](RE::BSGeometry* a_geom) {
-			if (a_geom && Counts(a_geom, a_ours)) {
+			if (a_geom && Counts(a_geom, a_ours, a_who[nth].id == 0 ? a_who[nth].root : nullptr)) {
 				found.push_back({ a_geom, nth, a_who[nth].id });
 				// By name and size, not by address: some mods replace the same body many times a minute.
 				const auto count = a_geom->GetGeometryRuntimeData().skinInstance->skinPartition->vertexCount;

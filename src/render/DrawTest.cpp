@@ -1989,8 +1989,8 @@ namespace hs::DrawTest
 					line += std::format(", {} stretched triangles of the layer left out just now", g_test.film.shown.stretched);
 				}
 				line += std::format(", longest strand hanging {:.0f} cm, between skin {:.0f} cm, loose and partly on skin {:.0f} cm, lying on skin {:.0f} cm, in the air {:.0f} cm", r.longest[0] * 100, r.longest[1] * 100, r.longest[2] * 100, r.longest[4] * 100, r.longest[3] * 100);
-				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square), heights known for {} cells from {} rays ({} stopped on the world, {} went through something else, {} found nothing below; by kind:",
-					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
+				line += std::format(", {:.1f} ml came down in puddles ({:.1f} ml outside their square; {} cells dried away because there were more than can be drawn), heights known for {} cells from {} rays ({} stopped on the world, {} went through something else, {} found nothing below; by kind:",
+					g_test.ground.landed * 1e6f, g_test.ground.missed * 1e6f, g_test.ground.faded + g_test.upper.faded, g_test.ground.known, g_rays, g_rayHits, g_rayBodies, g_rayNothing);
 				line += std::format(" {} cells have something standing beside them, {} edges of surfaces found with {} rays, {} cells nobody could look at took the puddle's height, rays for {} ({} found nothing and were cast again the old way);", g_walls, g_rims, g_rimRays, g_lookGuessed, g_pathRays ? "what he could walk on" : "line of sight", g_rayAgain);
 				line += std::format(" {} rays along the way of pieces: {} found a floor or a top, {} a face;", g_sweeps, g_sweepFloors, g_sweepWalls);
 				if (g_scene) {

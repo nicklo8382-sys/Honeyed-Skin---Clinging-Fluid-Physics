@@ -110,6 +110,11 @@ namespace hs
 		// More to draw with the puddles, after Prepare: another level's, or what runs down the faces of things.
 		void Append(const std::vector<Spot>& a_spots, const std::vector<std::uint16_t>& a_corners);
 		std::size_t most = 30000;  // corners it may make: one piece of the mesh draws 32,000
+		// The cells that could not be drawn for that (the furthest from him), from the last Prepare. They dry
+		// away within a second or two: a puddle that is there but only drawn near him showed as a circle
+		// with a hard rim that went with him. So no more lies about than can be drawn.
+		std::vector<std::uint32_t> undrawn;
+		int                        faded = 0;  // cells that went that way, for the log
 		Vec3        from;          // where he is: with more to draw than that, what is nearest is drawn
 
 		// From the last Prepare, for the log: squares left out because their corners are too far apart in
