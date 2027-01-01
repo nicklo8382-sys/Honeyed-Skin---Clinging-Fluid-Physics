@@ -2417,7 +2417,13 @@ namespace hs::DrawTest
 							// of the mesh never shows as a line.
 							const float shown = (g_armsOnly ? !ArmTri(d.tri) : g_hideHis && HisTri(d.tri)) ? 0.0f : d.deep;
 							const float up = g_armLift - 0.003f * (1 - std::clamp(shown / 0.0002f, 0.0f, 1.0f));
-							const auto  l = turn * (ToWorld(g_armsOnly ? pose.ToWorld(d.at) + out * up : pose.ToWorld(d.at)) - world.translate) * shrink;
+							auto        l = turn * (ToWorld(g_armsOnly ? pose.ToWorld(d.at) + out * up : pose.ToWorld(d.at)) - world.translate) * shrink;
+							// His own skin's liquid, left out of his body's copy while he looks through his own eyes
+							// with other people about: all of it in one point, so that no triangle of it is drawn.
+							// As a layer of no depth it still stood there, and showed as a dim figure in front of him.
+							if (!g_armsOnly && g_hideHis && HisTri(d.tri)) {
+								l = RE::NiPoint3{};
+							}
 							const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
 							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, shown, d.dry);
 						}
