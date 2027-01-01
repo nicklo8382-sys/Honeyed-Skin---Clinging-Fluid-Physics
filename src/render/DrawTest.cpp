@@ -497,7 +497,10 @@ namespace hs::DrawTest
 				g_people.clear();
 			}
 			const std::size_t most = static_cast<std::size_t>(std::clamp(a_most, 1, 8));
-			const float       reach = std::clamp(a_reach, 1.0f, 8.0f) * kMetre, keep = reach * 1.33f;
+			// Their skin takes a second or two to read, and liquid thrown in that time goes through them. So
+			// they are taken in 2.5 m before they are near enough: by the time he has walked up to them they
+			// are there. (Skin far from any liquid costs nothing while it is only there.)
+			const float       reach = (std::clamp(a_reach, 1.0f, 8.0f) + 2.5f) * kMetre, keep = reach * 1.33f;
 			const auto        here = a_player->GetPosition();
 			const auto        usable = [&](RE::Actor* a_actor, float a_within) {
 				return a_actor && a_actor != a_player && a_actor->Is3DLoaded() && a_actor->Get3D(false) && a_actor->GetPosition().GetDistance(here) < a_within;
@@ -515,9 +518,6 @@ namespace hs::DrawTest
 			while (g_people.size() > most) {  // the limit was lowered: the last to come goes
 				SKSE::log::info("people: {} is out of it (over the limit of {})", name(g_people.back().who.get().get()), most);
 				g_people.pop_back();
-			}
-			if (g_people.size() >= most) {
-				return;
 			}
 			std::vector<std::pair<float, RE::Actor*>> near_;
 			if (auto* lists = RE::ProcessLists::GetSingleton()) {
@@ -543,10 +543,25 @@ namespace hs::DrawTest
 			std::sort(near_.begin(), near_.end(), [](const auto& a_a, const auto& a_b) { return a_a.first < a_b.first; });
 			for (const auto& [away, actor] : near_) {
 				if (g_people.size() >= most) {
-					break;
+					// Full: someone a good metre nearer than the furthest of them takes that one's place.
+					std::size_t furthest = 0;
+					float       far_ = -1;
+					for (std::size_t i = 0; i < g_people.size(); ++i) {
+						const auto  kept = g_people[i].who.get();
+						const float d = kept ? kept->GetPosition().GetDistance(here) : 1e9f;
+						if (d > far_) {
+							far_ = d;
+							furthest = i;
+						}
+					}
+					if (away + kMetre >= far_) {
+						break;
+					}
+					SKSE::log::info("people: {} is out of it ({} is nearer)", name(g_people[furthest].who.get().get()), name(actor));
+					g_people.erase(g_people.begin() + static_cast<std::ptrdiff_t>(furthest));
 				}
 				g_people.push_back({ actor->GetHandle(), now });
-				SKSE::log::info("people: {} ({:08X}) is in, {:.0f} cm away; {} besides him now (at most {}, within {:.1f} m)", name(actor), actor->GetFormID(), away * 1.42875f, g_people.size(), most, reach / kMetre);
+				SKSE::log::info("people: {} ({:08X}) is in, {:.0f} cm away; {} besides him now (at most {}, within {:.1f} m and 2.5 m ahead of that)", name(actor), actor->GetFormID(), away * 1.42875f, g_people.size(), most, reach / kMetre - 2.5f);
 			}
 		}
 

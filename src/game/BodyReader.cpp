@@ -494,7 +494,18 @@ namespace hs::BodyReader
 				g_making = nullptr;
 			}
 		}
-		if (g_busy || !a_root || (!forget && now - g_last < (g_missing ? kEvery / 5 : kEvery))) {
+		// When who is in it has just changed (someone came near or went), it is looked at five times as often
+		// for two seconds: the new body is wanted soon, or liquid goes through the one who came.
+		static std::uint64_t   whoBefore = 0;
+		static Clock::time_point hurry;
+		std::uint64_t          whoNow = 0;
+		for (std::size_t nth = 0; nth < a_who.size(); ++nth) {
+			whoNow += reinterpret_cast<std::uintptr_t>(a_who[nth].root) * (2 * nth + 1) + a_who[nth].id;
+		}
+		if (whoNow != std::exchange(whoBefore, whoNow)) {
+			hurry = now + std::chrono::seconds(2);
+		}
+		if (g_busy || !a_root || (!forget && now - g_last < (g_missing || now < hurry ? kEvery / 5 : kEvery))) {
 			return;
 		}
 		g_last = now;
