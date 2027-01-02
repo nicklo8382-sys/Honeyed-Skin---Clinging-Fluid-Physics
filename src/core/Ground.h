@@ -42,6 +42,7 @@ namespace hs
 		{
 			int   x = 0, y = 0;
 			float high = 0, deep = 0, age = 0;
+			Hue   hue;
 		};
 		std::vector<Kept> left;  // only while nothing else uses this
 		bool              Holds(int a_x, int a_y, int a_margin) const;  // is that cell of the world in the square, this many cells from its edge
@@ -93,6 +94,7 @@ namespace hs
 		{
 			Vec3  at, way;
 			float volume = 0;
+			Hue   hue;
 		};
 		std::vector<Spill> spills;
 		// What came down on a place nobody has looked at yet: it waits for the look (at most five seconds).
@@ -102,6 +104,8 @@ namespace hs
 		// The cells with liquid on them, as places.
 		std::size_t WetPlace(std::size_t a_nth, float& a_x, float& a_y) const;
 		void  Land(float a_x, float a_y, float a_volume);
+		Hue   landing;  // the colour of what Land brings next
+		Hue   lifted;   // the colour of what Lift last took
 		void  Update(const Fluid& a_f, float a_dt);
 		void  Clear();  // the puddles
 		float Volume() const;
@@ -114,6 +118,7 @@ namespace hs
 			Vec3  normal{ 0, 0, 1 };  // which way its top faces
 			float deep = 0;  // m, as the layer on skin gives it: 0 at the rim
 			float dry = 0;
+			Hue   hue;
 		};
 		void Prepare(const Fluid& a_f);
 		struct Shown
@@ -154,7 +159,9 @@ namespace hs
 		struct Pending
 		{
 			float volume = 0, wait = 0;
+			Hue   hue;
 		};
+		std::vector<Hue>           hue;             // the colour of what lies on each cell
 		std::unordered_map<std::uint32_t, Pending>       over;  // what has run over each edge and not left yet
 		std::unordered_map<std::uint64_t, std::uint32_t> made;  // corners of the mesh where two levels meet
 		float                      holds = 0.002f;  // m: how deep the liquid in use stands by itself

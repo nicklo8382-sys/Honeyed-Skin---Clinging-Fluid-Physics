@@ -44,6 +44,7 @@ namespace hs
 			wall.assign(n, 0);
 			deep.assign(n, 0.0f);
 			age.assign(n, 0.0f);
+			hue.assign(n, Hue{});
 			// These are only ever touched where there is liquid, and put back after: the square can be
 			// big, and going over all of it every frame is what would cost.
 			moved.assign(n, 0.0f);
@@ -86,12 +87,13 @@ namespace hs
 		for (const auto i : wet) {  // what the square leaves behind
 			const int ox = static_cast<int>(i % wide), oy = static_cast<int>(i / wide);
 			if (deep[i] > 0 && (ox - dx < 0 || oy - dy < 0 || ox - dx >= wide || oy - dy >= wide) && left.size() < 400000) {
-				left.push_back({ ox + firstX, oy + firstY, high[i], deep[i], age[i] });
+				left.push_back({ ox + firstX, oy + firstY, high[i], deep[i], age[i], hue[i] });
 			}
 		}
 		firstX = x;
 		firstY = y;
 		std::vector<float> h(high.size(), kUnknown), d(deep.size(), 0.0f), a(age.size(), 0.0f);
+		std::vector<Hue>   hu(hue.size());
 		std::vector<std::uint8_t> w(wall.size(), 0), r0(wall.size(), 255), r1(wall.size(), 255);
 		for (const auto& [edge, p] : over) {
 			missed += p.volume;  // what waited at a rim is gone with the move
@@ -113,6 +115,7 @@ namespace hs
 				r1[to] = rim[1][from] == 254 ? 255 : rim[1][from];
 				d[to] = deep[from];
 				a[to] = age[from];
+				hu[to] = hue[from];
 				known += h[to] > 0.5f * kUnknown;
 				if (d[to] > 0) {
 					wet.push_back(static_cast<std::uint32_t>(to));
@@ -125,6 +128,7 @@ namespace hs
 		rim[1].swap(r1);
 		deep.swap(d);
 		age.swap(a);
+		hue.swap(hu);
 	}
 
 	bool Ground::Holds(int a_x, int a_y, int a_margin) const
@@ -150,8 +154,10 @@ namespace hs
 		if (deep[i] <= 0) {
 			wet.push_back(static_cast<std::uint32_t>(i));
 			age[i] = a_kept.age;
+			hue[i] = a_kept.hue;
 		} else {
 			age[i] = (age[i] * deep[i] + a_kept.age * a_kept.deep) / (deep[i] + a_kept.deep);
+			hue[i] = Hue::Mixed(hue[i], deep[i], a_kept.hue, a_kept.deep);
 		}
 		deep[i] += a_kept.deep;
 		return true;
@@ -310,6 +316,7 @@ namespace hs
 			return 0;
 		}
 		const float volume = deep[Cell(cx, cy)] * kCell * kCell;
+		lifted = hue[Cell(cx, cy)];
 		deep[Cell(cx, cy)] = 0;  // Update takes it off the list of wet cells
 		landed -= volume;
 		return volume;
@@ -429,7 +436,7 @@ namespace hs
 		}
 		if (known > 0 && high[Cell(cx, cy)] <= 0.5f * kUnknown) {
 			if (waiting.size() < 4000) {
-				waiting.push_back({ { x, y, 0.0f }, {}, volume });  // until somebody has looked there
+				waiting.push_back({ { x, y, 0.0f }, {}, volume, landing });  // until somebody has looked there
 			} else {
 				missed += volume;
 			}
@@ -478,8 +485,10 @@ namespace hs
 			if (deep[i] <= 0) {
 				wet.push_back(static_cast<std::uint32_t>(i));
 				age[i] = 0;
+				hue[i] = landing;
 			} else {
 				age[i] *= deep[i] / (deep[i] + more);  // fresh liquid makes it younger
+				hue[i] = Hue::Mixed(hue[i], deep[i], landing, more);
 			}
 			deep[i] += more;
 		}
@@ -497,6 +506,7 @@ namespace hs
 				waiting[k] = waiting.back();
 				waiting.pop_back();
 				if (in && high[Cell(cx, cy)] > 0.5f * kUnknown) {
+					landing = now.hue;
 					Land(now.at.x, now.at.y, now.volume);
 				} else {
 					missed += now.volume;
@@ -620,6 +630,7 @@ namespace hs
 				if (edge && spilling && !Pit(j)) {  // (over the edge of the world nothing gathers at the rim to hang and drip: it is gone, below)
 					// It does not turn up on the floor below: it gathers at the rim and leaves as strands.
 					auto& p = over[static_cast<std::uint32_t>(i) * 4u + (j == i + 1 ? 0u : j + 1 == i ? 1u : j == i + wide ? 2u : 3u)];
+					p.hue = Hue::Mixed(p.hue, p.volume, hue[i], goes * kCell * kCell);
 					p.volume += goes * kCell * kCell;
 					continue;
 				}
@@ -627,6 +638,9 @@ namespace hs
 					missed += goes * kCell * kCell;  // over an edge with nothing below
 					continue;
 				}
+				// What runs over brings its colour: into a dry cell as it is, into a wet one mixed by how much of each.
+				const float there_ = deep[j] + moved[j];
+				hue[j] = there_ <= 0 ? hue[i] : Hue::Mixed(hue[j], there_, hue[i], goes);
 				moved[j] += goes;
 			}
 		}
@@ -661,6 +675,7 @@ namespace hs
 					Spill s;
 					s.volume = (std::min)(p.volume, 4e-6f);
 					s.way = way;
+					s.hue = p.hue;
 					s.at = Vec3{ (static_cast<float>(static_cast<int>(i % wide) + firstX) + 0.5f) * kCell, (static_cast<float>(static_cast<int>(i / wide) + firstY) + 0.5f) * kCell, Height(i) } + way * (along * kCell + 0.01f);
 					spills.push_back(s);
 					landed -= s.volume;  // it comes down again
@@ -859,6 +874,7 @@ namespace hs
 				// As dry as it looks goes by its own time, when it has one.
 				const float lain = wetOf ? old / static_cast<float>(wetOf) : age[beside];
 				s.dry = DryLook(f, dryAfter > 0 ? lain * (std::max)(1.0f, f.stay) / dryAfter : lain);
+				s.hue = hue[beside];
 				lowest = (std::min)(lowest, s.at.z);
 				highest = (std::max)(highest, s.at.z);
 				spots.push_back(s);
@@ -1021,6 +1037,7 @@ namespace hs
 			s.deep = 0.001f * std::clamp(2.0f * between(fx, fy, [&](int x, int y) { return inside(x, y) ? showsOn(x, y, level) : 0.0f; }), 0.0f, 1.0f);
 			const float lain = wetOf ? old / static_cast<float>(wetOf) : age[beside];
 			s.dry = DryLook(f, dryAfter > 0 ? lain * (std::max)(1.0f, f.stay) / dryAfter : lain);
+			s.hue = hue[beside];
 			lowest = (std::min)(lowest, s.at.z);
 			highest = (std::max)(highest, s.at.z);
 			const auto n = static_cast<std::uint32_t>(spots.size());

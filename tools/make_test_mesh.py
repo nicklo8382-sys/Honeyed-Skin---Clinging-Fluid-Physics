@@ -22,7 +22,7 @@ def mesh():
         for n in range(tubes):
             for i in range(rings):
                 for k in range(rv):
-                    verts += struct.pack('<4f2e4B4B', 0, 0, 0, 0, 0, 0, 128, 128, 255, 128, 255, 128, 128, 128)
+                    verts += struct.pack('<4f2e4B4B4B', 0, 0, 0, 0, 0, 0, 128, 128, 255, 128, 255, 128, 128, 128, 255, 255, 255, 255)
             for i in range(rings - 1):
                 for k in range(sides):
                     a = first + i * rv + k
@@ -37,7 +37,7 @@ def streaks():
     count, rings, across = STREAKS
     for n in range(count):
         for i in range(rings * across):
-            verts += struct.pack('<4f2e4B4B', 0, 0, 0, 0, 0, 0, 128, 128, 255, 128, 255, 128, 128, 128)
+            verts += struct.pack('<4f2e4B4B4B', 0, 0, 0, 0, 0, 0, 128, 128, 255, 128, 255, 128, 128, 128, 255, 255, 255, 255)
         for i in range(rings - 1):
             for k in range(across - 1):
                 a = n * rings * across + i * across + k
@@ -49,7 +49,7 @@ def streaks():
 def film():
     """Only room: the DLL fills in both the spots and the triangles."""
     spots, count = FILM
-    return struct.pack('<4f2e4B4B', 0, 0, 0, 0, 0, 0, 128, 128, 255, 128, 255, 128, 128, 128) * spots, bytes(6 * count)
+    return struct.pack('<4f2e4B4B4B', 0, 0, 0, 0, 0, 0, 128, 128, 255, 128, 255, 128, 128, 128, 255, 255, 255, 255) * spots, bytes(6 * count)
 
 
 def nif(path):
@@ -58,12 +58,13 @@ def nif(path):
     av = lambda name: struct.pack('<iIiI', name, 0, -1, 0x8000E) + ident + struct.pack('<i', -1)
     more = [13 + 4 * n for n in range(PIECES - 1)]  # the layer's other pieces: shape, shader, textures, blending each
     root = av(0) + struct.pack('<I%diI' % (3 + len(more)), 3 + len(more), 1, 4, 8, *more, 0)
-    desc = 7 | (4 << 8) | (5 << 16) | (6 << 20) | (0x1B << 44)
+    # 32 bytes a point: place, texture, normal, tangent, and a colour (the liquid's: the pictures are those of a white one)
+    desc = 8 | (4 << 8) | (5 << 16) | (6 << 20) | (7 << 24) | (0x3B << 44)
 
     def shape(name, made, prop, alpha):
         verts, tris = made
         b = av(name) + struct.pack('<4f', 0, 0, 64, 260.0) + struct.pack('<iii', -1, prop, alpha)
-        return b + struct.pack('<QHHI', desc, len(tris) // 6, len(verts) // 28, len(verts) + len(tris)) + verts + tris + struct.pack('<I', 0)
+        return b + struct.pack('<QHHI', desc, len(tris) // 6, len(verts) // 32, len(verts) + len(tris)) + verts + tris + struct.pack('<I', 0)
 
     # type 1 (reflections), specular + reflections + shadows + own emit + remappable + z test / z write + envmap light fade
     # The streaks lie on the skin: they cast no shadow, and leave the depth to the skin (no z write).
@@ -77,14 +78,14 @@ def nif(path):
         return struct.pack('<I', 9) + b''.join(struct.pack('<I', len(x)) + x.encode() for x in tex)
 
     blend = struct.pack('<iIiHB', -1, 0, -1, 0x10ED, 0)  # ordinary see-through
-    blocks = [('BSFadeNode', root), ('BSTriShape', shape(1, mesh(), 2, 12)), ('BSLightingShaderProperty', light(0x82400381, 0x00008001, 3)),
+    blocks = [('BSFadeNode', root), ('BSTriShape', shape(1, mesh(), 2, 12)), ('BSLightingShaderProperty', light(0x82400381, 0x00008021, 3)),
               ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\TestTube.dds')),
-              ('BSTriShape', shape(2, streaks(), 5, 7)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 6)),
+              ('BSTriShape', shape(2, streaks(), 5, 7)), ('BSLightingShaderProperty', light(0x82400181, 0x00008020, 6)),
               ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Streak.dds')), ('NiAlphaProperty', blend),
-              ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, 11)), ('NiAlphaProperty', blend),
+              ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400181, 0x00008020, 11)), ('NiAlphaProperty', blend),
               ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds')), ('NiAlphaProperty', blend)]
     for n, at in enumerate(more):
-        blocks += [('BSTriShape', shape(4 + n, film(), at + 1, at + 3)), ('BSLightingShaderProperty', light(0x82400181, 0x00008000, at + 2)),
+        blocks += [('BSTriShape', shape(4 + n, film(), at + 1, at + 3)), ('BSLightingShaderProperty', light(0x82400181, 0x00008020, at + 2)),
                    ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds')), ('NiAlphaProperty', blend)]
     h = b'Gamebryo File Format, Version 20.2.0.7\n' + struct.pack('<IBIII', 0x14020007, 1, 12, len(blocks), 100)
     for s in ('Honeyed Skin', '', ''):
@@ -113,7 +114,7 @@ def soft(x, a, b):
     return x * x * (3 - 2 * x)
 
 
-FRESH, DRY = (214, 230, 236), (226, 232, 234)  # dried: a paler, chalkier white
+FRESH, DRY = (255, 255, 255), (255, 255, 255)  # white: the colour comes from each point of the mesh (see src/core/Hue.h)
 
 
 def look(alpha):
@@ -158,6 +159,7 @@ if __name__ == '__main__':
     os.makedirs(m, exist_ok=True)
     os.makedirs(t, exist_ok=True)
     nif(os.path.join(m, 'TestTube.nif'))
+    nif(os.path.join(m, 'TestTubeArms.nif'))  # the same again for his first-person arms: two copies of one file share their buffers
     layer(os.path.join(t, 'TestTube.dds'), look(string), 64)
     layer(os.path.join(t, 'Streak.dds'), look(lambda x: x), 64)
     layer(os.path.join(t, 'Layer.dds'), layer_look, 512)

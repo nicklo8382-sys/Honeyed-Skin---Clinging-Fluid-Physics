@@ -239,6 +239,25 @@ namespace hs
 		rate.insert(rate.begin(), 0.0f);
 	}
 
+	Hue HueOf(const Fluid& f, int a_kind)
+	{
+		Hue         h;
+		const float much = std::clamp(f.changes, 0.0f, 1.0f);
+		float       most = 0, least = 255;
+		for (int k = 0; k < 3; ++k) {
+			const float fresh = std::clamp(f.colour[k], 0.0f, 255.0f), dried = std::clamp(f.dried[k], 0.0f, 255.0f);
+			h.fresh[k] = static_cast<std::uint8_t>(std::nearbyint(fresh));
+			h.dry[k] = static_cast<std::uint8_t>(std::nearbyint(fresh + (dried - fresh) * much));
+			most = (std::max)(most, fresh);
+			least = (std::min)(least, fresh);
+		}
+		// By itself: a full or a dark colour counts for much, white and pale grey for little.
+		const float found = 0.12f + 0.88f * (std::max)(most > 0 ? (most - least) / most : 0.0f, 1.0f - most / 255.0f);
+		h.power = static_cast<std::uint8_t>(std::clamp(std::nearbyint(255.0f * (f.strength > 0 ? f.strength : found)), 1.0f, 255.0f));
+		h.kind = static_cast<std::uint8_t>(std::clamp(a_kind, 0, 255));
+		return h;
+	}
+
 	Fluid Warmed(const Fluid& f, float seconds, float thick)
 	{
 		Fluid       g = f;

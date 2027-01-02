@@ -40,6 +40,7 @@ namespace hs
 			// A stain takes what comes down anywhere on it: it grows and gets thicker, it is not a second stain.
 			const float within = r.soft ? 0.8f * Stain(r.volume) * r.size : reach + Wide(r.volume) * r.size;
 			if (Length(r.at - hit.at) < within) {
+				r.hue = Hue::Mixed(r.hue, r.volume, adding, volume);
 				r.volume += volume;
 				r.rests = r.soft;
 				r.age = 0;
@@ -72,6 +73,8 @@ namespace hs
 		r.soft = hit.soft;
 		r.rests = hit.soft;  // into cloth: it does not run
 		r.size = 0.7f + 0.7f * Chance(hit.at, 7.0f);
+		r.hue = adding;
+		std::copy(addingStain, addingStain + 3, r.stain);
 		runs.push_back(r);
 		return true;
 	}
@@ -101,6 +104,8 @@ namespace hs
 		r.volume = (std::min)(volume, most);
 		r.rests = true;
 		r.size = 0.8f + 0.5f * Chance(at, 7.0f);
+		r.hue = adding;
+		std::copy(addingStain, addingStain + 3, r.stain);
 		runs.push_back(r);
 		return r.volume;
 	}
@@ -108,7 +113,7 @@ namespace hs
 	void Runs::Release()
 	{
 		for (const auto& r : runs) {
-			off.push_back({ r.at + r.normal * 0.01f, {}, r.volume, true });
+			off.push_back({ r.at + r.normal * 0.01f, {}, r.volume, true, r.hue });
 		}
 		runs.clear();
 	}
@@ -213,7 +218,7 @@ namespace hs
 				if (r.age > 2 * stay) {
 					r.volume = 0;
 				} else if (r.loose && !scene.Beside(r.at + r.normal * 0.006f, 0.02f, hit)) {
-					off.push_back({ r.at + r.normal * 0.006f, {}, r.volume, true });
+					off.push_back({ r.at + r.normal * 0.006f, {}, r.volume, true, r.hue });
 					r.volume = 0;
 					++fell;
 				}
@@ -229,7 +234,7 @@ namespace hs
 					r.hang = 0;
 					r.rests = true;
 				} else if (r.hang <= 0) {
-					off.push_back({ r.at + r.normal * 0.006f + Vec3{ 0, 0, -0.004f }, {}, r.volume, true });
+					off.push_back({ r.at + r.normal * 0.006f + Vec3{ 0, 0, -0.004f }, {}, r.volume, true, r.hue });
 					r.volume = 0;
 					++fell;
 				}
@@ -238,13 +243,13 @@ namespace hs
 			const Vec3  down = DownOn(r.normal);
 			const float steep = Length(down);
 			if (!r.loose && (r.normal.z >= Scene::kFlat || steep < 0.05f)) {
-				off.push_back({ r.at, {}, r.volume, false });  // it lies on something a puddle can lie on
+				off.push_back({ r.at, {}, r.volume, false, r.hue });  // it lies on something a puddle can lie on
 				r.volume = 0;
 				++landed;
 				continue;
 			}
 			if (r.normal.z < -0.35f) {
-				off.push_back({ r.at + r.normal * 0.006f, {}, r.volume, true });  // under something: it drips
+				off.push_back({ r.at + r.normal * 0.006f, {}, r.volume, true, r.hue });  // under something: it drips
 				r.volume = 0;
 				++fell;
 				continue;
@@ -252,7 +257,7 @@ namespace hs
 			// More than a drop can be: the rest of it runs off and falls.
 			if (r.volume > most) {
 				const Vec3 side = Cross(r.normal, Vec3{ 0.3f, 0.9f, 0.3f });
-				off.push_back({ r.at + r.normal * 0.01f + side * (0.02f / (std::max)(1e-4f, Length(side))), {}, r.volume - 0.66f * most, true });
+				off.push_back({ r.at + r.normal * 0.01f + side * (0.02f / (std::max)(1e-4f, Length(side))), {}, r.volume - 0.66f * most, true, r.hue });
 				r.volume = 0.66f * most;
 				++fell;
 			}
@@ -263,7 +268,7 @@ namespace hs
 				if (r.age > 2 * stay) {
 					r.volume = 0;
 				} else if (!scene.Beside(r.at + r.normal * 0.006f, 0.02f, hit)) {
-					off.push_back({ r.at + r.normal * 0.006f, {}, r.volume, true });
+					off.push_back({ r.at + r.normal * 0.006f, {}, r.volume, true, r.hue });
 					r.volume = 0;
 					++fell;
 				} else {
@@ -295,7 +300,7 @@ namespace hs
 				r.normal = hit.normal;
 				r.loose = hit.loose;
 				if (hit.normal.z >= Scene::kFlat && !hit.loose) {
-					off.push_back({ hit.at, {}, r.volume, false });
+					off.push_back({ hit.at, {}, r.volume, false, r.hue });
 					r.volume = 0;
 					++landed;
 				} else if ((r.still += dt) > 1.0f) {
@@ -337,6 +342,7 @@ namespace hs
 					m.half = Chance(r.at, 2.0f) < 0.1f ? 0.0f : w * r.size * (0.35f + 0.45f * Chance(r.at, 1.0f));  // now and then it stops, and starts again
 					m.loose = r.loose;
 					r.lastHalf = m.half;
+					m.hue = r.hue;
 					marks.push_back(m);
 					r.volume -= (std::min)(0.5f * r.volume, Length(r.at - r.tail[0]) * 1.5f * w * 0.00004f);
 				}
@@ -364,6 +370,7 @@ namespace hs
 				if (runs[j].volume > 0 && runs[i].soft == runs[j].soft && runs[i].ghost <= 0 && runs[j].ghost <= 0 && (runs[i].soft || (runs[i].old <= 4 * stay && runs[j].old <= 4 * stay)) && Length(runs[i].at - runs[j].at) < 0.7f * (Wide(runs[i].volume) * runs[i].size + Wide(runs[j].volume) * runs[j].size)) {
 					auto& keep = runs[i].at.z <= runs[j].at.z ? runs[i] : runs[j];
 					auto& go = &keep == &runs[i] ? runs[j] : runs[i];
+					keep.hue = Hue::Mixed(keep.hue, keep.volume, go.hue, go.volume);
 					keep.volume += go.volume;
 					keep.rests = keep.soft;
 					keep.age = keep.soft ? keep.age * 0.5f : 0.0f;
@@ -389,8 +396,10 @@ namespace hs
 
 	void Runs::Draw(std::vector<Ground::Spot>& spots, std::vector<std::uint16_t>& corners, std::size_t most, float lift) const
 	{
+		Hue        now;  // the colour of the one being drawn
 		const auto spot = [&](const Vec3& at, const Vec3& n, float deep) {
 			Ground::Spot s;
+			s.hue = now;
 			s.at = at + n * lift;
 			s.normal = n;
 			s.deep = deep;
@@ -432,6 +441,7 @@ namespace hs
 				s.normal = m.normal;
 				s.deep = deep * gone;
 				s.dry = std::clamp(m.age / stay, 0.0f, 1.0f);
+				s.hue = m.hue;
 				spots.push_back(s);
 				return static_cast<std::uint16_t>(spots.size() - 1);
 			};
@@ -448,6 +458,10 @@ namespace hs
 				break;
 			}
 			const std::size_t first = spots.size();
+			now = r.hue;
+			if (r.soft) {
+				std::copy(r.stain, r.stain + 3, now.dry);  // in cloth it is the stain's colour (see BuildSpot)
+			}
 			if (r.soft) {
 				// A stain: thin in the middle, to nothing at its outline on the cloth
 				if (r.count == kTail) {

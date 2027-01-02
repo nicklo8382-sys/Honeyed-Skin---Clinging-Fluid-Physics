@@ -75,6 +75,7 @@ namespace hs
 	int Trails::Start(const Mark& at, bool fresh)
 	{
 		Line l;
+		l.hue = starting;
 		l.marks.reserve(kMarks);
 		l.marks.push_back(at);
 		l.marks.back().volume = 0;
@@ -154,6 +155,7 @@ namespace hs
 				continue;
 			}
 			const float last = lines[i].last;
+			starting = lines[i].hue;
 			Start(head[0], true);
 			auto& fresh = lines.back();
 			fresh.marks = head;
@@ -218,6 +220,7 @@ namespace hs
 			r.high = 0.0002f + 0.00025f * some + 0.03f * m.wide + 1.5f * (std::min)(layer, 0.0025f);  // a wide one spans more of a curve
 			r.solid = some * (0.45f + 0.5f * (std::min)(1.0f, layer / 4e-4f));
 			r.dry = m.dry;
+			r.hue = line.hue;
 			out.push_back(r);
 			if (tris) {
 				tris->push_back(m.Middle().tri);
@@ -259,6 +262,7 @@ namespace hs
 
 	void Trails::Follow(Thread& t, const Fluid& f, const Bodies& bodies, float dt)
 	{
+		starting = t.hue;
 		const auto leave = [&] {
 			if (auto* l = Find(t.trail)) {
 				l->open = false;

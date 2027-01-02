@@ -54,6 +54,7 @@ namespace hs
 			Vec3  at, out;
 			float deep = 0;  // m, evened out
 			float dry = 0;   // 0..1
+			Hue   hue;       // its colour there
 		};
 		std::vector<Drawn>         drawn;
 		struct Piece  // what one piece of the mesh draws
@@ -85,6 +86,7 @@ namespace hs
 			int   tri = -1;
 			Vec3  at;
 			float volume = 0;  // m3
+			Hue   hue;
 		} soak;  // set before Update: laid on the skin there in it
 		float                      ranOff = 0;  // m3 that lay too thick with nowhere lower to go: the caller takes it
 		int                        shed = 0, taken = 0;  // drops that left it and that went into it
@@ -112,6 +114,9 @@ namespace hs
 		const Body*                body = nullptr;
 		std::vector<float>         deep;   // m, for each spot
 		std::vector<float>         age;    // s since it came, for each spot
+		std::vector<Hue>           hue;    // its colour, for each spot
+		Hue                        pouring;   // the colour of what Pour adds next
+		Hue                        gathered;  // the colour of what Gather last took
 		std::vector<std::uint32_t> wet;    // spots with liquid
 		std::vector<std::uint32_t> known;  // the step in which a spot was last placed
 		std::vector<Vec3>          at, out;

@@ -1579,6 +1579,7 @@ namespace hs
 				const Vec3  v = under + c.slide * 0.5f + side * (0.45f * into * quick) + normal * (0.25f * into * quick);
 				const float size = std::cbrt(each * 0.24f);
 				Thread      drop = MakeDrop(p + normal * (size * 2 + r) + side * size, v, each);
+				drop.hue = t.hue;
 				drop.spray = true;
 				for (auto& w : drop.touch) {
 					w.wait = kPatience;

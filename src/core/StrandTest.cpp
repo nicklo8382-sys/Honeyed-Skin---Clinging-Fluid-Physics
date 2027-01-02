@@ -228,6 +228,8 @@ namespace hs
 			trails.Clear();
 			film.Clear();
 			ground.Clear();
+			upper.Clear();
+			runs.Clear();
 			ForgetFar();
 			poured = drained = removed = 0;
 			run = {};
@@ -247,11 +249,13 @@ namespace hs
 			ends[1] = a + Vec3{ 0, 0, -width };
 			const auto n = static_cast<std::size_t>(std::clamp(width / kShortest, 6.0f, 12.0f));
 			pieces.push_back(MakeThread(a, ends[1], set.blob * 1e-6f, n, va, va));
+			pieces.back().hue = giver;
 			pieces[0].held[1] = false;
 		} else if (set.kind == TestKind::kPull || set.kind == TestKind::kHold) {
 			ends[1] = SecondEnd(set, a, b, place.forward, 0);
 			const auto n = static_cast<std::size_t>(std::clamp(Length(ends[1] - a) / kShortest, 8.0f, 24.0f));
 			pieces.push_back(MakeThread(a, ends[1], set.amount * 1e-6f, n, va, set.kind == TestKind::kPull ? va : vb));
+			pieces.back().hue = giver;
 		} else if (set.kind == TestKind::kFace || FromShaft(set.kind)) {
 			jets.resize(set.kind == TestKind::kStreamNipples && place.hasTip2 ? 2 : 1);
 			for (auto& j : jets) {
@@ -300,6 +304,9 @@ namespace hs
 				jets[i].delay = jets[i].next = 0.5f;
 			}
 		}
+		if (set.quiet && !onTop) {
+			jets.clear();  // nothing comes until it is asked for
+		}
 		for (std::size_t k = had; k < pieces.size(); ++k) {
 			poured += pieces[k].TotalVolume();  // what this start itself put there
 		}
@@ -321,6 +328,7 @@ namespace hs
 				const bool clot = set.fluid.lumpy > 0 && Random() < 0.3f;
 				Thread     t = MakeDrop(p, v, volume * (clot ? 1 + 0.8f * set.fluid.lumpy : 1.0f));
 				t.thick = clot ? 1 + 4 * set.fluid.lumpy : 1.0f;
+				t.hue = giver;
 				poured += t.TotalVolume();
 				Add(std::move(t));
 			};
@@ -497,8 +505,92 @@ namespace hs
 		return on > 0.5f * Scene::kNone && at.z < on + 1.5f * radius + 0.004f;
 	}
 
+	void StrandTest::Adding(const TestSettings& set, const Hue& hue)
+	{
+		runs.adding = hue;
+		const Fluid& f = Of(set, hue);
+		for (int k = 0; k < 3; ++k) {
+			runs.addingStain[k] = f.stainOwn >= 0.5f ? static_cast<std::uint8_t>(std::clamp(f.stain[k], 0.0f, 255.0f)) : static_cast<std::uint8_t>(0.78f * static_cast<float>(hue.dry[k]));
+		}
+	}
+
+	// Another liquid than before: the one before is kept among the others, and its strings and drops are
+	// told which of them they are from now on.
+	void StrandTest::Liquids(const TestSettings& set)
+	{
+		giver = HueOf(set.fluid, 0);
+		if (set.liquidId == liquidNow) {
+			liquidWas = set.fluid;
+			return;
+		}
+		const auto renumber = [&](std::uint8_t from, std::uint8_t to, bool both) {
+			const auto one = [&](Thread& t) {
+				if (t.hue.kind == from) {
+					t.hue.kind = to;
+				} else if (both && t.hue.kind == to) {
+					t.hue.kind = from;
+				}
+			};
+			for (auto& t : pieces) {
+				one(t);
+			}
+			for (auto& [t, since] : asleep) {
+				one(t);
+			}
+		};
+		const std::size_t most = static_cast<std::size_t>(std::clamp(set.liquidsMost, 2.0f, 16.0f)) - 1;
+		std::size_t       at = others.size();
+		for (std::size_t k = 0; k < others.size(); ++k) {
+			if (others[k].id == set.liquidId) {
+				at = k;  // it has been here before: the two change places
+			}
+		}
+		const auto live = [](const Thread& t) { return t.hue.kind == 0; };
+		const bool inUse = std::any_of(pieces.begin(), pieces.end(), live) || std::any_of(asleep.begin(), asleep.end(), [&](const auto& a_pair) { return live(a_pair.first); });
+		if (at < others.size()) {
+			others[at] = { liquidNow, liquidWas };
+			renumber(0, static_cast<std::uint8_t>(at + 1), true);
+		} else if (!inUse) {
+			// nothing behaves as the one before any more: it need not be kept
+		} else if (others.size() < most) {
+			others.push_back({ liquidNow, liquidWas });
+			renumber(0, static_cast<std::uint8_t>(others.size()), false);
+		} else {
+			// No room: the place of one that nothing behaves as any more, or else the one nearest in colour.
+			std::vector<int> used(others.size() + 1, 0);
+			for (const auto& t : pieces) {
+				++used[(std::min)(static_cast<std::size_t>(t.hue.kind), others.size())];
+			}
+			for (const auto& [t, since] : asleep) {
+				++used[(std::min)(static_cast<std::size_t>(t.hue.kind), others.size())];
+			}
+			std::size_t free_ = others.size(), nearest = 0;
+			int         apart = 1 << 30;
+			const Hue   was = HueOf(liquidWas);
+			for (std::size_t k = 0; k < others.size(); ++k) {
+				if (used[k + 1] == 0 && free_ == others.size()) {
+					free_ = k;
+				}
+				if (const int d = Hue::Apart(was, HueOf(others[k].fluid)); d < apart) {
+					apart = d;
+					nearest = k;
+				}
+			}
+			if (free_ < others.size()) {
+				others[free_] = { liquidNow, liquidWas };
+				renumber(0, static_cast<std::uint8_t>(free_ + 1), false);
+			} else {
+				renumber(0, static_cast<std::uint8_t>(nearest + 1), false);
+				++outThere.over;
+			}
+		}
+		liquidNow = set.liquidId;
+		liquidWas = set.fluid;
+	}
+
 	void StrandTest::Put(const Vec3& a_at, float volume, int who)
 	{
+		ground.landing = upper.landing = putHue;
 		Vec3 at = a_at;
 		if (!(volume > 0) || !std::isfinite(at.x + at.y + at.z)) {
 			return;
@@ -572,7 +664,9 @@ namespace hs
 			g = other;
 		}
 		if (!fits(*g)) {
-			volume += g->Lift(at.x, at.y);  // both have something else there: the newest counts, and what lay there comes with it
+			const float lay = g->Lift(at.x, at.y);  // both have something else there: the newest counts, and what lay there comes with it
+			ground.landing = upper.landing = Hue::Mixed(putHue, volume, g->lifted, lay);
+			volume += lay;
 			g->Forget(at.x, at.y);
 		}
 		for (int k = 0; k < 25; ++k) {
@@ -619,6 +713,7 @@ namespace hs
 					// (Only the dry cells around are forgotten: a wet one nobody knows the height of was never
 					// asked about again.)
 					const float volume = g.Lift(x, y);
+					putHue = g.lifted;
 					for (int k = 0; k < 25; ++k) {
 						const float qx = x + static_cast<float>(k % 5 - 2) * Ground::kCell, qy = y + static_cast<float>(k / 5 - 2) * Ground::kCell;
 						if (k == 12 || g.Deep(qx, qy) <= 0) {
@@ -683,7 +778,9 @@ namespace hs
 				Know(ground, x, y, own + 0.02f);
 			}
 			if (std::abs(ground.Own(x, y) - own) < 0.03f) {
-				ground.Land(x, y, upper.Lift(x, y));
+				const float comes = upper.Lift(x, y);
+				ground.landing = upper.lifted;
+				ground.Land(x, y, comes);
 				++shapes.handed;
 			}
 		}
@@ -1018,7 +1115,9 @@ namespace hs
 							going += t.vel[k];
 						}
 						const float each = 1.0f / static_cast<float>(t.pos.size());
+						const Hue own = t.hue;
 						t = MakeDrop(at * each, going * each, t.TotalVolume());
+						t.hue = own;
 					}
 				}
 			}
@@ -1102,6 +1201,7 @@ namespace hs
 			}
 			const float first = j.flow * 0.004f;
 			Thread      t = MakeThread(j.pos, j.pos + j.dir * 0.004f, first, 1, j.dir * j.speed, j.dir * j.speed);
+			t.hue = giver;
 			t.held[0] = t.held[1] = false;
 			t.source = static_cast<int>(i);
 			t.feeding = true;
@@ -1167,6 +1267,7 @@ namespace hs
 			} else {
 				const Vec3 carried = (j.pos - j.posBefore) * (1 / dt);
 				Thread     t = MakeThread(j.pos, j.pos + Unit(j.dir * 0.4f + Vec3{ 0, 0, -1 }, { 0, 0, -1 }) * 0.004f, some, 2, carried, carried);
+				t.hue = giver;
 				t.held[1] = false;
 				t.source = static_cast<int>(i);
 				Add(std::move(t));
@@ -1265,6 +1366,7 @@ namespace hs
 								b.vel[p] += (a.vel[end] - b.vel[p]) * (0.5f * share);
 							}
 						}
+						b.hue = Hue::Mixed(b.hue, b.TotalVolume(), a.hue, a.volume[s]);
 						b.volume[seg] += a.volume[s];
 						b.warm = b.warm + (a.warm - b.warm) * share;
 						if (a.Segments() == 1) {
@@ -1362,6 +1464,7 @@ namespace hs
 						b.vel[p] += (v - b.vel[p]) * share;
 					}
 				}
+				b.hue = Hue::Mixed(b.hue, b.TotalVolume(), a.hue, va);
 				b.volume[seg] += va;
 				a.volume.clear();
 				++run.merged;
@@ -1532,6 +1635,7 @@ namespace hs
 			}
 		}
 		FarAway(set, dt);
+		Liquids(set);
 		film.use = std::clamp(static_cast<int>(set.layerPieces + 0.5f), 1, Film::kPieces);
 		const float real = dt;  // after a hitch the hands have moved for this long, not for the clamped time
 		dt = (std::min)(dt, 0.05f);
@@ -1643,6 +1747,7 @@ namespace hs
 			Vec3                landed;  // where what it lost to the ground came down
 			int                 snaps = 0, parted = 0, onWalls = 0;
 			std::vector<std::pair<Vec3, float>> toFace;  // ends that lay against a face and go on as drops on it
+			Hue                 hue;     // the colour of the strand it is of
 		};
 		static std::vector<Result> results;
 		results.assign(pieces.size(), {});
@@ -1670,7 +1775,8 @@ namespace hs
 				}
 			}
 			t.warm += t.Touching() > 0 ? dt : 0;
-			const Fluid fluid = Warmed(set.fluid, t.warm, t.thick);
+			const Fluid fluid = Warmed(Of(set, t.hue), t.warm, t.thick);
+			r.hue = t.hue;
 			// Between two skins: is there skin in the way? Looked at once a frame.
 			float inTheWay = -1;
 			if (body && ((t.held[0] && t.held[1]) || t.Spans()) && !t.bead) {
@@ -1884,7 +1990,7 @@ namespace hs
 						}
 					}
 				}
-				if (i + 1 == steps && t.lain > 0 && t.Segments() > 2 && Sinks(t, set.fluid, crowded)) {
+				if (i + 1 == steps && t.lain > 0 && t.Segments() > 2 && Sinks(t, Of(set, t.hue), crowded)) {
 					for (const bool last : { true, false }) {
 						const std::size_t n = t.Segments(), at = last ? n : 0, next = last ? n - 1 : 1;
 						if (n <= 2 || (last ? t.held[1] : t.held[0]) || t.touch[at].shape >= 0) {
@@ -1986,6 +2092,8 @@ namespace hs
 		for (auto& r : results) {
 			poured += r.poured;
 			drained += r.drained;
+			putHue = r.hue;
+			Adding(set, r.hue);
 			Put(r.landed, r.drained, 1);
 			for (const auto& [at, volume] : r.toFace) {
 				drained += volume;
@@ -2026,7 +2134,7 @@ namespace hs
 			Zip(set.fluid, dt);
 			Combine();
 			for (auto& t : pieces) {
-				trails.Follow(t, Warmed(set.fluid, t.warm, t.thick), bodies, dt);
+				trails.Follow(t, Warmed(Of(set, t.hue), t.warm, t.thick), bodies, dt);
 			}
 			trails.Age(set.fluid, dt);
 			std::copy(std::begin(trails.why), std::end(trails.why), std::begin(run.noTrail));
@@ -2042,6 +2150,7 @@ namespace hs
 					Vec3 out_;
 					film.soak.tri = a.tri;
 					bodies.Where(a, film.soak.at, out_);
+					film.soak.hue = giver;
 					film.soak.volume += seepSkin;  // not '=': a big layer is not worked out every frame, and what waits there must not be written over
 					poured += seepSkin;
 					seepSkin = 0;
@@ -2053,7 +2162,7 @@ namespace hs
 			film.Update(pieces, kMaxPieces - 16, pieces.size() > kMaxPieces * 8 / 10, set.fluid, bodies, kGravity, dt);
 			drained += std::exchange(film.ranOff, 0.0f);  // what lay too thick with nowhere lower to go
 			for (auto& t : pieces) {  // a drop left lying about dries as well
-				if (t.bead && t.warm > set.fluid.stay) {
+				if (t.bead && t.warm > Of(set, t.hue).stay) {
 					float all = 0;
 					for (float& v : t.volume) {
 						const float less = v * (1 - std::exp(-dt / 5));
@@ -2085,7 +2194,10 @@ namespace hs
 			run.lost = (std::max)(run.lost, std::abs(poured - drained - removed - left) / poured);
 		}
 		std::vector<std::pair<Vec3, float>> loose;
+		std::vector<Hue>                    looseHue;
 		std::erase_if(pieces, [&](const Thread& t) {
+			putHue = t.hue;
+			Adding(set, t.hue);
 			// Stopped against a face for a while: from here on it runs down that face.
 			// Thick liquid takes to a face at once. Thin liquid slides down it a while first, as a string.
 			const float slidesFor = 0.25f + 1.5f * (20.0f / (20.0f + set.fluid.viscosity)) * (20.0f / (20.0f + set.fluid.viscosity));
@@ -2095,7 +2207,7 @@ namespace hs
 			                  (useHeights && !t.Rooted(0) && !t.Rooted(1) && t.Touching() == 0 && Void(t, place.floor)) ||  // (also one that is still being fed from the rim it hangs from: those were the lines that went down for ever)
 			                   // over the edge of the world: nothing under it to come down on
 			                  (!t.held[0] && !t.held[1] && !t.feeding && t.Touching() == 0 &&
-								  ((!useHeights && (std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y)) || (t.lain > 0 && t.Segments() <= 2 && Sinks(t, set.fluid, crowded))));
+								  ((!useHeights && (std::max)(t.pos[0].z, t.pos.back().z) < ground.At(t.pos[0].x, t.pos[0].y)) || (t.lain > 0 && t.Segments() <= 2 && Sinks(t, Of(set, t.hue), crowded))));
 			if (onFace) {
 				++shapes.toFaces;
 				for (std::size_t k = 0; k + 1 < t.pos.size() && k < t.volume.size(); ++k) {
@@ -2107,6 +2219,7 @@ namespace hs
 						Put(at, t.volume[k], 6);  // that part of it lay on the floor or a table top: into the puddle there
 					} else {
 						loose.push_back({ at, t.volume[k] });  // it hung free: it falls
+						looseHue.push_back(t.hue);
 					}
 				}
 			} else if (gone && std::isfinite(t.pos[0].x + t.pos[0].y)) {
@@ -2115,11 +2228,15 @@ namespace hs
 			drained += gone ? t.TotalVolume() : 0;
 			return gone;
 		});
-		for (const auto& [at, volume] : loose) {
+		for (std::size_t k = 0; k < loose.size(); ++k) {
+			const auto& [at, volume] = loose[k];
 			if (pieces.size() < kMaxPieces) {
 				drained -= volume;
-				Add(MakeDrop(at, Vec3{ 0, 0, -0.1f }, volume));
+				Thread drop = MakeDrop(at, Vec3{ 0, 0, -0.1f }, volume);
+				drop.hue = looseHue[k];
+				Add(std::move(drop));
 			} else {
+				putHue = looseHue[k];
 				Put(at, volume);
 			}
 		}
@@ -2157,8 +2274,11 @@ namespace hs
 		for (const auto& o : runs.off) {
 			if (o.falls && pieces.size() < kMaxPieces / 2) {
 				drained -= o.volume;
-				Add(MakeDrop(o.at, o.way + Vec3{ 0, 0, -0.1f }, o.volume));
+				Thread drop = MakeDrop(o.at, o.way + Vec3{ 0, 0, -0.1f }, o.volume);
+				drop.hue = o.hue;
+				Add(std::move(drop));
 			} else {
+				putHue = o.hue;
 				Put(o.at, o.volume, 3);
 			}
 		}
@@ -2168,6 +2288,7 @@ namespace hs
 		// strands it goes straight down on to what lies below.
 		for (const auto& s : ground.spills) {
 			if (pieces.size() >= kMaxPieces / 2 || !(s.volume > 0)) {
+				putHue = s.hue;
 				Put(s.at + s.way * 0.03f, s.volume, 4);
 				continue;
 			}
@@ -2179,6 +2300,7 @@ namespace hs
 			const float holds = std::clamp(0.25f + 0.006f * set.fluid.viscosity, 0.25f, 2.5f) * (0.6f + 0.8f * Random());
 			if (Random() < std::clamp(0.55f - 0.0015f * set.fluid.viscosity, 0.1f, 0.55f)) {
 				Thread drop = MakeDrop(s.at + s.way * 0.006f + Vec3{ 0, 0, -0.006f }, s.way * 0.05f + Vec3{ 0, 0, -0.1f }, s.volume);
+				drop.hue = s.hue;
 				drained -= s.volume;
 				++run.offRims;
 				Add(std::move(drop));
@@ -2189,6 +2311,7 @@ namespace hs
 			bool fed = false;
 			for (auto& t : pieces) {
 				if (t.pinned > 0 && t.held[0] && !t.volume.empty() && Length(t.pin - top) < 0.01f) {
+					t.hue = Hue::Mixed(t.hue, t.TotalVolume(), s.hue, s.volume);
 					t.volume.back() += s.volume;  // it runs down into the drop at its end
 					t.pinned = holds;
 					fed = true;
@@ -2202,6 +2325,7 @@ namespace hs
 			Thread      t = MakeThread(top, top + Vec3{ 0, 0, -long_ }, s.volume, static_cast<std::size_t>(std::clamp(long_ / kShortest, 2.0f, 6.0f)), {}, Vec3{ 0, 0, -0.25f });
 			// It hangs from the rim first and thins as it sags, as from an overhang on him: thin liquid for
 			// a moment, thick for a couple of seconds. Then it lets go, if it has not snapped before.
+			t.hue = s.hue;
 			t.held[0] = true;
 			t.held[1] = false;
 			t.pin = top;

@@ -39,6 +39,7 @@ namespace hs
 		};
 		struct Line
 		{
+			Hue               hue;    // the colour of the drop that laid it
 			std::vector<Held> ready;  // for drawing, see Prepare
 			std::vector<Mark> marks;
 			Mark              tip;          // under the drop that is laying it
@@ -51,6 +52,7 @@ namespace hs
 			bool              fresh = true;    // it starts here, not where another one was full
 			bool              goesOn = false;  // in the next one
 		};
+		Hue                starting;  // the colour of the streak that Start begins next
 		std::vector<Line>  lines;
 		std::vector<float> wetUntil;  // for each triangle of the body
 		std::vector<int>   wetBy;     // and the streak and mark lying there

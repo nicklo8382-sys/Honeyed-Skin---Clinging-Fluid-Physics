@@ -2,6 +2,7 @@
 // See THIRD_PARTY.md. No Skyrim code here, so this can be tested offline. Units: metres, seconds, kilograms.
 #pragma once
 
+#include "core/Hue.h"
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -66,6 +67,7 @@ namespace hs
 		float stain[3] = { 150.0f, 140.0f, 120.0f };  // red, green, blue, 0..255: a stain in a bed, a bedroll, a sack
 		float settle = 6.0f;           // s: how long a string lies on the ground before it runs into a puddle
 		float gathers = 0.3f;          // ml: less than this, alone on dry ground, lies there four times as long
+		float strength = 0.0f;         // 0.02..1: how strongly its colour counts where it mixes with another. 0: worked out from how coloured it is (white and grey weak, a full colour strong)
 		float lasts = 0.0f;            // s: this liquid's own longest time before it is cleared away, whatever else happens. 0: as the safety net for all liquids says
 	};
 
@@ -106,6 +108,7 @@ namespace hs
 	// One unbranched thread: n + 1 points, n segments.
 	struct Thread
 	{
+		Hue                hue;     // its colour, and which liquid it behaves as
 		std::vector<Vec3>  pos, vel;
 		std::vector<Touch> touch;
 		std::vector<Vec3>  move;    // where points on skin or held go in the next step

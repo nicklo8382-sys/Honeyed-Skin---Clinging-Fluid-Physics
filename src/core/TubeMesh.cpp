@@ -93,7 +93,7 @@ namespace hs
 	{
 		for (std::uint32_t i = 0; i < kind.rings; ++i) {
 			for (std::uint32_t k = 0; k < kind.RingVerts(); ++k, ++v) {
-				*v = { { 0, 0, 0 }, 0.0f, { 0, 0 }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128 };
+				*v = { { 0, 0, 0 }, 0.0f, { 0, 0 }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128, { 255, 255, 255, 255 } };
 			}
 		}
 	}
@@ -106,7 +106,7 @@ namespace hs
 		constexpr float solid[5] = { 0.0f, 0.85f, 1.0f, 0.85f, 0.0f };
 		if (ribs.size() < 2) {
 			for (std::uint32_t i = 0; i < StreakKind::kEach; ++i, ++v) {
-				*v = { { 0, 0, 0 }, 0.0f, { 0, 0 }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128 };
+				*v = { { 0, 0, 0 }, 0.0f, { 0, 0 }, { 128, 128, 255 }, 128, { 255, 128, 128 }, 128, { 255, 255, 255, 255 } };
 			}
 			return;
 		}
@@ -125,6 +125,8 @@ namespace hs
 				// Half a texel in, so the ends never wrap round to the other side.
 				v->uv[0] = Half(0.01f + 0.98f * std::clamp(r.solid * solid[k], 0.0f, 1.0f));
 				v->uv[1] = Half(0.05f + 0.9f * std::clamp(r.dry, 0.0f, 1.0f));
+				r.hue.At(r.dry, v->colour);
+				v->colour[3] = 255;
 				v->normal[0] = Pack(n.x);
 				v->normal[1] = Pack(n.y);
 				v->normal[2] = Pack(n.z);
@@ -138,8 +140,10 @@ namespace hs
 		}
 	}
 
-	void BuildSpot(Vertex& v, const Vec3& p, const Vec3& n, float deep, float dry)
+	void BuildSpot(Vertex& v, const Vec3& p, const Vec3& n, float deep, float dry, const Hue& hue)
 	{
+		hue.At(dry > 1.5f ? 1.0f : dry, v.colour);
+		v.colour[3] = 255;
 		const Vec3 side = AnySide(n), along = Cross(n, side);
 		v.pos[0] = p.x;
 		v.pos[1] = p.y;
@@ -160,8 +164,10 @@ namespace hs
 		v.bitangentZ = Pack(along.z);
 	}
 
-	void BuildTube(const TubeKind& kind, Vertex* v, std::span<const Vec3> pts, std::span<const float> radii, std::span<const Vec3> press, std::span<const float> solid, float dry)
+	void BuildTube(const TubeKind& kind, Vertex* v, std::span<const Vec3> pts, std::span<const float> radii, std::span<const Vec3> press, std::span<const float> solid, float dry, const Hue& hue)
 	{
+		std::uint8_t tone[3];
+		hue.At(dry, tone);
 		const Table& table = For(kind);
 		const std::uint32_t rings = kind.rings, cap = kind.cap;
 		if (pts.size() < 2) {
@@ -268,6 +274,7 @@ namespace hs
 				v->pos[2] = p.z + o.z * r;
 				v->uv[0] = across;
 				v->uv[1] = down;
+				v->colour[0] = tone[0], v->colour[1] = tone[1], v->colour[2] = tone[2], v->colour[3] = 255;
 				v->normal[0] = Pack(n.x);
 				v->normal[1] = Pack(n.y);
 				v->normal[2] = Pack(n.z);

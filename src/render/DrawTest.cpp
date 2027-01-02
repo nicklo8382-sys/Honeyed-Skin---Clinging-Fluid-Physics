@@ -12,6 +12,8 @@
 #include <unordered_map>
 #include "game/BodyReader.h"
 #include "game/ChildCheck.h"
+#include "game/Scenes.h"
+#include "game/Who.h"
 #include "ui/Menu.h"
 
 #include <atomic>
@@ -132,6 +134,18 @@ namespace hs::DrawTest
 		std::vector<char>        g_hisTri;
 		const BodyReader::Ready* g_hisFor = nullptr;
 		RE::NiAVObject*          g_hisRoot = nullptr;
+		Who::Entry               g_whoHim;  // what the "Which liquid for whom" page says for the player (looked up now and then)
+		// Scenes (OStim). While one is going on, and after it until the test bench is used again, liquid
+		// only comes when someone in a scene comes: from that one's shaft, as that one's liquid.
+		bool                     g_foundScenes = false, g_foundCreatures = false;
+		bool                     g_sceneMode = false;
+		bool                     g_sceneClean = false;   // a scene has ended and its liquid is to go
+		RE::ActorHandle          g_giver;                // who the liquid comes from now; none: the player
+		Clock::time_point        g_giverUntil{};
+		int                      g_giverShoot = 0;       // frames until that one's shot is set off (the liquid changes first)
+		float                    g_giverAmount = 1.0f;
+		RE::NiAVObject*          g_tipRoot = nullptr;    // this frame: whose shaft the liquid comes from, if not his own
+		std::vector<RE::Actor*>  g_sceneActors;          // this frame: those in a scene, who are among the people whatever the distance
 		bool                     g_hideHis = false;  // this frame his own skin's liquid is left out of his body's copy, the others' is drawn
 		void HisMap(const BodyReader::Ready& a_ready)
 		{
@@ -484,6 +498,7 @@ namespace hs::DrawTest
 		// one who stands at the edge does not come and go (each change has everybody's skin read again).
 		void FindPeople(RE::Actor* a_player, bool a_wanted, bool a_again, int a_most, float a_reach, bool a_keepWet)
 		{
+			a_wanted = a_wanted || !g_sceneActors.empty();
 			if (!a_wanted) {
 				if (!g_people.empty()) {
 					SKSE::log::info("people: none (switched off)");
@@ -501,7 +516,7 @@ namespace hs::DrawTest
 				g_leftOut.clear();  // asked again: everyone is looked at afresh
 				g_people.clear();
 			}
-			const std::size_t most = static_cast<std::size_t>(std::clamp(a_most, 1, 8));
+			const std::size_t most = (std::max)(static_cast<std::size_t>(std::clamp(a_most, 1, 8)), (std::min)(g_sceneActors.size(), std::size_t{ 8 }));
 			// Their skin takes a second or two to read, and liquid thrown in that time goes through them. So
 			// they are taken in 2.5 m before they are near enough: by the time he has walked up to them they
 			// are there. (Skin far from any liquid costs nothing while it is only there.)
@@ -552,7 +567,9 @@ namespace hs::DrawTest
 						continue;
 					}
 					const float d = actor->GetPosition().GetDistance(here);
-					(d < reach ? near_ : ahead).emplace_back(d, actor.get());
+					// Those in a scene first, however far they are from him (within the 15 m looked at).
+					const bool inScene = std::find(g_sceneActors.begin(), g_sceneActors.end(), actor.get()) != g_sceneActors.end();
+					(d < reach || inScene ? near_ : ahead).emplace_back(inScene ? 0.0f : d, actor.get());
 				}
 			}
 			std::sort(near_.begin(), near_.end(), [](const auto& a_a, const auto& a_b) { return a_a.first < a_b.first; });
@@ -1683,6 +1700,15 @@ namespace hs::DrawTest
 			}
 			if (auto* player = RE::PlayerCharacter::GetSingleton()) {
 				FindPeople(player, a_set.partner, again, static_cast<int>(a_set.peopleMost), a_set.peopleReach, a_set.peopleKeep);
+				// Which liquid for whom: new races around him are noted, and the test takes his own liquid.
+				Who::Look(player);
+				static int turn = 0;
+				if (turn++ % 30 == 0) {
+					g_whoHim = Who::For(player);
+					if (!g_sceneMode) {
+						Menu::SetGiverLiquid(g_whoHim.liquid, false);
+					}
+				}
 			}
 			People(a_root);
 			BodyReader::Inner(g_inner);
@@ -1726,6 +1752,20 @@ namespace hs::DrawTest
 			return true;
 		}
 
+		// The bones along a shaft, from its tip back. People and most creatures (More Nasty Critters) have the
+		// same ones; a few creatures only the first and the base.
+		constexpr const char* kTips[] = { "NPC Genitals06 [Gen06]", "NPC Genitals05 [Gen05]", "NPC Genitals04 [Gen04]", "NPC Genitals03 [Gen03]", "NPC Genitals02 [Gen02]",
+			"NPC Genitals01 [Gen01]", "NPC GenitalsBase [GenBase]" };
+		RE::NiAVObject* Bone(RE::NiAVObject* a_root, const char* a_name);
+		bool            HasShaft(RE::NiAVObject* a_root)
+		{
+			for (std::size_t i = 0; a_root && i + 1 < std::size(kTips); ++i) {
+				if (Bone(a_root, kTips[i]) && Bone(a_root, kTips[i + 1])) {
+					return true;
+				}
+			}
+			return false;
+		}
 		RE::NiAVObject* Bone(RE::NiAVObject* a_root, const char* a_name)
 		{
 			for (const auto& [name, node] : g_bones) {
@@ -1875,10 +1915,11 @@ namespace hs::DrawTest
 				}
 			}
 
-			static constexpr const char* tips[] = { "NPC Genitals06 [Gen06]", "NPC Genitals05 [Gen05]", "NPC Genitals04 [Gen04]", "NPC Genitals03 [Gen03]" };
-			for (std::size_t i = 0; i + 1 < std::size(tips); ++i) {
-				auto* tip = bone(tips[i]);
-				auto* before = bone(tips[i + 1]);
+			for (std::size_t i = 0; i + 1 < std::size(kTips); ++i) {
+				const auto& tips = kTips;
+				// (In a scene: the shaft of whoever has come.)
+				auto* tip = Bone(g_tipRoot ? g_tipRoot : a_root, tips[i]);
+				auto* before = Bone(g_tipRoot ? g_tipRoot : a_root, tips[i + 1]);
 				if (!tip || !before) {
 					continue;
 				}
@@ -1920,8 +1961,6 @@ namespace hs::DrawTest
 					return nullptr;
 				};
 				int          found = 0;
-				const auto*  self = RE::PlayerCharacter::GetSingleton();
-				const bool   woman = self && self->GetActorBase() && self->GetActorBase()->IsFemale();
 				RE::NiPoint3 between{};
 				for (int k = 0; k < 2; ++k) {
 					const float  to = k == 0 ? 1.0f : -1.0f;  // right, then left
@@ -1931,7 +1970,8 @@ namespace hs::DrawTest
 					// From well outside him, moved as the sliders say: the skin is looked for back from there
 					// (To start with as Nick set them by eye: on a man 1.8 cm out and 5.8 cm down from where his
 					// breast bones lie, on a woman (3BA) 1.0 cm in and level; COR: 0.2 cm in and 2.2 cm down. The sliders add to that.)
-					const auto   moved = side * ((a_set.nippleSide + (woman ? -1.0f : 1.8f)) * 0.01f * kMetre * to) + up * ((a_set.nippleUp + (woman ? 0.0f : -5.8f)) * 0.01f * kMetre);
+					// (Since 0.9.48 those are the starting values of each race's entry on the "Which liquid for whom" page.)
+					const auto   moved = side * ((a_set.nippleSide + g_whoHim.nippleSide) * 0.01f * kMetre * to) + up * ((a_set.nippleUp + g_whoHim.nippleUp) * 0.01f * kMetre);
 					const auto   from = (breast ? breast->world.translate : chest + side * (0.28f * across * to)) + moved + way * (26.0f * size);
 					found += breast != nullptr;
 					between += (from - way * (26.0f * size)) * 0.5f;
@@ -1947,7 +1987,7 @@ namespace hs::DrawTest
 				p.hasAim = true;
 				p.tipReach = 0.5f;
 				p.tipBack = 26.0f * size / kMetre;
-				p.tipForward = a_set.nippleForward * 0.01f;
+				p.tipForward = (a_set.nippleForward + g_whoHim.nippleForward) * 0.01f;
 				p.spot = FromWorld(between);  // between the two: his chest is worked out round there, so that the skin can be found before any liquid is near it
 				p.hasSpot = true;
 				static int said = -1;
@@ -2197,8 +2237,29 @@ namespace hs::DrawTest
 			if (Menu::RestartWanted()) {
 				g_test.Restart();
 				fresh = true;
+				g_sceneMode = Scenes::Running();  // the test bench is in use again
+			}
+			if (std::exchange(g_sceneClean, false)) {
+				g_test.Restart();
+				fresh = true;
+				SKSE::log::info("scenes: the last scene has ended, and its liquid is cleaned away (as chosen)");
+			}
+			// Someone in a scene has come: the shot is set off once the liquid is that one's.
+			g_tipRoot = nullptr;
+			if (g_sceneMode) {
+				const auto giver = g_giver.get();
+				auto*      from = giver && giver->Is3DLoaded() && Clock::now() < g_giverUntil ? giver->Get3D(false) : nullptr;
+				g_tipRoot = from && from != root ? from : nullptr;
+				if (g_giverShoot > 0 && --g_giverShoot == 0) {
+					if (HasShaft(from)) {
+						g_test.More();
+					} else {
+						SKSE::log::info("scenes: {} has no shaft bones, so nothing comes (only shafts give liquid so far)", giver ? giver->GetDisplayFullName() : "someone");
+					}
+				}
 			}
 			if (Menu::KeyPressed()) {
+				g_sceneMode = Scenes::Running();
 				if (a_set.test.keepGoing && UsesBody(a_set.test.kind)) {
 					g_test.More();
 				} else {
@@ -2223,7 +2284,7 @@ namespace hs::DrawTest
 				return now;
 			}
 			now.place = Places(root, a_set);
-			if (FromShaft(a_set.test.kind) && !now.place.hasTip) {
+			if (FromShaft(a_set.test.kind) && !now.place.hasTip && !g_sceneMode) {
 				Menu::SetStatus(a_set.test.kind == TestKind::kStreamVagina ? "This body has neither vagina nor shaft bones, so this test can't run." : "He has no shaft bones, so this test can't run.");
 				return now;
 			}
@@ -2436,7 +2497,7 @@ namespace hs::DrawTest
 								g_filmOff[k] = !ArmTri(d.tri);  // (each spot by one thread only)
 							}
 							const auto n = turn * RE::NiPoint3{ out.x, out.y, out.z };
-							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, shown, d.dry);
+							BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, shown, d.dry, d.hue);
 						}
 					});
 				}
@@ -2807,7 +2868,7 @@ namespace hs::DrawTest
 				const auto& s = shown.spots[k];
 				const auto  l = turn * (ToWorld(s.at) - world.translate) * shrink;
 				const auto  n = turn * RE::NiPoint3{ s.normal.x, s.normal.y, s.normal.z };
-				BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, s.deep, s.dry);
+				BuildSpot(g_filmVerts[k], { l.x, l.y, l.z }, { n.x, n.y, n.z }, s.deep, s.dry, s.hue);
 			}
 			const auto t0 = Clock::now();
 			const auto send = [&](auto* a_buffer, const void* a_from, std::size_t a_bytes) {
@@ -2981,7 +3042,7 @@ namespace hs::DrawTest
 					solid.push_back(r / kSolid);
 					r = (std::max)(r * kMetre, 0.02f) * shrink;
 				}
-				BuildTube(*job.kind, job.out, points, radii, press, solid, DryLook(a_set.test.fluid, job.piece->warm));
+				BuildTube(*job.kind, job.out, points, radii, press, solid, DryLook(a_set.test.fluid, job.piece->warm), job.piece->hue);
 			});
 			const auto sendLong = (std::max)(usedLong, g_armShownLong), sendShort = (std::max)(usedShort, g_armShownShort);  // also clears tubes no longer used
 			for (auto n = usedLong; n < sendLong; ++n) {
@@ -3005,6 +3066,66 @@ namespace hs::DrawTest
 			if (geom->GetAppCulled() != none) {
 				geom->SetAppCulled(none);
 			}
+		}
+
+		// The settings as they are in use: in a scene, liquid only comes when someone comes.
+		Menu::Settings Effective()
+		{
+			auto s = Menu::Get();
+			g_sceneActors.clear();
+			if (!g_foundScenes || !s.scenes || !s.show) {
+				if (std::exchange(g_sceneMode, false)) {
+					Menu::SetGiverLiquid({}, false);
+				}
+				return s;
+			}
+			const bool running = Scenes::Running();
+			if (running && !std::exchange(g_sceneMode, true)) {
+				SKSE::log::info("scenes: a scene is going on: liquid comes from those in it from now on (until the test bench is used again)");
+			}
+			Who::Creatures(g_foundCreatures && s.creatures);
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			for (const auto& handle : Scenes::Actors()) {
+				const auto  actor = handle.get();
+				std::string why;
+				if (!actor || actor.get() == player || !actor->Is3DLoaded() || ChildCheck::IsChild(actor.get(), why)) {
+					continue;
+				}
+				// A creature only with the part for creatures switched on (and More Nasty Critters there).
+				if (!actor->HasKeywordString("ActorTypeNPC") && !(g_foundCreatures && s.creatures)) {
+					continue;
+				}
+				g_sceneActors.push_back(actor.get());
+			}
+			RE::ActorHandle came;
+			while (Scenes::TakeClimax(came)) {
+				const auto  actor = came.get();
+				std::string why;
+				if (!actor || !actor->Is3DLoaded() || ChildCheck::IsChild(actor.get(), why) || (!actor->HasKeywordString("ActorTypeNPC") && !(g_foundCreatures && s.creatures))) {
+					continue;
+				}
+				const auto entry = Who::For(actor.get());
+				g_giver = came;
+				g_giverUntil = Clock::now() + std::chrono::seconds(12);
+				g_giverShoot = 4;
+				g_giverAmount = entry.amount;
+				g_sceneMode = true;
+				Menu::SetGiverLiquid(entry.liquid.empty() ? s.liquid : entry.liquid, true);
+				SKSE::log::info("scenes: liquid from {}: \"{}\", {:.2f} times the amount", actor->GetDisplayFullName(), entry.liquid.empty() ? s.liquid : entry.liquid, entry.amount);
+			}
+			if (Scenes::TakeEnded() && !running && s.cleanAfterScene) {
+				g_sceneClean = true;
+			}
+			if (g_sceneMode) {
+				s.test.kind = TestKind::kShaft;
+				s.test.keepGoing = true;
+				s.test.quiet = true;
+				s.test.jetAmount *= g_giverAmount;
+				// Bodies in a scene move hard and in time: what would shake liquid off a walker must not here.
+				s.test.fluid.jerk = s.sceneJerk;
+				s.test.fluid.fling *= s.sceneFling;
+			}
+			return s;
 		}
 
 		void DrawArms(const Menu::Settings& a_set, REX::W32::ID3D11DeviceContext* a_context, bool a_fresh, bool a_on)
@@ -3367,7 +3488,7 @@ namespace hs::DrawTest
 						solid.push_back(r / kSolid);
 						r = (std::max)(r * kMetre, finest) * shrink;
 					}
-					BuildTube(*job.kind, job.out, points, radii, press, solid, DryLook(a_set.test.fluid, job.piece->warm));
+					BuildTube(*job.kind, job.out, points, radii, press, solid, DryLook(a_set.test.fluid, job.piece->warm), job.piece->hue);
 				});
 			}
 			const auto sendLong = (std::max)(usedLong, g_shownLong), sendShort = (std::max)(usedShort, g_shownShort);  // also clears tubes no longer used
@@ -3382,7 +3503,19 @@ namespace hs::DrawTest
 			g_test.ground.Show();
 			ProbeShapes(a_set.probe >= 0.5f);
 			DumpScene(a_set.probe >= 1.5f, now.place);
-			Recolour(a_set.test.fluid, context);
+			{
+				// The pictures are those of a white liquid, whatever liquids are about: each point of the
+				// mesh has its liquid's own colour (see Hue). So they are made once.
+				static const Fluid white = [] {
+					Fluid f;
+					for (int k = 0; k < 3; ++k) {
+						f.colour[k] = f.dried[k] = f.stain[k] = 255.0f;
+					}
+					f.stainOwn = 1.0f;
+					return f;
+				}();
+				Recolour(white, context);
+			}
 			WriteStreaks(a_set, visible && (!ownEyes || split), context, streakUpload);
 			WriteFilm(a_set, visible && (!ownEyes || split), context, streakUpload);
 			WritePuddles(a_set, visible, context, streakUpload);
@@ -3900,7 +4033,7 @@ namespace hs::DrawTest
 			if (!g_pausedNow) {
 				if (auto* geom = g_geom.load()) {
 					Follow();
-					Write(geom, Menu::Get(), static_cast<float>((std::min)(step, 0.1)));
+					Write(geom, Effective(), static_cast<float>((std::min)(step, 0.1)));
 				}
 			}
 			MinuteLog();
@@ -3978,6 +4111,19 @@ namespace hs::DrawTest
 	void Install()
 	{
 		Menu::Install();
+		Who::Read();
+		{
+			auto*      data = RE::TESDataHandler::GetSingleton();
+			const bool ostim = REX::W32::GetModuleHandleW(L"OStim.dll") != nullptr || (data && data->LookupModByName("OStim.esp"));
+			const bool critters = data && data->LookupModByName("MoreNastyCritters.esp");
+			Menu::SetFound(ostim, critters);
+			g_foundScenes = ostim;
+			g_foundCreatures = critters;
+			if (ostim) {
+				Scenes::Install();
+			}
+			SKSE::log::info("other mods: OStim {}, More Nasty Critters {}", ostim ? "found" : "not found", critters ? "found" : "not found");
+		}
 		const auto set = Menu::Get();
 		SKSE::log::info("strand test: enabled {}, test {}, viscosity {}", set.enable, static_cast<int>(set.test.kind), set.test.fluid.viscosity);
 		if (!set.enable) {

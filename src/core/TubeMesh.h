@@ -35,7 +35,7 @@ namespace hs
 	};
 	static_assert(StreakKind::kVerts < 65536 && StreakKind::kTriangles < 65536);
 
-	struct Vertex  // the game's static mesh layout, 28 bytes
+	struct Vertex  // the game's static mesh layout with a colour for each point, 32 bytes
 	{
 		float         pos[3];
 		float         bitangentX;
@@ -44,14 +44,15 @@ namespace hs
 		std::uint8_t  bitangentY;
 		std::uint8_t  tangent[3];
 		std::uint8_t  bitangentZ;
+		std::uint8_t  colour[4] = { 255, 255, 255, 255 };  // red, green, blue; the pictures are those of a white liquid, and this is its colour
 	};
-	static_assert(sizeof(Vertex) == 28);
+	static_assert(sizeof(Vertex) == 32);
 
 	// Fills one tube from a strand's points and the radius at each. Both ends are rounded.
 	// a_solid: for each point how solid it looks (0..1), a_dry how dry. The texture runs from clear to
 	// solid across and from fresh to dry down, as for the streaks.
 	// a_press: for each point, the direction away from the skin times how far it has flattened (0..1).
-	void BuildTube(const TubeKind& a_kind, Vertex* a_out, std::span<const Vec3> a_points, std::span<const float> a_radii, std::span<const Vec3> a_press = {}, std::span<const float> a_solid = {}, float a_dry = 0);
+	void BuildTube(const TubeKind& a_kind, Vertex* a_out, std::span<const Vec3> a_points, std::span<const float> a_radii, std::span<const Vec3> a_press = {}, std::span<const float> a_solid = {}, float a_dry = 0, const Hue& a_hue = {});
 	inline constexpr float kSolid = 0.0015f;  // m: a strand this thick from its middle can not be seen through
 
 	// A tube nobody can see.
@@ -63,6 +64,7 @@ namespace hs
 	{
 		Vec3  at[StreakKind::across], out;
 		float high = 0, solid = 0, dry = 0;
+		Hue   hue;  // its colour
 
 		const Vec3& Middle() const { return at[StreakKind::across / 2]; }
 	};
@@ -71,7 +73,8 @@ namespace hs
 
 	// One spot of a layer on skin: where, which way is out, and how deep it is there
 	// (m) and how dry it looks (0..1). The texture turns depth into a crisp edge.
-	void BuildSpot(Vertex& a_out, const Vec3& a_at, const Vec3& a_normal, float a_deep, float a_dry);
+	// a_hue: its colour. A stain in cloth (a_dry from 2) has the colour a_hue dries to.
+	void BuildSpot(Vertex& a_out, const Vec3& a_at, const Vec3& a_normal, float a_deep, float a_dry, const Hue& a_hue = {});
 	inline constexpr float kDeepest = 0.001f;  // m: the right edge of that texture
 
 	// The radius at each point of a strand, from the segments either side.

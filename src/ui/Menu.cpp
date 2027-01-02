@@ -2,6 +2,8 @@
 
 #include "ui/Menu.h"
 
+#include "game/Who.h"
+
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -25,6 +27,9 @@ namespace hs::Menu
 		bool                      g_choosing = false;   // the next key pressed becomes the key that starts the test again
 		int                       g_chosenSince = 0;
 		bool                      g_keyDown = false;
+		std::string               g_giver;              // see SetGiverLiquid
+		bool                      g_giverAlways = false;
+		std::atomic<bool>         g_foundScenes{ false }, g_foundCreatures{ false };
 
 		// Three calls of Windows that the game library has no name for, looked up by name: no Windows
 		// header is used anywhere here.
@@ -109,6 +114,7 @@ namespace hs::Menu
 				{ "Hold", "Slow to start: lies still until pulled harder than this, or shaken", "%.0f Pa", 0.0f, 100.0f, 0, 1.0f, &f.hold, kSkin },
 				{ "Warming", "Gets runnier as it warms up on the skin", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.warming, kSkin },
 				{ "Stay", "Dries after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
+				{ "ColourStrength", "How strongly its colour counts where it mixes with another liquid (0: worked out from its colour - white and grey weak, a full or dark colour strong)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.strength, kAll },
 				{ "Lasts", "This liquid's own longest time before all of it is cleared away (0: as the safety net for all liquids says)", "%.0f min", 0.0f, 600.0f, 0, 1.0f / 60.0f, &f.lasts, kAll },
 				{ "Drying", "Drying: how much it dulls, slows and leaves a mark. Any value above 0.33 turns fully pale (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
 				{ "Splatter", "Splatter on a hard hit", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.splatter, kSkin },
@@ -175,6 +181,7 @@ namespace hs::Menu
 				{ "NippleAngleUp", "Nipples: the streams leave upward (+) or downward (-) by", "%.0f deg", -85.0f, 85.0f, 0, 1.0f, &s.nippleAngleUp, Bit(TestKind::kStreamNipples) },
 				{ "StainMost", "Stains in cloth at once (one more, and the oldest goes). More costs puddles their room when there are very many", "%.0f", 50.0f, 800.0f, 0, 1.0f, &t.stainMost, kAll },
 				{ "DropStay", "Drops that have come to rest on walls and things, and their streaks, stay for", "%.0f s", 5.0f, 300.0f, 32, 1.0f, &t.dropStay, kAll },
+				{ "LiquidsMost", "Different liquids that strings and drops can behave as at once (one more behaves as the nearest in colour, and keeps its own colour)", "%.0f", 2.0f, 16.0f, 0, 1.0f, &t.liquidsMost, kAll },
 				{ "KeepFor", "Safety net: nothing of the liquid stays longer than this, wherever it is and whatever went wrong (0: no such net)", "%.0f min", 0.0f, 120.0f, 0, 1.0f / 60.0f, &t.keepFor, kAll },
 				{ "PuddleStay", "Puddles stay wet for (0 = as long as the liquid stays wet on skin)", "%.0f s", 0.0f, 600.0f, 32, 1.0f, &t.puddleStay, kAll },
 				{ "Seep", "Amount inside him", "%.0f ml", 1.0f, 300.0f, 32, 1.0f, &t.seep, kSeeps },
@@ -304,7 +311,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.47 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.49 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -314,6 +321,9 @@ namespace hs::Menu
 				<< "\n; 1 = someone with liquid on them keeps it when they walk away\nPeopleKeep = " << s.peopleKeep
 				<< "\n; 1 = a safety net: all liquid is dropped when he has gone 28 m from where it began. 0 = not before 500 m\nDropFar = " << s.dropFar
 				<< "\n; 1 = the liquid is worked out and drawn in first person / in third person. 0 for a view never played in: it costs nothing there\nInFirstPerson = " << s.inFirst << "\nInThirdPerson = " << s.inThird
+				<< "\n; 1 = the test bench uses the liquid chosen for him in Who.ini (the \"Which liquid for whom\" page)\nWhoInTest = " << s.whoInTest
+				<< "\n; Other mods. 1 = liquid comes from OStim scenes / creatures in scenes count (More Nasty Critters) / a scene's liquid is cleaned away when it ends\nScenes = " << s.scenes << "\nCreatures = " << s.creatures << "\nCleanAfterScene = " << s.cleanAfterScene
+				<< "\n; In a scene: a string on skin comes apart into drops when jerked harder than this, m/s2 (0 = never), and times the liquid's own \"thrown off by a hard swing\"\nSceneJerk = " << s.sceneJerk << "\nSceneFling = " << s.sceneFling
 				<< "\n; 1 = drops, strings and puddles stay drawn in first person\nFirstPerson = " << s.firstPerson
 				<< "\n; 1 = in first person the layer and the streaks on his forearms and hands show on his arms\nFirstArms = " << s.firstArms
 				<< "\n; mm: how far off the skin the liquid on his first-person arms is drawn\nFirstLift = " << s.firstLift
@@ -476,7 +486,15 @@ namespace hs::Menu
 			Separator();
 			Text(status.c_str(), nullptr);
 			Separator();
-			Text(("Liquid: " + s.liquid + " (see the Liquids page)").c_str(), nullptr);
+			{
+				std::string giver;
+				{
+					const std::scoped_lock lock(g_lock);
+					giver = g_giver;
+				}
+				changed = Checkbox("The test uses the liquid chosen for him on the \"Which liquid for whom\" page", &s.whoInTest) || changed;
+				Text((s.whoInTest && !giver.empty() ? "Liquid: " + giver + " (chosen for him on the \"Which liquid for whom\" page)" : "Liquid: " + s.liquid + " (see the Liquids page)").c_str(), nullptr);
+			}
 			if (UsesBody(s.test.kind)) {
 				changed = Checkbox("Keep going: does not start over at the end or clear anything (the key adds another go on top)", &s.test.keepGoing) || changed;
 				// To find out which part draws something odd. They go back on when the game restarts.
@@ -541,6 +559,142 @@ namespace hs::Menu
 			Close(s, changed);
 		}
 
+		bool (*BeginCombo)(const char*, const char*, int) = nullptr;  // if these are not there, the choices are lists of tick boxes
+		void (*EndCombo)() = nullptr;
+		bool (*Selectable)(const char*, bool, int, ImVec2) = nullptr;
+
+		// One of several: a dropdown, or tick boxes. True: another was chosen.
+		bool Choose(const char* a_label, const std::vector<std::string>& a_names, std::size_t& a_chosen)
+		{
+			bool changed = false;
+			if (a_names.empty()) {
+				return false;
+			}
+			a_chosen = (std::min)(a_chosen, a_names.size() - 1);
+			if (BeginCombo && EndCombo && Selectable) {
+				if (BeginCombo(a_label, a_names[a_chosen].c_str(), 0)) {
+					for (std::size_t i = 0; i < a_names.size(); ++i) {
+						if (Selectable((a_names[i] + "##" + std::to_string(i)).c_str(), i == a_chosen, 0, { 0, 0 }) && i != a_chosen) {
+							a_chosen = i;
+							changed = true;
+						}
+					}
+					EndCombo();
+				}
+				return changed;
+			}
+			Text(a_label, nullptr);
+			for (std::size_t i = 0; i < a_names.size(); ++i) {
+				bool on = i == a_chosen;
+				if (Checkbox((a_names[i] + "##" + a_label + std::to_string(i)).c_str(), &on) && on && i != a_chosen) {
+					a_chosen = i;
+					changed = true;
+				}
+			}
+			return changed;
+		}
+
+		void __stdcall WhoPage()
+		{
+			std::string status, saved;
+			Settings    s = Open(status, saved);
+			static std::vector<Who::Entry>  all;
+			static std::vector<std::string> liquids;
+			static std::int64_t             seen = -10000;
+			static std::size_t              chosen = 0;
+			if (NowMs() - seen > 500) {
+				all = Who::All();
+				liquids = Liquids();
+			}
+			seen = NowMs();
+			Text("Which liquid for whom. A race is listed here once someone of it has been near him.", nullptr);
+			Text("Someone's own entry comes first, then the race's, then \"Everyone else\".", nullptr);
+			Separator();
+			if (all.empty()) {
+				Text("Nothing yet: load a save first.", nullptr);
+				return;
+			}
+			std::vector<std::string> names;
+			for (const auto& e : all) {
+				names.push_back(e.name);
+			}
+			Choose("For", names, chosen);
+			auto entry = all[chosen];
+			bool changed = false;
+			// Her or his liquid: the first choice is "the one of the Liquids page".
+			std::vector<std::string> choices{ "The one chosen on the Liquids page (" + s.liquid + ")" };
+			std::size_t              which = 0;
+			for (std::size_t i = 0; i < liquids.size(); ++i) {
+				choices.push_back(liquids[i]);
+				if (liquids[i] == entry.liquid) {
+					which = i + 1;
+				}
+			}
+			if (which == 0 && !entry.liquid.empty()) {
+				choices.push_back(entry.liquid + " (its file is missing)");
+				which = choices.size() - 1;
+			}
+			if (Choose("Liquid", choices, which)) {
+				entry.liquid = which == 0 ? std::string() : which <= liquids.size() ? liquids[which - 1] : entry.liquid;
+				changed = true;
+			}
+			changed = SliderFloat("Amount (times as much as the liquid itself says; used by scenes, not by the test)", &entry.amount, 0.1f, 5.0f, "%.2f x", 32) || changed;
+			changed = SliderFloat("Nipples: outward (+) or inward (-)", &entry.nippleSide, -8.0f, 8.0f, "%.1f cm", 0) || changed;
+			changed = SliderFloat("Nipples: up (+) or down (-)", &entry.nippleUp, -8.0f, 8.0f, "%.1f cm", 0) || changed;
+			changed = SliderFloat("Nipples: forward (+) or back (-) from the skin found there", &entry.nippleForward, -10.0f, 15.0f, "%.1f cm", 0) || changed;
+			if (changed) {
+				all[chosen] = entry;
+				Who::Set(entry);
+			}
+			if (entry.key.rfind("person:", 0) == 0 && Button("Take this person's own entry away", { 0, 0 })) {
+				Who::Remove(entry.key);
+				chosen = 0;
+				seen = -10000;
+			}
+			Separator();
+			if (Button("Give the player an entry of his own", { 0, 0 })) {
+				Who::WantPerson(1);
+				seen = -10000;
+			}
+			const auto looked = Who::LastLookedAt();
+			if (!looked.empty() && Button(("Give " + looked + " (whom he last looked at) an entry of her or his own").c_str(), { 0, 0 })) {
+				Who::WantPerson(2);
+				seen = -10000;
+			}
+			Text("(A new entry shows once this page is closed and the game has run for a moment.)", nullptr);
+			Text("Kept in SKSE/Plugins/HoneyedSkin/Who.ini as soon as something is changed here.", nullptr);
+		}
+
+		void __stdcall WithPage()
+		{
+			std::string status, saved;
+			Settings    s = Open(status, saved);
+			bool        changed = false;
+			Text("Other mods this one works with. Each part only does anything when that mod is installed.", nullptr);
+			Separator();
+			if (g_foundScenes) {
+				changed = Checkbox("OStim scenes: when someone in a scene comes, liquid comes from that one's shaft, as the liquid chosen for her or him", &s.scenes) || changed;
+				Text("While a scene is going on, and after it until the test is started again, the test bench's own tests do not run.", nullptr);
+				changed = Checkbox("The liquid of a scene is cleaned away when it ends (off: it stays until it dries)", &s.cleanAfterScene) || changed;
+				changed = SliderFloat("In a scene: a string on skin comes apart into drops when the skin is jerked harder than this (0: never)", &s.sceneJerk, 0.0f, 100.0f, "%.0f m/s2", 0) || changed;
+				changed = SliderFloat("In a scene: thrown off by a hard swing, times what the liquid itself says", &s.sceneFling, 0.0f, 2.0f, "%.2f x", 0) || changed;
+			} else {
+				Text("OStim: not found.", nullptr);
+			}
+			Separator();
+			if (g_foundCreatures) {
+				changed = Checkbox("Creatures: those in a scene count as well", &s.creatures) || changed;
+			} else {
+				Text("Creatures: More Nasty Critters not found.", nullptr);
+			}
+			Separator();
+			Text("Anatomica and DeepFit: to come.", nullptr);
+			Close(s, changed);
+			if (changed) {
+				WriteIni(s);
+			}
+		}
+
 		void AddPage()
 		{
 			auto* dll = REX::W32::GetModuleHandleW(L"SKSEMenuFramework");
@@ -561,6 +715,11 @@ namespace hs::Menu
 			get(ColorEdit3, "igColorEdit3");  // if it is not there, the colours are six sliders
 			add("Honeyed Skin/Liquids", LiquidPage);
 			add("Honeyed Skin/Test bench", BenchPage);
+			get(BeginCombo, "igBeginCombo");
+			get(EndCombo, "igEndCombo");
+			get(Selectable, "igSelectable_Bool");
+			add("Honeyed Skin/Which liquid for whom", WhoPage);
+			add("Honeyed Skin/Other mods", WithPage);
 			SKSE::log::info("menu: pages added");
 		}
 	}
@@ -626,6 +785,19 @@ namespace hs::Menu
 			} else if (k == "Test") {
 				s.test.kind = static_cast<TestKind>(std::clamp(static_cast<int>(val), 0, static_cast<int>(TestKind::kTotal) - 1));
 			}
+			if (k == "WhoInTest") {  // (a new chain: the compiler takes no more than 128 in one)
+				s.whoInTest = val != 0;
+			} else if (k == "Scenes") {
+				s.scenes = val != 0;
+			} else if (k == "Creatures") {
+				s.creatures = val != 0;
+			} else if (k == "CleanAfterScene") {
+				s.cleanAfterScene = val != 0;
+			} else if (k == "SceneJerk") {
+				s.sceneJerk = std::clamp(static_cast<float>(val), 0.0f, 100.0f);
+			} else if (k == "SceneFling") {
+				s.sceneFling = std::clamp(static_cast<float>(val), 0.0f, 2.0f);
+			}
 			Put(liquid, k, v);
 			Put(bench, k, v);
 		});
@@ -641,10 +813,44 @@ namespace hs::Menu
 		}
 	}
 
+	void SetGiverLiquid(const std::string& a_name, bool a_always)
+	{
+		const std::scoped_lock lock(g_lock);
+		g_giver = a_name;
+		g_giverAlways = a_always;
+	}
+
+	void SetFound(bool a_ostim, bool a_creatures)
+	{
+		g_foundScenes = a_ostim;
+		g_foundCreatures = a_creatures;
+	}
+
 	Settings Get()
 	{
 		const std::scoped_lock lock(g_lock);
 		Settings s = g_set;
+		if ((s.whoInTest || g_giverAlways) && !g_giver.empty() && g_giver != s.liquid) {
+			// Another liquid than the page's: its file is read once, and again when it or the page changes.
+			static Settings    other;
+			static std::string name;
+			static std::int64_t read = -100000;
+			if (name != g_giver || NowMs() - read > 2000) {
+				other = g_set;
+				name = LoadLiquid(other, g_giver) ? g_giver : std::string();
+				read = NowMs();
+			}
+			if (name == g_giver) {
+				s.test.fluid = other.test.fluid;
+				s.liquid = g_giver;
+			}
+		}
+		// Which liquid that is, as a number: another liquid, another number (see StrandTest::Liquids).
+		std::uint32_t id = 2166136261u;
+		for (const char c : s.liquid) {
+			id = (id ^ static_cast<std::uint8_t>(c)) * 16777619u;
+		}
+		s.test.liquidId = id | 1u;
 		s.test.realStrands = s.shapesStrands >= 0.5f;
 		s.test.realPuddles = s.shapesPuddles >= 0.5f;
 		s.test.realFaces = s.shapesFaces >= 0.5f;

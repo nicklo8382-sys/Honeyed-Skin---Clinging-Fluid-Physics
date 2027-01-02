@@ -75,6 +75,9 @@ namespace hs
 		float    stainMost = 400.0f;  // stains in cloth at once: one more, and the oldest goes
 		float    dropStay = 30.0f;    // s a drop that has come to rest on a wall or a thing, and the streak behind one, stays before it has dried away
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
+		bool     quiet = false;       // a run starts with nothing: liquid only comes when More() is called (a scene)
+		std::uint32_t liquidId = 0;   // which liquid "fluid" is: another number for another liquid (its name, hashed). Strings and drops of the one before keep behaving as that one
+		float    liquidsMost = 4.0f;  // how many liquids strings and drops can behave as at once. One more than that behaves as the one nearest to it in colour (its own colour it keeps)
 		float    keepFor = 1800.0f;   // s: the safety net. Nothing of the liquid stays longer than this, wherever it is and whatever went wrong (a liquid can have its own time: Fluid::lasts). 0: no such net
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
 		float    layerPieces = 1.0f;  // pieces of the mesh the layer may fill: each holds 32,000 spots
@@ -331,6 +334,22 @@ namespace hs
 		float   Solid(float a_x, float a_y, float a_from, float a_down = 8.0f, float a_least = Scene::kFlat) const;
 		void    Survey(Ground& a_g, int a_which);
 		void    FarAway(const TestSettings& a_set, float a_dt);  // see parked
+		// Several liquids at once. "fluid" in the settings is the one liquid comes as now (kind 0); those
+		// that came before it and are still about are kept here, so that their strings and drops go on
+		// behaving as what they are. Colour is not kept here: every bit of liquid carries its own (Hue).
+		struct Other
+		{
+			std::uint32_t id = 0;
+			Fluid         fluid;
+		};
+		std::vector<Other> others;       // kind 1 is the first of them
+		std::uint32_t      liquidNow = 0;
+		Fluid              liquidWas;    // "fluid" as it was in the last update
+		Hue                giver;        // the colour new liquid comes with
+		Hue                putHue;       // the colour of what Put brings down next
+		void               Liquids(const TestSettings& a_set);
+		const Fluid&       Of(const TestSettings& a_set, const Hue& a_hue) const { return a_hue.kind == 0 || a_hue.kind > others.size() ? a_set.fluid : others[a_hue.kind - 1u].fluid; }
+		void               Adding(const TestSettings& a_set, const Hue& a_hue);  // the next drop for a face has this colour
 		float   farClock = 0, farLook = 0, sinceFresh = 0, pouredSeen = 0;
 		void    HandOver();
 	};

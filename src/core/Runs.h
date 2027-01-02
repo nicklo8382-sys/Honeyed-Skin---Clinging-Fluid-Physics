@@ -40,6 +40,8 @@ namespace hs
 			std::array<Vec3, kTail> tail, tailNormal;  // where it has been: the newest first
 			std::array<Vec3, kTail> inner, innerNormal;  // of a stain: places on the cloth half way out to its outline (its outline is kept in tail)
 			int                     count = 0;
+			Hue                     hue;             // its colour
+			std::uint8_t            stain[3] = { 150, 140, 120 };  // and the colour it leaves in cloth
 		};
 		// What has left the faces: on to something it can lie on, or off an edge into the air.
 		struct Off
@@ -47,6 +49,7 @@ namespace hs
 			Vec3  at, way;
 			float volume = 0;
 			bool  falls = false;
+			Hue   hue;
 		};
 		// What a run leaves behind on the face: a thin wet streak that dries to a mark and then fades.
 		struct Mark
@@ -55,12 +58,15 @@ namespace hs
 			float half = 0, age = 0;  // half across at b
 			float half0 = 0;          // and at a: the same as the piece before has at its b, so that they are one streak. 0: it starts or stops here
 			bool  loose = false;      // on something that can be picked up: gone when that is
+			Hue   hue;
 		};
 		static constexpr std::size_t kMarks = 1400;
 		std::vector<Mark> marks;
 		std::size_t       markTurn = 0;  // which marks on loose things are looked at next
 		float             stay = 30;  // s until a streak is a dried mark; as long again until it is gone
 		float             oldest = 0;  // s: the safety net. A drop or a stain older than this is cleared, whatever kind it is. 0: never
+		Hue              adding;  // the colour of what Add and Rest bring next
+		std::uint8_t     addingStain[3] = { 150, 140, 120 };  // and what it leaves in cloth
 		std::vector<Run> runs;
 		std::vector<Off> off;
 		int              joined = 0, landed = 0, fell = 0;  // so far, for the log

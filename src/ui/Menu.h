@@ -49,6 +49,13 @@ namespace hs::Menu
 		float        peopleMost = 3.0f;  // how many people besides him, at most
 		float        peopleReach = 3.0f; // m: how near they must be
 		bool         partner = false;    // test: the person nearest to him is part of the body the liquid lands on
+		bool         whoInTest = true;   // the test bench uses the liquid chosen for him on the "Which liquid for whom" page
+		// Other mods this one works with. Each only does anything when that mod is there.
+		bool         scenes = true;           // OStim: liquid comes from scenes
+		bool         creatures = true;        // More Nasty Critters: creatures in scenes count
+		bool         cleanAfterScene = false; // the liquid of a scene is cleaned away when it ends (off: it stays until it dries)
+		float        sceneJerk = 0.0f;        // m/s2: in a scene a string on skin comes apart into drops when jerked harder than this. 0: never
+		float        sceneFling = 0.5f;       // in a scene: times the liquid's own "thrown off by a hard swing"
 	};
 
 	void          Install();         // reads the ini and adds the page
@@ -60,4 +67,9 @@ namespace hs::Menu
 	bool          RereadWanted();    // read his body again, once per press
 	bool          PageOpen();        // the page was drawn in the last quarter of a second
 	void          SetStatus(std::string a_line);
+	// From the game's thread: the liquid chosen for whoever the liquid comes from ("" = the one of the
+	// Liquids page). Get() then gives that liquid's own settings.
+	// a_always: also with "The test uses the liquid chosen for him" unticked (a scene).
+	void          SetGiverLiquid(const std::string& a_name, bool a_always);
+	void          SetFound(bool a_ostim, bool a_creatures);  // which of the other mods are installed
 }

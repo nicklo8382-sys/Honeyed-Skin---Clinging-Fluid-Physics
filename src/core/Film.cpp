@@ -368,6 +368,7 @@ namespace hs
 		const auto n = b.fine.spots.size();
 		deep.assign(n, 0.0f);
 		age.assign(n, 0.0f);
+		hue.assign(n, Hue{});
 		known.assign(n, 0);
 		mark.assign(n, 0);
 		at.assign(n, {});
@@ -428,10 +429,11 @@ namespace hs
 		{
 			std::uint32_t spot;
 			float         volume, age;
+			Hue           hue;
 		};
 		std::vector<Was> was;
 		for (const auto i : wet) {
-			was.push_back({ i, deep[i] * from.fine.area[i], age[i] });
+			was.push_back({ i, deep[i] * from.fine.area[i], age[i], hue[i] });
 		}
 		std::vector<Anchor> where;
 		for (const auto& w : was) {
@@ -471,6 +473,7 @@ namespace hs
 			if (best == 0xFFFFFFFF) {
 				dried += was[i].volume;  // it came off with what he took off
 			} else {
+				pouring = was[i].hue;
 				Pour(best, was[i].volume, was[i].age);
 			}
 		}
@@ -493,8 +496,10 @@ namespace hs
 		if (deep[i] <= 0) {
 			wet.push_back(i);
 			age[i] = old;
+			hue[i] = pouring;
 		} else {
 			age[i] += (old - age[i]) * more / (more + deep[i]);
+			hue[i] = Hue::Mixed(hue[i], deep[i], pouring, more);
 		}
 		deep[i] += more;
 	}
@@ -626,6 +631,7 @@ namespace hs
 			// layer is as wide as the finer skin can still show with a smooth edge.
 			const float wide = t.bead ? (std::max)(1.3f * t.PointRadius(1), std::sqrt(all / (3.14f * 0.5f * full))) : 0;
 			float       left = 0;
+			pouring = t.hue;
 			for (std::size_t s = 0; s < n; ++s) {
 				const float some = t.volume[s] * share;
 				if (t.bead) {
@@ -751,6 +757,7 @@ namespace hs
 			for (const auto& m : moves[b]) {
 				const float old = age[m.from];
 				deep[m.from] -= m.volume / fine.area[m.from];
+				pouring = hue[m.from];
 				Pour(m.to, m.volume, old);
 				if (still > 0) {
 					runs[m.to] = (std::max)(runs[m.to], 1.0f);  // it takes what lies in front of it along
@@ -769,6 +776,7 @@ namespace hs
 			if (volume > 0 && deep[hi] - deep[lo] > 0.02f * deep[hi]) {
 				const float old = age[hi];
 				deep[hi] = level;
+				pouring = hue[hi];
 				Pour(lo, volume, old);
 			}
 		}
@@ -810,6 +818,7 @@ namespace hs
 			if (to != 0xFFFFFFFF) {
 				const float goes = (deep[i] > most_ ? deep[i] - most_ : 0.0f) + 0.35f * ((std::min)(deep[i], most_) - top);
 				deep[i] -= goes;
+				pouring = hue[i];
 				Pour(to, goes * fine.area[i], age[i]);
 			} else if (deep[i] > most_) {
 				ranOff += (deep[i] - most_) * fine.area[i];
@@ -825,6 +834,7 @@ namespace hs
 		some.assign(1, where);
 		mark[where] = turn;
 		float volume = (std::max)(0.0f, deep[where] - low) * fine.area[where];
+		gathered = hue[where];
 		for (std::size_t k = 0; k < some.size(); ++k) {
 			for (auto s = fine.sidesAt[some[k]]; s < fine.sidesAt[some[k] + 1]; ++s) {
 				const auto j = fine.sides[s].to;
@@ -891,6 +901,9 @@ namespace hs
 				const std::size_t last_ = e ? t.Segments() - 1 : 0;
 				const bool        fat = bridge && t.Radius(last_) > (std::max)(5e-4f, 1.15f * std::sqrt(t.TotalVolume() / (3.14159f * (std::max)(1e-4f, t.TotalLength()))));
 				const float got = room > 0 && !fat ? Gather(nearest, 0.012f, low, 1 - std::exp(-dt * room * (bridge ? 0.5f : 1.5f)), 1.5e-6f * dt * room) : 0.0f;
+				if (got > 0) {
+					t.hue = Hue::Mixed(t.hue, t.TotalVolume(), gathered, got);
+				}
 				t.volume[e ? t.Segments() - 1 : 0] += got;
 				fed += got;
 				// It goes where most of the liquid goes, slowly.
@@ -917,6 +930,7 @@ namespace hs
 						float      share = 1 - std::exp(-dt * 3);
 						const float has = t.TotalVolume();
 						share = has * (1 - share) < 1e-8f ? 1.0f : share;
+						pouring = t.hue;
 						const float in = Lay(t.root[e].tri, here, here, 0.006f, has * share, 3 * full, bodies);
 						for (float& v : t.volume) {
 							v = (std::max)(v * (1 - in / has), 1e-13f);
@@ -954,6 +968,7 @@ namespace hs
 				continue;
 			}
 			const float has = t.TotalVolume();
+			pouring = t.hue;
 			const float in = Lay(t.touch[1].shape, t.pos[1], t.pos[1], 2.5f * t.BallRadius(), has, 3 * Heaviest(f), bodies);
 			if (in >= 0.98f * has) {
 				dried += has - in;
@@ -989,6 +1004,7 @@ namespace hs
 			const float volume = (deep[i] - fits) * fine.area[i], old = age[i];
 			deep[i] = fits;
 			++pressed;
+			pouring = hue[i];
 			// Over a patch of the other skin, not on to one spot of it: that stood up as a spike.
 			const float over = static_cast<std::size_t>(there.tri) < body->tris.size() ? Lay(there.tri, on, on, 0.006f, 0.4f * volume, 3 * Heaviest(f), bodies) : 0.0f;
 			const auto sides = fine.sidesAt[i + 1] - fine.sidesAt[i];
@@ -1032,6 +1048,7 @@ namespace hs
 				return true;
 			}
 			Thread t = MakeThread(at[p.a], at[p.b], volume, 4);
+			t.hue = Hue::Mixed(hue[p.a], 1, hue[p.b], 1);
 			t.held[0] = t.held[1] = true;
 			t.root[0] = body->fine.spots[p.a];
 			t.root[1] = body->fine.spots[p.b];
@@ -1171,6 +1188,7 @@ namespace hs
 		if (string) {
 			const Vec3 from = at[where] + out[where] * 0.0003f;
 			Thread     t = MakeThread(from, from + g * (0.005f / pull) + out[where] * 0.002f, volume, 2, goes, goes);
+			t.hue = gathered;
 			t.held[1] = false;
 			t.root[0] = fine.spots[where];
 			t.spray = true;
@@ -1182,6 +1200,7 @@ namespace hs
 			return;
 		}
 		Thread      drop = MakeDrop(at[where], goes, volume);
+		drop.hue = gathered;
 		const float r = drop.BallRadius();
 		for (auto& p : drop.pos) {
 			p += out[where] * (0.6f * r);
@@ -1216,6 +1235,7 @@ namespace hs
 		if (soak.volume > 0) {  // liquid that comes out of him straight on to the skin there
 			// What the skin there can't take yet waits for it to run on: it comes out as fast as it is
 			// carried away, and none of it is dropped out of sight.
+			pouring = soak.hue;
 			soak.volume -= Lay(soak.tri, soak.at, soak.at, 0.012f, soak.volume, 0.006f, bodies);
 			soak.volume = (std::max)(0.0f, soak.volume);
 		}
@@ -1581,6 +1601,15 @@ namespace hs
 				d.out = p.ToLocal(p.a + n);
 				d.deep = listed[i] == now ? 0.001f * cover2[i] : 0.0f;  // as BuildSpot takes it: 1 mm is all of the texture
 				d.dry = old < 1e8f ? DryLook(f, old) : 1.0f;
+				d.hue = hue[i];
+				if (deep[i] <= 0) {  // a spot of the rim: the colour of the liquid beside it, or the layer would fade to another colour at its edge
+					for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
+						if (deep[fine.sides[s].to] > 0) {
+							d.hue = hue[fine.sides[s].to];
+							break;
+						}
+					}
+				}
 			});
 		}
 		// No triangle of it is drawn with a corner far from the other two. Its spots lie a few
