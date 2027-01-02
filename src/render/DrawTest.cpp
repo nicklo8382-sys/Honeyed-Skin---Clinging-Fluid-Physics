@@ -3077,7 +3077,7 @@ namespace hs::DrawTest
 			}
 			const bool running = scenes && Scenes::Running();
 			if ((running || s.testOff >= 0.5f) && !std::exchange(g_sceneMode, true)) {
-				SKSE::log::info(s.testOff >= 0.5f ? "the test bench is switched off: liquid only comes from scenes" : "scenes: a scene is going on: liquid comes from those in it from now on (until the test bench is used again)");
+				SKSE::log::info("{}", s.testOff >= 0.5f ? "the test bench is switched off: liquid only comes from scenes" : "scenes: a scene is going on: liquid comes from those in it from now on (until the test bench is used again)");
 			}
 			Who::Creatures(g_foundCreatures && s.creatures);
 			auto* player = RE::PlayerCharacter::GetSingleton();

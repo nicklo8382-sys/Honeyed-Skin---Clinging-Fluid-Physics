@@ -1028,7 +1028,7 @@ namespace hs::Menu
 				changed = Checkbox("Followers use this (off: each goes by her or his race, like anyone else)", &entry.on) || changed;
 			}
 			if (Fold("Colour")) {
-				changed = Checkbox("Its own colour (off: the skin colour chart's if that fits, else the liquid's)", &entry.colourOwn) || changed;
+				changed = Checkbox("Always this colour (overrides the skin colour chart; off: the chart's colour if a rule fits, else the liquid's)", &entry.colourOwn) || changed;
 				if (entry.colourOwn) {
 					float c[3] = { entry.colour[0] / 255.0f, entry.colour[1] / 255.0f, entry.colour[2] / 255.0f };
 					if (Colour01("Colour##own", c)) {
