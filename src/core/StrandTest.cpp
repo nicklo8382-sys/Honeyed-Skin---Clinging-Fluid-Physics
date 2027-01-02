@@ -1158,6 +1158,49 @@ namespace hs
 		some(seepRim);
 	}
 
+	std::vector<int> StrandTest::OpeningNear(const Vec3& a_guess)
+	{
+		std::vector<int> rim;
+		if (!figure.body) {
+			return rim;
+		}
+		const Body& b = *figure.body;
+		// A rim of its own (a mesh for it) within reach; else the open edge of the skin nearest to the guess.
+		for (int pass = 0; pass < 2 && rim.empty(); ++pass) {
+			std::vector<std::pair<int, Vec3>> some;
+			float                             best = 0.14f;
+			Vec3                              nearest;
+			for (std::size_t t = 0; t < b.tris.size(); ++t) {
+				const auto& p = b.tris[t].p;
+				const bool  counts = pass == 0 ? (std::max)({ b.points[p[0]].inner, b.points[p[1]].inner, b.points[p[2]].inner }) == 1 : (b.points[p[0]].edge || b.points[p[1]].edge || b.points[p[2]].edge);
+				if (!counts) {
+					continue;
+				}
+				const Vec3 at = bodies.Placed(static_cast<int>(t)).a;
+				if (const float off = Length(at - a_guess); off < 0.14f) {
+					some.emplace_back(static_cast<int>(t), at);
+					if (off < best) {
+						best = off;
+						nearest = at;
+					}
+				}
+			}
+			for (const auto& [t, at] : some) {
+				if (Length(at - nearest) < (pass == 0 ? 0.06f : 0.03f)) {
+					rim.push_back(t);
+				}
+			}
+		}
+		if (rim.size() > 96) {  // a few are enough for a middle
+			std::vector<int> fewer;
+			for (std::size_t i = 0; i < 96; ++i) {
+				fewer.push_back(rim[i * rim.size() / 96]);
+			}
+			rim.swap(fewer);
+		}
+		return rim;
+	}
+
 	void StrandTest::AimJets(const TestSettings& set, const TestPlace& place, float dt)
 	{
 		if (Seeps(set.kind)) {
@@ -1201,6 +1244,22 @@ namespace hs
 						j.out = 0;
 						j.pos = tip;
 						goto placed;
+					}
+					if (whose->opening && figure.body) {
+						if (j.rimOf != figure.body) {
+							j.rim = OpeningNear(tip);
+							j.rimOf = figure.body;
+						}
+						if (!j.rim.empty()) {
+							Vec3 rim{};
+							for (const int t : j.rim) {
+								rim += bodies.Placed(t).a;
+							}
+							j.dir = look;
+							j.out = 0;
+							j.pos = rim * (1.0f / static_cast<float>(j.rim.size())) + look * 0.004f;
+							goto placed;
+						}
 					}
 					if (whose->reach > 0) {  // a place of its own kind (a mouth, an opening): its own way of being looked for
 						j.dir = look;
@@ -1283,7 +1342,8 @@ namespace hs
 					if (t.source == static_cast<int>(i) && t.feeding) {
 						t.feeding = false;
 						// The end of a spurt stays on the tip and dribbles. A jet from thin air just ends.
-						t.held[0] = set.kind == TestKind::kShaft;
+						// (Nor does what spurts out of a mouth or a bottom stay on it: it left a thread stretched after it.)
+						t.held[0] = set.kind == TestKind::kShaft && !(j.ownSpurts > 0 && j.speed >= 0.7f);
 					}
 					// A slow stream swells at the tip. Fed for ever it would only grow: once it is as heavy as
 					// a drop of this liquid gets, it falls and the next one starts.
@@ -1904,6 +1964,25 @@ namespace hs
 			Undress();
 		}
 		AimJets(set, place, dt);
+		// A string that hangs on someone else's place (a shaft's tip, the lips) lets go when that place
+		// jumps (a scene ends and they are put somewhere else), and is gone once it is pulled out to a
+		// thread of more than half a metre: else it stayed between the two as a line across the room.
+		for (auto& t : pieces) {
+			if (!t.held[0] || t.feeding || t.source < 0 || t.source >= static_cast<int>(jets.size()) || t.pos.size() < 2) {
+				continue;
+			}
+			const auto& j = jets[static_cast<std::size_t>(t.source)];
+			if (j.giver < 0) {
+				continue;
+			}
+			if (Length(t.pos.back() - t.pos.front()) > 0.5f) {
+				t.volume.clear();  // (taken away below)
+			} else if (Length(j.pos - j.posBefore) > 0.10f) {
+				t.held[0] = false;
+				t.source = -1;
+			}
+		}
+		std::erase_if(pieces, [](const Thread& t) { return t.volume.empty(); });
 		Pour(set, place, dt);
 		Ooze(dt);
 		if (body && !pieces.empty()) {

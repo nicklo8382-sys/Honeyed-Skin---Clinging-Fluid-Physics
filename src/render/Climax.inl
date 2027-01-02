@@ -227,8 +227,15 @@ bool InMouth(const InScene& a_g, const InScene& a_r, float* a_off = nullptr)
 	if (!a_r.mouth || a_g.actor == a_r.actor || !a_g.shaft) {
 		return false;
 	}
-	const bool bones = Passes(a_g, a_r.within, 5.0f, 3.5f, a_off);
-	return bones || (a_g.mouthTakes && a_r.mouthGives && !a_g.analGives);
+	float      off = 1e9f;
+	const bool bones = Passes(a_g, a_r.within, 5.0f, 3.5f, &off);
+	if (a_off) {
+		*a_off = off;
+	}
+	// OStim says the two are at it. Some scenes have the two the wrong way round in their list (a horse
+	// "with its mouth on" a man's shaft): so either way round, if his shaft is anywhere near that mouth.
+	const bool pair = (a_g.mouthTakes && a_r.mouthGives) || (a_g.mouthGives && a_r.mouthTakes);
+	return bones || (pair && !a_g.analGives && off < 18.0f);
 }
 bool InBottom(const InScene& a_g, const InScene& a_r, float* a_off = nullptr)
 {
@@ -242,7 +249,8 @@ bool InBottom(const InScene& a_g, const InScene& a_r, float* a_off = nullptr)
 
 // A number for each place liquid can come from: 0 a shaft's tip, 1 a mouth, 2 a bottom, 3 and 4 the
 // corners of a mouth, 5 and 8 what spurts out of the two corners of a mouth, 9 what spurts out over
-// the lower lip, 6 what spurts out of a bottom, 7 a shaft's tip for dribbling.
+// the lower lip, 6 what spurts out of a bottom, 7 a shaft's tip for dribbling, 10 and 11 two more
+// places along a lower lip.
 std::vector<std::pair<RE::ActorHandle, int>> g_parts;
 int PartId(const RE::ActorHandle& a_who, int a_kind)
 {
@@ -288,7 +296,8 @@ struct Inside
 	std::uint32_t     liquid = 0;
 	bool              plugged = false;
 	RE::ActorHandle   by;                 // whose shaft was last in there
-	int               turn = 0;           // which place along the lower lip the next lot comes from
+	int               turn = 0;           // how many lots have come out
+	float             along[3]{ 0.0f, -0.5f, 0.5f };  // where along the lower lip the next three come out: -1 one corner .. 1 the other
 	Clock::time_point freed{}, sent{}, filled{};
 };
 std::vector<Inside> g_insides;
@@ -417,7 +426,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 		}
 		return nullptr;
 	};
-	const auto place = [&](const RE::ActorHandle& a_h, int a_kind, const RE::NiPoint3& a_at, const RE::NiPoint3& a_way, float a_reach, float a_back, bool a_fixed = false) {
+	const auto place = [&](const RE::ActorHandle& a_h, int a_kind, const RE::NiPoint3& a_at, const RE::NiPoint3& a_way, float a_reach, float a_back, bool a_fixed = false, bool a_opening = false) {
 		TestPlace::Giver g;
 		g.id = PartId(a_h, a_kind);
 		g.tip = FromWorld(a_at);
@@ -425,6 +434,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 		g.reach = a_reach;
 		g.back = a_back;
 		g.fixed = a_fixed;
+		g.opening = a_opening;
 		a_now.place.givers.push_back(g);
 		return g.id;
 	};
@@ -511,17 +521,28 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			// past the shaft at each corner, a little below and outside the bone, and over the lower lip.
 			const auto across = unit(r->corner[1] - r->corner[0]);
 			const auto skin = r->looks * (0.004f * kMetre);
-			const int  turn = h.turn % 3;
-			const auto lower = turn == 0 ? r->lips : r->lips + (r->corner[turn - 1] - r->lips) * 0.55f - r->up * (0.004f * kMetre);
-			id = place(h.who, 1, lower + (r->lipBones ? skin : r->looks * (0.02f * kMetre)), unit(r->looks + down * 0.5f), 0.05f, 0.02f, r->lipBones);
+			// Three places at a time, anywhere along the lower lip and new ones for every lot: so the whole
+			// lip gets wet, not three spots on it.
+			static const int kLip[3] = { 1, 10, 11 };
+			for (int k = 0; k < 3; ++k) {
+				const float u = std::clamp(h.along[k], -1.0f, 1.0f), a = std::abs(u);
+				const auto  lower = r->lips + (r->corner[u > 0 ? 1 : 0] - r->lips) * (0.9f * a) - r->up * (0.004f * a * kMetre);
+				const int   got = place(h.who, kLip[k], lower + (r->lipBones ? skin : r->looks * (0.02f * kMetre)), unit(r->looks + down * 0.5f), 0.05f, 0.02f, r->lipBones);
+				if (k == 0) {
+					id = got;
+				}
+			}
 			for (int k = 0; k < 2; ++k) {
-				const auto corner = r->corner[k] + across * ((k ? 0.004f : -0.004f) * kMetre) - r->up * (0.006f * kMetre);
+				// (The same place as drool comes from: a little below the corner's bone.)
+				const auto corner = r->corner[k] - r->up * (0.008f * kMetre);
 				place(h.who, k ? 8 : 5, corner + (r->lipBones ? skin : r->looks * (0.01f * kMetre)), unit(across * (k ? 0.8f : -0.8f) + r->looks * 0.5f + down * 0.2f), 0.04f, 0.01f, r->lipBones);
 			}
 			place(h.who, 9, r->lips + (r->lipBones ? skin : r->looks * (0.02f * kMetre)), unit(r->looks + down * 0.7f), 0.05f, 0.02f, r->lipBones);
 		} else {
-			id = place(h.who, 2, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.6f), 0.04f, 0.01f);
-			place(h.who, 6, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.5f), 0.04f, 0.01f);
+			// The opening itself is looked for in the skin near there, as "Runs out of his bottom" finds the
+			// player's own (from the bones alone it came out above it, in the cleft, 0.9.57).
+			id = place(h.who, 2, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.6f), 0.04f, 0.01f, false, true);
+			place(h.who, 6, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.5f), 0.04f, 0.01f, false, true);
 		}
 		if (was && !h.plugged) {
 			h.freed = t;
@@ -537,10 +558,24 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 		h.ml -= out;
 		h.carry += out * (1 + rules.extra);
 		if (h.carry >= 0.05f && t - h.sent >= std::chrono::milliseconds(1000)) {
-			if (g_test.Leak(id, h.fluid, h.liquid, h.carry, 0.05f, 0.8f)) {
+			bool went = false;
+			if (h.mouth) {
+				for (const int kind : { 1, 10, 11 }) {
+					went = g_test.Leak(PartId(h.who, kind), h.fluid, h.liquid, h.carry / 3.0f, 0.05f, 0.8f) || went;
+				}
+			} else {
+				went = g_test.Leak(id, h.fluid, h.liquid, h.carry, 0.05f, 0.8f);
+			}
+			if (went) {
 				h.carry = 0;
 				h.sent = t;
-				++h.turn;  // (the next lot from the next place along the lip)
+				++h.turn;
+				// The next lot from three new places: one in each third of the lip.
+				static std::uint32_t seed = 12345u;
+				for (int k = 0; k < 3; ++k) {
+					seed = seed * 1664525u + 1013904223u;
+					h.along[k] = -1.0f + (static_cast<float>(k) + static_cast<float>(seed >> 8) / 16777216.0f) * (2.0f / 3.0f);
+				}
 			}
 		}
 	}
@@ -597,7 +632,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			p.drool = (std::min)(1.0f, p.drool + rate / 60.0f * dt);
 			if (p.drool >= 0.12f && t - p.drooled > std::chrono::milliseconds(1500)) {
 				const int   corner = static_cast<int>(s.actor->GetFormID() & 1);  // one corner, always the same one
-				const int   id = place(s.handle, 3 + corner, s.corner[corner] + s.looks * ((s.lipBones ? 0.004f : 0.01f) * kMetre), s.looks, 0.04f, 0.01f, s.lipBones);
+				const int   id = place(s.handle, 3 + corner, s.corner[corner] - s.up * (0.008f * kMetre) + s.looks * ((s.lipBones ? 0.004f : 0.01f) * kMetre), s.looks, 0.04f, 0.01f, s.lipBones);
 				Fluid       fluid = droolFluid;
 				fluid.jerk = a_set.sceneJerk;
 				if (g_test.Leak(id, fluid, droolLiquid, p.drool, 0.02f, 0.8f)) {
@@ -606,7 +641,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 				p.drooled = t;
 			} else if (t - p.drooled < std::chrono::seconds(4)) {
 				const int corner = static_cast<int>(s.actor->GetFormID() & 1);  // (its place, while what came last still hangs there)
-				place(s.handle, 3 + corner, s.corner[corner] + s.looks * ((s.lipBones ? 0.004f : 0.01f) * kMetre), s.looks, 0.04f, 0.01f, s.lipBones);
+				place(s.handle, 3 + corner, s.corner[corner] - s.up * (0.008f * kMetre) + s.looks * ((s.lipBones ? 0.004f : 0.01f) * kMetre), s.looks, 0.04f, 0.01f, s.lipBones);
 			}
 		}
 	}

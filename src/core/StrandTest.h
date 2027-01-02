@@ -107,6 +107,7 @@ namespace hs
 			float reach = 0;  // m the skin is looked for back from there (0: as for his own)
 			float back = 0;   // m back from there the place is taken to be if no skin is found
 			bool  fixed = false;  // the place is exactly there: nothing is looked for (a bone that lies on the skin)
+			bool  opening = false;  // an opening in the skin near there is looked for (as "Runs out of his bottom" finds his own), and that is the place
 		};
 		std::vector<Giver>  givers;
 		bool                hasTip = false;
@@ -274,6 +275,8 @@ namespace hs
 	private:
 		struct Jet
 		{
+			std::vector<int> rim;             // for a place that is an opening: the triangles of skin round it
+			const Body*      rimOf = nullptr; // and the body they are of
 			float delay = 0;
 			int   spurt = -1;       // the one going on or last finished
 			Vec3  pos, dir;         // now
@@ -313,6 +316,7 @@ namespace hs
 		float            seepSkin = 0;  // m3 that has come out and goes on to the skin around the opening
 		void             Seep(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
 		void FindOpening(const Vec3& a_guess);
+		std::vector<int> OpeningNear(const Vec3& a_guess);  // the same for anyone: the skin round the opening nearest to there
 		TestPlace        placeBefore;  // of the last update
 		Vec3             points[2];  // where the points were last time, to know how fast they move
 		Vec3             handBefore, handSpeed, handStart;
