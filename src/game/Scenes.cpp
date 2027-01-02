@@ -2,6 +2,11 @@
 
 #include "game/Scenes.h"
 
+// (Windows has a macro of this name, and the build's headers bring it in.)
+#ifdef GetObject
+#	undef GetObject
+#endif
+
 #include <mutex>
 #include <string_view>
 #include <unordered_map>

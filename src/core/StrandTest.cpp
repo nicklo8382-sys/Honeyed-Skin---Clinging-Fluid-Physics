@@ -516,26 +516,114 @@ namespace hs
 
 	// Another liquid than before: the one before is kept among the others, and its strings and drops are
 	// told which of them they are from now on.
+	// Which of the liquids in use this one is, for what comes from someone else: it is taken in if it is new.
+	int StrandTest::KindOf(std::uint32_t a_liquid, const Fluid& a_fluid, float a_most)
+	{
+		if (a_liquid == liquidNow) {
+			return 0;
+		}
+		for (std::size_t k = 0; k < others.size(); ++k) {
+			if (others[k].id == a_liquid) {
+				others[k].fluid = a_fluid;
+				return static_cast<int>(k + 1);
+			}
+		}
+		const std::size_t most = static_cast<std::size_t>(std::clamp(a_most, 2.0f, 16.0f)) - 1;
+		if (others.size() < most) {
+			others.push_back({ a_liquid, a_fluid });
+			return static_cast<int>(others.size());
+		}
+		std::vector<int> used(others.size() + 1, 0);
+		for (const auto& t : pieces) {
+			++used[(std::min)(static_cast<std::size_t>(t.hue.kind), others.size())];
+		}
+		for (const auto& [t, since] : asleep) {
+			++used[(std::min)(static_cast<std::size_t>(t.hue.kind), others.size())];
+		}
+		for (const auto& j : jets) {
+			if (j.giver >= 0) {
+				++used[(std::min)(static_cast<std::size_t>(j.hue.kind), others.size())];
+			}
+		}
+		std::size_t nearest = 0;
+		int         apart = 1 << 30;
+		const Hue   own = HueOf(a_fluid);
+		for (std::size_t k = 0; k < others.size(); ++k) {
+			if (used[k + 1] == 0) {
+				others[k] = { a_liquid, a_fluid };  // nothing behaves as that one any more
+				return static_cast<int>(k + 1);
+			}
+			if (const int d = Hue::Apart(own, HueOf(others[k].fluid)); d < apart) {
+				apart = d;
+				nearest = k;
+			}
+		}
+		++outThere.over;
+		return static_cast<int>(nearest + 1);  // no room: it behaves as the nearest in colour, and keeps its own colour
+	}
+
+	void StrandTest::Shoot(int a_giver, const Fluid& a_fluid, std::uint32_t a_liquid, float a_amount)
+	{
+		if (!known || !FromShaft(run.kind) || a_giver < 0) {
+			return;
+		}
+		std::size_t at = jets.size();
+		for (std::size_t i = 0; i < jets.size(); ++i) {
+			const auto& j = jets[i];
+			// That one's own from before, or one that has been over for a while
+			if (j.giver >= 0 && (j.giver == a_giver || (!j.on && j.spurt >= 0 && time - j.started > 4.0f))) {
+				at = i;
+				break;
+			}
+		}
+		if (at == jets.size()) {
+			if (jets.size() >= 16) {
+				return;
+			}
+			jets.emplace_back();
+		} else {
+			for (auto& t : pieces) {
+				if (t.source == static_cast<int>(at)) {  // what still hung on it is let go
+					t.source = -1;
+					t.feeding = false;
+					t.held[0] = t.Rooted(0);
+				}
+			}
+		}
+		Jet j;
+		j.giver = a_giver;
+		j.amount = std::clamp(a_amount, 0.05f, 20.0f);
+		j.next = time + 0.1f;
+		j.hue = HueOf(a_fluid, KindOf(a_liquid, a_fluid, liquidsMost));
+		jets[at] = j;
+	}
+
 	void StrandTest::Liquids(const TestSettings& set)
 	{
+		liquidsMost = set.liquidsMost;
 		giver = HueOf(set.fluid, 0);
 		if (set.liquidId == liquidNow) {
 			liquidWas = set.fluid;
 			return;
 		}
 		const auto renumber = [&](std::uint8_t from, std::uint8_t to, bool both) {
-			const auto one = [&](Thread& t) {
-				if (t.hue.kind == from) {
-					t.hue.kind = to;
-				} else if (both && t.hue.kind == to) {
-					t.hue.kind = from;
+			const auto one = [&](Hue& h) {
+				if (h.kind == from) {
+					h.kind = to;
+				} else if (both && h.kind == to) {
+					h.kind = from;
 				}
 			};
 			for (auto& t : pieces) {
-				one(t);
+				one(t.hue);
 			}
 			for (auto& [t, since] : asleep) {
-				one(t);
+				one(t.hue);
+			}
+			for (auto& j : jets) {
+				if (j.giver >= 0) {
+					one(j.hue);
+				}
 			}
 		};
 		const std::size_t most = static_cast<std::size_t>(std::clamp(set.liquidsMost, 2.0f, 16.0f)) - 1;
@@ -546,7 +634,7 @@ namespace hs
 			}
 		}
 		const auto live = [](const Thread& t) { return t.hue.kind == 0; };
-		const bool inUse = std::any_of(pieces.begin(), pieces.end(), live) || std::any_of(asleep.begin(), asleep.end(), [&](const auto& a_pair) { return live(a_pair.first); });
+		const bool inUse = std::any_of(jets.begin(), jets.end(), [](const Jet& j) { return j.giver >= 0 && j.hue.kind == 0; }) || std::any_of(pieces.begin(), pieces.end(), live) || std::any_of(asleep.begin(), asleep.end(), [&](const auto& a_pair) { return live(a_pair.first); });
 		if (at < others.size()) {
 			others[at] = { liquidNow, liquidWas };
 			renumber(0, static_cast<std::uint8_t>(at + 1), true);
@@ -1030,10 +1118,21 @@ namespace hs
 				// (The nipples and the vagina are looked for from well outside him, over a longer way: where they
 				// are is measured from bones that lie deep in the chest and the pelvis. Looked for from a
 				// start inside him, the way back led on through him to the skin of his back: 0.9.19.)
-				const bool  second = i == 1 && place.hasTip2;
-				const Vec3& tip = second ? place.tip2 : place.tip;
+				const bool  second = i == 1 && place.hasTip2 && j.giver < 0;
+				Vec3        tip = second ? place.tip2 : place.tip;
 				const float reach = place.tipReach > 0 ? place.tipReach : 0.08f;
 				Vec3        look = second ? place.tipDirection2 : place.tipDirection;
+				if (j.giver >= 0) {  // someone else's shaft
+					const auto whose = std::find_if(place.givers.begin(), place.givers.end(), [&](const TestPlace::Giver& g) { return g.id == j.giver; });
+					if (whose == place.givers.end()) {
+						j.on = false;  // that one is gone: no more comes
+						j.rest = 0;
+						j.spurt = 1 << 20;
+						continue;
+					}
+					tip = whose->tip;
+					look = whose->direction;
+				}
 				j.dir = look;
 				if (set.kind == TestKind::kStreamAnus && figure.body) {
 					// From the opening itself, as "Runs out of his bottom" finds it: the middle of the rim.
@@ -1124,7 +1223,7 @@ namespace hs
 			const bool last = (j.spurt + 1) % spurts == 0 && j.spurt >= 0;  // of its release
 			const int  drips = set.dribble > 0 && set.kind == TestKind::kShaft ? 2 + static_cast<int>(6 * set.dribble + 0.5f) : 0;
 			const bool drip = last && j.drips < drips && j.rest <= 0;
-			if (j.on || time + dt <= j.next || (!stream && j.spurt + 1 >= spurts * releases && !drip && j.rest <= 0) || (FromShaft(set.kind) && !place.hasTip)) {
+			if (j.on || time + dt <= j.next || (!stream && j.spurt + 1 >= spurts * releases && !drip && j.rest <= 0) || (FromShaft(set.kind) && !place.hasTip && j.giver < 0)) {
 				continue;
 			}
 			const auto strength = [&](int a_spurt) {
@@ -1173,6 +1272,7 @@ namespace hs
 				j.next = time + j.lasts;
 				j.rest = 0;
 			}
+			amount *= j.giver >= 0 ? j.amount : 1.0f;
 			for (float& a : j.surge) {
 				a = one ? 0.5f : Random();
 			}
@@ -1201,7 +1301,7 @@ namespace hs
 			}
 			const float first = j.flow * 0.004f;
 			Thread      t = MakeThread(j.pos, j.pos + j.dir * 0.004f, first, 1, j.dir * j.speed, j.dir * j.speed);
-			t.hue = giver;
+			t.hue = j.giver >= 0 ? j.hue : giver;
 			t.held[0] = t.held[1] = false;
 			t.source = static_cast<int>(i);
 			t.feeding = true;
@@ -1267,7 +1367,7 @@ namespace hs
 			} else {
 				const Vec3 carried = (j.pos - j.posBefore) * (1 / dt);
 				Thread     t = MakeThread(j.pos, j.pos + Unit(j.dir * 0.4f + Vec3{ 0, 0, -1 }, { 0, 0, -1 }) * 0.004f, some, 2, carried, carried);
-				t.hue = giver;
+				t.hue = j.giver >= 0 ? j.hue : giver;
 				t.held[1] = false;
 				t.source = static_cast<int>(i);
 				Add(std::move(t));

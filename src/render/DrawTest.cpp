@@ -140,11 +140,15 @@ namespace hs::DrawTest
 		bool                     g_foundScenes = false, g_foundCreatures = false;
 		bool                     g_sceneMode = false;
 		bool                     g_sceneClean = false;   // a scene has ended and its liquid is to go
-		RE::ActorHandle          g_giver;                // who the liquid comes from now; none: the player
-		Clock::time_point        g_giverUntil{};
-		int                      g_giverShoot = 0;       // frames until that one's shot is set off (the liquid changes first)
-		float                    g_giverAmount = 1.0f;
-		RE::NiAVObject*          g_tipRoot = nullptr;    // this frame: whose shaft the liquid comes from, if not his own
+		struct Giver  // someone in a scene who has come: liquid comes from that one's shaft for a while
+		{
+			RE::ActorHandle   who;
+			Clock::time_point until;
+			std::string       liquid;      // "" = the one of the Liquids page
+			float             amount = 1;
+			bool              shot = false;  // set off
+		};
+		std::vector<Giver>       g_givers;               // any number of them at once
 		std::vector<RE::Actor*>  g_sceneActors;          // this frame: those in a scene, who are among the people whatever the distance
 		bool                     g_hideHis = false;  // this frame his own skin's liquid is left out of his body's copy, the others' is drawn
 		void HisMap(const BodyReader::Ready& a_ready)
@@ -1757,10 +1761,22 @@ namespace hs::DrawTest
 		constexpr const char* kTips[] = { "NPC Genitals06 [Gen06]", "NPC Genitals05 [Gen05]", "NPC Genitals04 [Gen04]", "NPC Genitals03 [Gen03]", "NPC Genitals02 [Gen02]",
 			"NPC Genitals01 [Gen01]", "NPC GenitalsBase [GenBase]" };
 		RE::NiAVObject* Bone(RE::NiAVObject* a_root, const char* a_name);
-		bool            HasShaft(RE::NiAVObject* a_root)
+		Vec3            FromWorld(const RE::NiPoint3& a_p);
+		// The tip of someone's shaft and the way it points, from those bones. False: they are not there.
+		bool ShaftTip(RE::NiAVObject* a_root, Vec3& a_tip, Vec3& a_way)
 		{
 			for (std::size_t i = 0; a_root && i + 1 < std::size(kTips); ++i) {
-				if (Bone(a_root, kTips[i]) && Bone(a_root, kTips[i + 1])) {
+				auto* tip = Bone(a_root, kTips[i]);
+				auto* before = Bone(a_root, kTips[i + 1]);
+				if (!tip || !before) {
+					continue;
+				}
+				const auto  d = tip->world.translate - before->world.translate;
+				const float l = d.Length();
+				if (l > 0.05f) {
+					const auto way = d / l;
+					a_way = { way.x, way.y, way.z };
+					a_tip = FromWorld(tip->world.translate + way * 3.0f);
 					return true;
 				}
 			}
@@ -1917,9 +1933,8 @@ namespace hs::DrawTest
 
 			for (std::size_t i = 0; i + 1 < std::size(kTips); ++i) {
 				const auto& tips = kTips;
-				// (In a scene: the shaft of whoever has come.)
-				auto* tip = Bone(g_tipRoot ? g_tipRoot : a_root, tips[i]);
-				auto* before = Bone(g_tipRoot ? g_tipRoot : a_root, tips[i + 1]);
+				auto* tip = bone(tips[i]);
+				auto* before = bone(tips[i + 1]);
 				if (!tip || !before) {
 					continue;
 				}
@@ -2244,20 +2259,6 @@ namespace hs::DrawTest
 				fresh = true;
 				SKSE::log::info("scenes: the last scene has ended, and its liquid is cleaned away (as chosen)");
 			}
-			// Someone in a scene has come: the shot is set off once the liquid is that one's.
-			g_tipRoot = nullptr;
-			if (g_sceneMode) {
-				const auto giver = g_giver.get();
-				auto*      from = giver && giver->Is3DLoaded() && Clock::now() < g_giverUntil ? giver->Get3D(false) : nullptr;
-				g_tipRoot = from && from != root ? from : nullptr;
-				if (g_giverShoot > 0 && --g_giverShoot == 0) {
-					if (HasShaft(from)) {
-						g_test.More();
-					} else {
-						SKSE::log::info("scenes: {} has no shaft bones, so nothing comes (only shafts give liquid so far)", giver ? giver->GetDisplayFullName() : "someone");
-					}
-				}
-			}
 			if (Menu::KeyPressed()) {
 				g_sceneMode = Scenes::Running();
 				if (a_set.test.keepGoing && UsesBody(a_set.test.kind)) {
@@ -2284,6 +2285,31 @@ namespace hs::DrawTest
 				return now;
 			}
 			now.place = Places(root, a_set);
+			// Those in a scene who have come: each one's own shaft, each one's own liquid, all at once.
+			std::erase_if(g_givers, [](const Giver& a_g) { return Clock::now() > a_g.until; });
+			for (auto& g : g_givers) {
+				const auto actor = g.who.get();
+				auto*      from = actor && actor->Is3DLoaded() ? actor->Get3D(false) : nullptr;
+				Vec3       tip, way;
+				if (!from || !ShaftTip(from, tip, way)) {
+					if (!std::exchange(g.shot, true)) {
+						SKSE::log::info("scenes: {} has no shaft bones, so nothing comes (only shafts give liquid so far)", actor ? actor->GetDisplayFullName() : "someone");
+					}
+					continue;
+				}
+				const int id = static_cast<int>(actor->GetFormID() & 0x7FFFFFFF);
+				now.place.givers.push_back({ id, tip, way });
+				if (!std::exchange(g.shot, true)) {
+					Fluid         fluid;
+					std::uint32_t liquid = 0;
+					if (!Menu::LiquidByName(g.liquid, fluid, liquid)) {
+						SKSE::log::info("scenes: the liquid \"{}\" chosen for {} has no file: the one of the Liquids page is used", g.liquid, actor->GetDisplayFullName());
+					}
+					fluid.jerk = a_set.sceneJerk;  // bodies in a scene move hard and in time: what would shake liquid off a walker must not here
+					fluid.fling *= a_set.sceneFling;
+					g_test.Shoot(id, fluid, liquid, g.amount);
+				}
+			}
 			if (FromShaft(a_set.test.kind) && !now.place.hasTip && !g_sceneMode) {
 				Menu::SetStatus(a_set.test.kind == TestKind::kStreamVagina ? "This body has neither vagina nor shaft bones, so this test can't run." : "He has no shaft bones, so this test can't run.");
 				return now;
@@ -3105,12 +3131,11 @@ namespace hs::DrawTest
 					continue;
 				}
 				const auto entry = Who::For(actor.get());
-				g_giver = came;
-				g_giverUntil = Clock::now() + std::chrono::seconds(12);
-				g_giverShoot = 4;
-				g_giverAmount = entry.amount;
+				std::erase_if(g_givers, [&](const Giver& a_g) { return a_g.who == came; });  // again: from the start
+				if (g_givers.size() < 12) {
+					g_givers.push_back({ came, Clock::now() + std::chrono::seconds(20), entry.liquid, entry.amount, false });
+				}
 				g_sceneMode = true;
-				Menu::SetGiverLiquid(entry.liquid.empty() ? s.liquid : entry.liquid, true);
 				SKSE::log::info("scenes: liquid from {}: \"{}\", {:.2f} times the amount", actor->GetDisplayFullName(), entry.liquid.empty() ? s.liquid : entry.liquid, entry.amount);
 			}
 			if (Scenes::TakeEnded() && !running && s.cleanAfterScene) {
@@ -3120,7 +3145,6 @@ namespace hs::DrawTest
 				s.test.kind = TestKind::kShaft;
 				s.test.keepGoing = true;
 				s.test.quiet = true;
-				s.test.jetAmount *= g_giverAmount;
 				// Bodies in a scene move hard and in time: what would shake liquid off a walker must not here.
 				s.test.fluid.jerk = s.sceneJerk;
 				s.test.fluid.fling *= s.sceneFling;

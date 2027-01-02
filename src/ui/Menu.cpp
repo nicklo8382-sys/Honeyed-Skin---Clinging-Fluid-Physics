@@ -311,7 +311,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.49 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.50 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -826,6 +826,35 @@ namespace hs::Menu
 		g_foundCreatures = a_creatures;
 	}
 
+	namespace
+	{
+		std::uint32_t IdOf(const std::string& a_name)
+		{
+			std::uint32_t id = 2166136261u;
+			for (const char c : a_name) {
+				id = (id ^ static_cast<std::uint8_t>(c)) * 16777619u;
+			}
+			return id | 1u;
+		}
+	}
+
+	bool LiquidByName(const std::string& a_name, Fluid& a_out, std::uint32_t& a_id)
+	{
+		const std::scoped_lock lock(g_lock);
+		a_out = g_set.test.fluid;
+		a_id = IdOf(g_set.liquid);
+		if (a_name.empty() || a_name == g_set.liquid) {
+			return true;
+		}
+		Settings other = g_set;
+		if (!LoadLiquid(other, a_name)) {
+			return false;
+		}
+		a_out = other.test.fluid;
+		a_id = IdOf(a_name);
+		return true;
+	}
+
 	Settings Get()
 	{
 		const std::scoped_lock lock(g_lock);
@@ -846,11 +875,7 @@ namespace hs::Menu
 			}
 		}
 		// Which liquid that is, as a number: another liquid, another number (see StrandTest::Liquids).
-		std::uint32_t id = 2166136261u;
-		for (const char c : s.liquid) {
-			id = (id ^ static_cast<std::uint8_t>(c)) * 16777619u;
-		}
-		s.test.liquidId = id | 1u;
+		s.test.liquidId = IdOf(s.liquid);
 		s.test.realStrands = s.shapesStrands >= 0.5f;
 		s.test.realPuddles = s.shapesPuddles >= 0.5f;
 		s.test.realFaces = s.shapesFaces >= 0.5f;

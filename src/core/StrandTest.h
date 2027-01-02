@@ -97,6 +97,13 @@ namespace hs
 		std::array<Vec3, 5> row;                // over the head and shoulders
 		Vec3                face, middle;       // middle: of the body
 		Vec3                tip, tipDirection;  // of the shaft
+		// Others the liquid can come from at the same time (those in a scene): see StrandTest::Shoot.
+		struct Giver
+		{
+			int  id = 0;
+			Vec3 tip, direction;
+		};
+		std::vector<Giver>  givers;
 		bool                hasTip = false;
 		Vec3                tipAim2;       // and of the second place
 		float               tipBack = 0;   // m from the tip back to where the place is taken to be if no skin is found
@@ -241,6 +248,9 @@ namespace hs
 		}
 		// Once more, without clearing anything away: a second burst on top of the first.
 		void More() { more = true; }
+		// Someone else comes (a scene): a shot from that one's shaft, as that one's liquid, beside whatever
+		// else is going on. a_giver: as in TestPlace::givers, given in every update from then on.
+		void Shoot(int a_giver, const Fluid& a_fluid, std::uint32_t a_liquid, float a_amount);
 		// The body was read again: liquid stays where the same skin is still there.
 		void NewBody(const Body& a_from, const Body& a_to);
 
@@ -268,6 +278,9 @@ namespace hs
 			float surge[2]{};     // when in the spurt it comes thickest
 			float out = 0;        // m from the place given to the skin there
 			Vec3  offset, aim;      // stress test: relative to the middle of the body
+			int   giver = -1;       // whose shaft it comes from (TestPlace::givers). -1: his own
+			Hue   hue;              // of one with a giver: its liquid's colour, and which liquid it behaves as
+			float amount = 1;       // and times as much as the settings say
 		};
 		std::vector<Jet> jets;
 		bool             Sinks(const Thread& a_t, const Fluid& a_f, bool a_crowded) const;
@@ -348,6 +361,8 @@ namespace hs
 		Hue                giver;        // the colour new liquid comes with
 		Hue                putHue;       // the colour of what Put brings down next
 		void               Liquids(const TestSettings& a_set);
+		int                KindOf(std::uint32_t a_liquid, const Fluid& a_fluid, float a_most);
+		float              liquidsMost = 4;
 		const Fluid&       Of(const TestSettings& a_set, const Hue& a_hue) const { return a_hue.kind == 0 || a_hue.kind > others.size() ? a_set.fluid : others[a_hue.kind - 1u].fluid; }
 		void               Adding(const TestSettings& a_set, const Hue& a_hue);  // the next drop for a face has this colour
 		float   farClock = 0, farLook = 0, sinceFresh = 0, pouredSeen = 0;

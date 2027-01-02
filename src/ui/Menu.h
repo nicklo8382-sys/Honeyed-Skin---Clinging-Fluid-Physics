@@ -71,5 +71,8 @@ namespace hs::Menu
 	// Liquids page). Get() then gives that liquid's own settings.
 	// a_always: also with "The test uses the liquid chosen for him" unticked (a scene).
 	void          SetGiverLiquid(const std::string& a_name, bool a_always);
-	void          SetFound(bool a_ostim, bool a_creatures);  // which of the other mods are installed
+	void          SetFound(bool a_ostim, bool a_creatures);
+	// A liquid's own settings by its name ("" = the one of the Liquids page), and the number that stands
+	// for it. False: it has no file (a_out is then the page's liquid).
+	bool          LiquidByName(const std::string& a_name, Fluid& a_out, std::uint32_t& a_id);  // which of the other mods are installed
 }
