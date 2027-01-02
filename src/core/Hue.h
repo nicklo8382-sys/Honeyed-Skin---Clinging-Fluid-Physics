@@ -17,6 +17,7 @@ namespace hs
 		std::uint8_t power = 64;                    // 1..255: see Fluid::strength
 		std::uint8_t dry[3] = { 236, 230, 214 };    // what it turns to as it dries
 		std::uint8_t kind = 0;                      // which of the liquids in use it behaves as (strings and drops)
+		std::uint8_t see = 255;                     // how solid it looks: 255 not see-through at all, low: clear as water
 
 		bool operator==(const Hue&) const = default;
 
@@ -40,6 +41,8 @@ namespace hs
 				h.dry[k] = of(a_a.dry[k], a_b.dry[k]);
 			}
 			h.power = static_cast<std::uint8_t>(std::clamp(std::nearbyint((static_cast<float>(a_a.power) * a_va + static_cast<float>(a_b.power) * a_vb) / (a_va + a_vb)), 1.0f, 255.0f));
+			// (A clear liquid with a coloured one: as see-through as the colour lets it be.)
+			h.see = static_cast<std::uint8_t>(std::clamp(std::nearbyint((static_cast<float>(a_a.see) * wa + static_cast<float>(a_b.see) * wb) / all), 1.0f, 255.0f));
 			return h;
 		}
 

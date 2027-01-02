@@ -49,7 +49,7 @@ namespace hs::Menu
 		float        peopleMost = 3.0f;  // how many people besides him, at most
 		float        peopleReach = 3.0f; // m: how near they must be
 		bool         partner = false;    // test: the person nearest to him is part of the body the liquid lands on
-		bool         whoInTest = true;   // the test bench uses the liquid chosen for him on the "Which liquid for whom" page
+		bool         whoInTest = false;  // the test bench uses the liquid chosen for him on the "Which liquid for whom" page
 		// Other mods this one works with. Each only does anything when that mod is there.
 		bool         scenes = true;           // OStim: liquid comes from scenes
 		bool         creatures = true;        // More Nasty Critters: creatures in scenes count
@@ -85,6 +85,8 @@ namespace hs::Menu
 		float droolRate = 1.0f;       // ml a minute then, at full excitement
 		float cleanKey = 0.0f;        // a key that cleans everything away (its Windows key number; 0: none)
 		float comeKey = 0.0f;         // a key that makes the player come now
+		float testColourOn = 1.0f;    // what the test bench throws has a colour of its own, whatever liquid it is
+		float testColour[3]{ 236.0f, 230.0f, 214.0f };
 		float testOff = 1.0f;         // the test bench is off: liquid only comes from scenes
 		float chart = 1.0f;           // the skin colour chart decides the colour (off: the liquid's own)
 	};

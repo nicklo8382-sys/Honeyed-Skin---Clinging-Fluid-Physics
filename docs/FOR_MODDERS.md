@@ -24,7 +24,7 @@ Everything was tested on one setup: Skyrim SE 1.5.97 with an ENB. The build targ
 nobody has run it there. Names and functions may still change before 1.0.
 
 ## Three ways to use it
-1. **As it is.** The test bench (menu or `HoneyedSkin.ini`) shows every setting live. Good for finding the
+1. **As it is.** The test bench (menu or `Viscous.ini`) shows every setting live. Good for finding the
    numbers of a liquid.
 2. **Take parts.** `src/core` contains no Skyrim code at all: plain C++20 and SSE, in metres, seconds and
    kilograms. It runs in any engine or a console program. Start with `examples/one_drop.cpp`.

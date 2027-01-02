@@ -104,7 +104,7 @@ the total cannot change. The way of working follows *Dripping Thin Films for Rea
 Not yet: flinging it off, streaks turning into it, pools on the ground.
 
 ## One physics, many liquids (0.5.0)
-Every liquid is a small file with numbers (`SKSE/Plugins/HoneyedSkin/Liquids`). Joining, creeping, clinging and
+Every liquid is a small file with numbers (`SKSE/Plugins/Viscous/Liquids`). Joining, creeping, clinging and
 drying work the same way for all of them. What they can set besides thickness and grip:
 
 | Setting | What it does | How |

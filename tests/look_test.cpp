@@ -1,5 +1,5 @@
 // The pictures made at run time for the colours every liquid starts with must be the ones on disk, byte for byte.
-// Usage: look_test <data>/textures/HoneyedSkin
+// Usage: look_test <data>/textures/Viscous
 #include "core/Look.h"
 #include <cstdio>
 #include <fstream>

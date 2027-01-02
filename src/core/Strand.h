@@ -68,6 +68,7 @@ namespace hs
 		float settle = 6.0f;           // s: how long a string lies on the ground before it runs into a puddle
 		float gathers = 0.3f;          // ml: less than this, alone on dry ground, lies there four times as long
 		float driedOwn = 0.0f;         // 1: the dried colour is the one set (dried). 0: worked out from its colour: paler and greyer
+		float opacity = 1.0f;          // 0.05..1: how solid it looks. 1: not see-through at all; low: clear, with only its shine to see
 		float strength = 0.0f;         // 0.02..1: how strongly its colour counts where it mixes with another. 0: worked out from how coloured it is (white and grey weak, a full colour strong)
 		float lasts = 0.0f;            // s: this liquid's own longest time before it is cleared away, whatever else happens. 0: as the safety net for all liquids says
 	};

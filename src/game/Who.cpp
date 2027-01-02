@@ -15,8 +15,8 @@ namespace hs::Who
 {
 	namespace
 	{
-		constexpr auto kFile = "Data/SKSE/Plugins/HoneyedSkin/Who.ini";
-		constexpr auto kChart = "Data/SKSE/Plugins/HoneyedSkin/Chart.ini";
+		constexpr auto kFile = "Data/SKSE/Plugins/Viscous/Who.ini";
+		constexpr auto kChart = "Data/SKSE/Plugins/Viscous/Chart.ini";
 		std::vector<Rule> g_rules;
 		void              ReadRulesLocked();
 		int               RuleFor(const float a_skin[3], const std::string& a_race, std::vector<int>* a_fits);
@@ -62,7 +62,7 @@ namespace hs::Who
 			std::error_code failed;
 			std::filesystem::create_directories(std::filesystem::path(kFile).parent_path(), failed);
 			std::ofstream out(kFile, std::ios::trunc);
-			out << "; Honeyed Skin: which liquid for whom. One block for each race and sex that has been met, one each\n"
+			out << "; Viscous: which liquid for whom. One block for each race and sex that has been met, one each\n"
 				   "; for everyone else, and one for any single person given her or his own.\n"
 				   "; Liquid: the name of a file in Liquids, without .ini (nothing: the one chosen on the Liquids page).\n"
 				   "; Amount: times as much as the liquid itself says. Nipple...: cm outward, upward and forward.\n"
@@ -376,7 +376,7 @@ namespace hs::Who
 			std::error_code failed;
 			std::filesystem::create_directories(std::filesystem::path(kChart).parent_path(), failed);
 			std::ofstream out(kChart, std::ios::trunc);
-			out << "; Honeyed Skin: the skin colour chart. Someone whose skin colour lies within so many degrees (round the\n"
+			out << "; Viscous: the skin colour chart. Someone whose skin colour lies within so many degrees (round the\n"
 				   "; colour wheel) of a rule's gives liquid of that rule's colour. Colours are 0 to 1.\n"
 				   "; A rule: on; race (<plugin>|<id in it, hex>, or nothing for every race); its name; skin r,g,b; degrees; liquid r,g,b\n[Chart]\n";
 			for (std::size_t i = 0; i < g_rules.size(); ++i) {

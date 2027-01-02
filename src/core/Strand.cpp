@@ -259,6 +259,7 @@ namespace hs
 		const float found = 0.12f + 0.88f * (std::max)(most > 0 ? (most - least) / most : 0.0f, 1.0f - most / 255.0f);
 		h.power = static_cast<std::uint8_t>(std::clamp(std::nearbyint(255.0f * (f.strength > 0 ? f.strength : found)), 1.0f, 255.0f));
 		h.kind = static_cast<std::uint8_t>(std::clamp(a_kind, 0, 255));
+		h.see = static_cast<std::uint8_t>(std::clamp(std::nearbyint(255.0f * f.opacity), 8.0f, 255.0f));
 		return h;
 	}
 

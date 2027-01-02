@@ -2,8 +2,8 @@ set_xmakever("3.0.0")
 
 includes("lib/commonlibsse-ng")
 
-set_project("HoneyedSkin")
-set_version("0.9.54")
+set_project("Viscous")
+set_version("0.9.56")
 set_license("MIT")
 set_languages("c++23")
 set_warnings("allextra")
@@ -11,11 +11,11 @@ set_encodings("utf-8")
 
 add_rules("mode.debug", "mode.releasedbg")
 
-target("HoneyedSkin", function()
+target("Viscous", function()
     set_kind("shared")
     add_deps("commonlibsse-ng")
     add_rules("commonlibsse-ng.plugin", {
-        name = "HoneyedSkin",
+        name = "Viscous",
         author = "Riotguards",
         description = "Thick liquid that clings, creeps, strings and pools"
     })

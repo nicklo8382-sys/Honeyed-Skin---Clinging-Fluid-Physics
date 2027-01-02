@@ -53,7 +53,7 @@ def film():
 
 
 def nif(path):
-    strings = ['HoneyedSkinTestTube', 'HoneyedSkinTube', 'HoneyedSkinStreaks', 'HoneyedSkinLayer'] + ['HoneyedSkinLayer%d' % n for n in range(2, PIECES + 1)]
+    strings = ['ViscousTestTube', 'ViscousTube', 'ViscousStreaks', 'ViscousLayer'] + ['ViscousLayer%d' % n for n in range(2, PIECES + 1)]
     ident = struct.pack('<12f', 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1) + struct.pack('<f', 1)
     av = lambda name: struct.pack('<iIiI', name, 0, -1, 0x8000E) + ident + struct.pack('<i', -1)
     more = [13 + 4 * n for n in range(PIECES - 1)]  # the layer's other pieces: shape, shader, textures, blending each
@@ -66,29 +66,30 @@ def nif(path):
         b = av(name) + struct.pack('<4f', 0, 0, 64, 260.0) + struct.pack('<iii', -1, prop, alpha)
         return b + struct.pack('<QHHI', desc, len(tris) // 6, len(verts) // 32, len(verts) + len(tris)) + verts + tris + struct.pack('<I', 0)
 
+    # (+ 0x8: the colour of each point says how see-through it is there as well: a clear liquid beside a solid one)
     # type 1 (reflections), specular + reflections + shadows + own emit + remappable + z test / z write + envmap light fade
     # The streaks lie on the skin: they cast no shadow, and leave the depth to the skin (no z write).
     def light(flags1, flags2, textures):
         b = struct.pack('<IiIi', 1, -1, 0, -1) + struct.pack('<II4f', flags1, flags2, 0, 0, 1, 1)
         return b + struct.pack('<i4fI', textures, 0, 0, 0, 1, 3) + struct.pack('<4f4f', 1, 0, 120, 1, 1, 1, 3, 0.3) + struct.pack('<ff', 2, 1.0)
 
-    def textures(diffuse, normal=r'textures\HoneyedSkin\Skin_n.dds'):
+    def textures(diffuse, normal=r'textures\Viscous\Skin_n.dds'):
         tex = [diffuse, normal, '', '',
                r'textures\cubemaps\ShinyBright_e.dds'] + [''] * 4  # the game's own reflection, not shipped
         return struct.pack('<I', 9) + b''.join(struct.pack('<I', len(x)) + x.encode() for x in tex)
 
     blend = struct.pack('<iIiHB', -1, 0, -1, 0x10ED, 0)  # ordinary see-through
-    blocks = [('BSFadeNode', root), ('BSTriShape', shape(1, mesh(), 2, 12)), ('BSLightingShaderProperty', light(0x82400381, 0x00008021, 3)),
-              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\TestTube.dds')),
-              ('BSTriShape', shape(2, streaks(), 5, 7)), ('BSLightingShaderProperty', light(0x82400181, 0x00008020, 6)),
-              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Streak.dds')), ('NiAlphaProperty', blend),
-              ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400181, 0x00008020, 11)), ('NiAlphaProperty', blend),
-              ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds')), ('NiAlphaProperty', blend)]
+    blocks = [('BSFadeNode', root), ('BSTriShape', shape(1, mesh(), 2, 12)), ('BSLightingShaderProperty', light(0x82400389, 0x00008021, 3)),
+              ('BSShaderTextureSet', textures(r'textures\Viscous\TestTube.dds')),
+              ('BSTriShape', shape(2, streaks(), 5, 7)), ('BSLightingShaderProperty', light(0x82400189, 0x00008020, 6)),
+              ('BSShaderTextureSet', textures(r'textures\Viscous\Streak.dds')), ('NiAlphaProperty', blend),
+              ('BSTriShape', shape(3, film(), 9, 10)), ('BSLightingShaderProperty', light(0x82400189, 0x00008020, 11)), ('NiAlphaProperty', blend),
+              ('BSShaderTextureSet', textures(r'textures\Viscous\Layer.dds')), ('NiAlphaProperty', blend)]
     for n, at in enumerate(more):
-        blocks += [('BSTriShape', shape(4 + n, film(), at + 1, at + 3)), ('BSLightingShaderProperty', light(0x82400181, 0x00008020, at + 2)),
-                   ('BSShaderTextureSet', textures(r'textures\HoneyedSkin\Layer.dds')), ('NiAlphaProperty', blend)]
+        blocks += [('BSTriShape', shape(4 + n, film(), at + 1, at + 3)), ('BSLightingShaderProperty', light(0x82400189, 0x00008020, at + 2)),
+                   ('BSShaderTextureSet', textures(r'textures\Viscous\Layer.dds')), ('NiAlphaProperty', blend)]
     h = b'Gamebryo File Format, Version 20.2.0.7\n' + struct.pack('<IBIII', 0x14020007, 1, 12, len(blocks), 100)
-    for s in ('Honeyed Skin', '', ''):
+    for s in ('Viscous', '', ''):
         h += struct.pack('<B', len(s) + 1) + s.encode() + b'\0'
     kinds = sorted({t for t, _ in blocks})
     h += struct.pack('<H', len(kinds)) + b''.join(struct.pack('<I', len(t)) + t.encode() for t in kinds)
@@ -155,7 +156,7 @@ def string(x):
 
 if __name__ == '__main__':
     d = sys.argv[1]
-    m, t = os.path.join(d, 'meshes', 'HoneyedSkin'), os.path.join(d, 'textures', 'HoneyedSkin')
+    m, t = os.path.join(d, 'meshes', 'Viscous'), os.path.join(d, 'textures', 'Viscous')
     os.makedirs(m, exist_ok=True)
     os.makedirs(t, exist_ok=True)
     nif(os.path.join(m, 'TestTube.nif'))

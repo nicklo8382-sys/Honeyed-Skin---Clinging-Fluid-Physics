@@ -15,8 +15,8 @@ namespace hs::Menu
 {
 	namespace
 	{
-		constexpr auto kIni = "Data/SKSE/Plugins/HoneyedSkin.ini";
-		constexpr auto kLiquids = "Data/SKSE/Plugins/HoneyedSkin/Liquids";
+		constexpr auto kIni = "Data/SKSE/Plugins/Viscous.ini";
+		constexpr auto kLiquids = "Data/SKSE/Plugins/Viscous/Liquids";
 
 		std::mutex                g_lock;
 		Settings                  g_set;
@@ -114,6 +114,7 @@ namespace hs::Menu
 				{ "Hold", "Slow to start: lies still until pulled harder than this, or shaken", "%.0f Pa", 0.0f, 100.0f, 0, 1.0f, &f.hold, kSkin },
 				{ "Warming", "Gets runnier as it warms up on the skin", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.warming, kSkin },
 				{ "Stay", "Dries after", "%.0f s", 5.0f, 600.0f, 32, 1.0f, &f.stay, kSkin },
+				{ "Opacity", "How solid it looks (1 = not see-through at all; low = clear, with only its shine to see)", "%.2f", 0.05f, 1.0f, 0, 1.0f, &f.opacity, kAll },
 				{ "ColourStrength", "How strongly its colour counts where it mixes with another liquid (0: worked out from its colour - white and grey weak, a full or dark colour strong)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.strength, kAll },
 				{ "Lasts", "This liquid's own longest time before all of it is cleared away (0: as the safety net for all liquids says)", "%.0f min", 0.0f, 600.0f, 0, 1.0f / 60.0f, &f.lasts, kAll },
 				{ "Drying", "Drying: how much it dulls, slows and leaves a mark. Any value above 0.33 turns fully pale (0 = it just fades)", "%.2f", 0.0f, 1.0f, 0, 1.0f, &f.drying, kSkin },
@@ -211,7 +212,7 @@ namespace hs::Menu
 				{ "ShapesSoft", "Soft things (bedding, bedrolls, pillows, rugs, hangings, hay, sacks) take liquid up as stains: 1 = on, 0 = puddles lie on them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesSoft, kAll },
 				{ "ShapesPlants", "Trees, bushes and plants count: 1 = on, 0 = liquid goes through them", "%.0f", 0.0f, 1.0f, 0, 1.0f, &s.shapesPlants, kAll },
 				{ "ShapesReach", "How far around him the shapes are read", "%.0f m", 4.0f, 16.0f, 0, 1.0f, &s.shapesReach, kAll },
-				{ "Probe", "Probe: outline what was read around him (1 = on; puddles are not drawn meanwhile). 2 = also write it to HoneyedSkin_scene.bin beside the log, once", "%.0f", 0.0f, 2.0f, 0, 1.0f, &s.probe, kAll },
+				{ "Probe", "Probe: outline what was read around him (1 = on; puddles are not drawn meanwhile). 2 = also write it to Viscous_scene.bin beside the log, once", "%.0f", 0.0f, 2.0f, 0, 1.0f, &s.probe, kAll },
 				{ "RepeatKey", "Key that starts the test again, as a number (or use the button below; 0 = none)", "%.0f", 0.0f, 254.0f, 0, 1.0f, &s.repeatKey, kAll },
 				{ "PuddleReflection", "Reflection strength of puddles on the ground", "%.2f", 0.0f, 4.0f, 0, 1.0f, &s.puddleReflection, kAll },
 			};
@@ -289,7 +290,7 @@ namespace hs::Menu
 		bool SaveLiquid(Settings a_s, const std::string& a_name)
 		{
 			std::ofstream out(FileOf(a_name), std::ios::trunc);
-			out << "; A liquid for Honeyed Skin. Copy this file and give it another name to make one of your own.\n[Liquid]\n";
+			out << "; A liquid for Viscous. Copy this file and give it another name to make one of your own.\n[Liquid]\n";
 			for (const auto& w : LiquidSliders(a_s)) {
 				out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
 			}
@@ -359,6 +360,10 @@ namespace hs::Menu
 			all.push_back({ "DroolAt", "from this excitement on (0 to 100)", &s.droolAt, 0.0f, 100.0f, "%.0f", 7 });
 			all.push_back({ "DroolRate", "up to this much, at full excitement", &s.droolRate, 0.0f, 10.0f, "%.1f ml a minute", 7 });
 			all.push_back({ "TestOff", "The test bench is off: liquid only comes from scenes and from the buttons below (untick to use the Test bench page's tests)", &s.testOff, 0, 0, "", 9 });
+			all.push_back({ "TestColourOn", "What the test bench throws has a colour of its own (off: the colour of the liquid it throws)", &s.testColourOn, 0, 0, "", 11 });
+			all.push_back({ "TestColourR", "The test bench's own colour: red", &s.testColour[0], 0.0f, 255.0f, "%.0f", 10 });
+			all.push_back({ "TestColourG", "The test bench's own colour: green", &s.testColour[1], 0.0f, 255.0f, "%.0f", 10 });
+			all.push_back({ "TestColourB", "The test bench's own colour: blue", &s.testColour[2], 0.0f, 255.0f, "%.0f", 10 });
 			all.push_back({ "CleanKey", "Key that cleans all liquid away, as a number (or use the button on the Testing page; 0 = none)", &s.cleanKey, 0.0f, 254.0f, "%.0f", 10 });
 			all.push_back({ "ComeKey", "Key that makes the player come now, as a number (0 = none)", &s.comeKey, 0.0f, 254.0f, "%.0f", 10 });
 			all.push_back({ "Chart", "The skin colour chart decides the colour of someone's liquid (off: every liquid has its own colour, as on the Liquids page)", &s.chart, 0, 0, "", 8 });
@@ -368,8 +373,8 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.54 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
-				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
+			out << "; Viscous 0.9.56 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+				   "; The same settings are in the SKSE Menu Framework menu, under Viscous.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
 				<< "\n; 1 = does not start over at the end, to watch it dry\nKeepGoing = " << s.test.keepGoing
@@ -378,7 +383,7 @@ namespace hs::Menu
 				<< "\n; 1 = someone with liquid on them keeps it when they walk away\nPeopleKeep = " << s.peopleKeep
 				<< "\n; 1 = a safety net: all liquid is dropped when he has gone 28 m from where it began. 0 = not before 500 m\nDropFar = " << s.dropFar
 				<< "\n; 1 = the liquid is worked out and drawn in first person / in third person. 0 for a view never played in: it costs nothing there\nInFirstPerson = " << s.inFirst << "\nInThirdPerson = " << s.inThird
-				<< "\n; 1 = the test bench uses the liquid chosen for him in Who.ini (the \"Which liquid for whom\" page)\nWhoInTest = " << s.whoInTest
+				<< "\n; 1 = the test bench uses the liquid chosen for him in Who.ini (the \"Which liquid for whom\" page)\nTestUsesWho = " << s.whoInTest
 				<< "\n; Other mods. 1 = liquid comes from OStim scenes / creatures in scenes count (More Nasty Critters) / a scene's liquid is cleaned away when it ends\nScenes = " << s.scenes << "\nCreatures = " << s.creatures << "\nCleanAfterScene = " << s.cleanAfterScene
 				<< "\n; In a scene: a string on skin comes apart into drops when jerked harder than this, m/s2 (0 = never), and times the liquid's own \"thrown off by a hard swing\"\nSceneJerk = " << s.sceneJerk << "\nSceneFling = " << s.sceneFling
 				<< "\n; 1 = drops, strings and puddles stay drawn in first person\nFirstPerson = " << s.firstPerson
@@ -387,7 +392,7 @@ namespace hs::Menu
 				<< "\n; 1 = in first person strings on his hands and fingers are drawn as well (those on his forearms always are)\nFirstHands = " << s.firstHands
 				<< "\n; drops and strings drawn on his first-person arms at once, 10 to 200\nFirstMost = " << s.firstMost
 				<< "\n; seconds, 0 to 1: how slowly his arms follow his body's sway for the liquid in first person\nFirstFollow = " << s.firstFollow
-				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress, 9 runs out of his bottom, 10 of his mouth,\n; 11 starts inside his bottom, 12 inside his mouth, 13 stream from the shaft\nTest = " << static_cast<int>(s.test.kind) << "\n; One of the files in HoneyedSkin\\Liquids. What is set below goes before what is in that file.\nLiquid = " << s.liquid << "\n";
+				<< "\n; 0 pull apart, 1 held between both hands, 2 blob from above, 3 one drop on the hand, 4 five drops,\n; 5 rain, 6 shot at the face, 7 shot from the shaft, 8 stress, 9 runs out of his bottom, 10 of his mouth,\n; 11 starts inside his bottom, 12 inside his mouth, 13 stream from the shaft\nTest = " << static_cast<int>(s.test.kind) << "\n; One of the files in Viscous\\Liquids. What is set below goes before what is in that file.\nLiquid = " << s.liquid << "\n";
 			for (const auto& all : { LiquidSliders(s), BenchSliders(s) }) {
 				for (const auto& w : all) {
 					out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
@@ -485,7 +490,7 @@ namespace hs::Menu
 				}
 			}
 			if (names.empty()) {
-				Text("There are no files in SKSE/Plugins/HoneyedSkin/Liquids.", nullptr);
+				Text("There are no files in SKSE/Plugins/Viscous/Liquids.", nullptr);
 			}
 			Separator();
 			changed = Show(LiquidSliders(s), kAll) || changed;
@@ -499,6 +504,9 @@ namespace hs::Menu
 						changed = true;
 					}
 				};
+				if (s.testColourOn >= 0.5f) {
+					Text("(What the test bench throws has its own colour, set on the Testing page: these colours show in scenes.)", nullptr);
+				}
 				pick("Colour when fresh", s.test.fluid.colour);
 				pick("Colour when dried", s.test.fluid.dried);
 				pick("Colour of stains in cloth (with StainOwn = 1)", s.test.fluid.stain);
@@ -701,11 +709,25 @@ namespace hs::Menu
 		std::atomic<int>  g_come{ 0 };
 		std::string       g_sceneStatus;
 
+		void __stdcall BenchPage();
+		bool           Colour01(const char* a_label, float* a_rgb);
+
 		void __stdcall TestingPage()
 		{
 			std::string status, saved;
 			Settings    s = Open(status, saved);
-			const bool  changed = ShowOptions(s, 9);
+			bool        changed = ShowOptions(s, 9);
+			// The bench's own colour: nothing else uses it, and it is there whatever liquid is thrown.
+			changed = ShowOptions(s, 11) || changed;
+			if (s.testColourOn >= 0.5f) {
+				float c[3] = { s.testColour[0] / 255.0f, s.testColour[1] / 255.0f, s.testColour[2] / 255.0f };
+				if (Colour01("The test bench's colour (change it between two goes to see two colours mix)", c)) {
+					for (int k = 0; k < 3; ++k) {
+						s.testColour[k] = std::clamp(c[k], 0.0f, 1.0f) * 255.0f;
+					}
+					changed = true;
+				}
+			}
 			Close(s, changed);
 			if (changed) {
 				WriteIni(s);
@@ -731,7 +753,7 @@ namespace hs::Menu
 					}
 				}
 			};
-			if (Button("Clean everything: all liquid on everyone and on the ground goes, and what is inside anyone", { 0, 0 })) {
+			if (Button("Clean everything: all liquid on everyone and on the ground goes, and what is inside anyone (the test bench then waits until it is set off again)", { 0, 0 })) {
 				g_clean = true;
 			}
 			choose(1, s.cleanKey, "clean");
@@ -757,6 +779,10 @@ namespace hs::Menu
 				lines = g_sceneStatus;
 			}
 			Text(lines.empty() ? "Nothing: nobody is in a scene, and nothing is inside anyone." : lines.c_str(), nullptr);
+			Separator();
+			if (Fold("The test bench: its tests and their settings")) {
+				BenchPage();
+			}
 		}
 
 		void __stdcall ClimaxPage()
@@ -977,7 +1003,7 @@ namespace hs::Menu
 			if (changed) {
 				Who::SetRules(rules);
 			}
-			Text("The default rules are the argonian scale colours. Kept in SKSE/Plugins/HoneyedSkin/Chart.ini.", nullptr);
+			Text("The default rules are the argonian scale colours. Kept in SKSE/Plugins/Viscous/Chart.ini.", nullptr);
 		}
 
 		void __stdcall WhoPage()
@@ -1078,7 +1104,7 @@ namespace hs::Menu
 				seen = -10000;
 			}
 			Text("(A new entry shows once this page is closed and the game has run for a moment.)", nullptr);
-			Text("Kept in SKSE/Plugins/HoneyedSkin/Who.ini as soon as something is changed here.", nullptr);
+			Text("Kept in SKSE/Plugins/Viscous/Who.ini as soon as something is changed here.", nullptr);
 			if (Fold("Skin colour chart")) {
 				ChartPart(s, all);
 			}
@@ -1135,8 +1161,7 @@ namespace hs::Menu
 				return;
 			}
 			get(ColorEdit3, "igColorEdit3");  // if it is not there, the colours are six sliders
-			add("Honeyed Skin/Liquids", LiquidPage);
-			add("Honeyed Skin/Test bench", BenchPage);
+			add("Viscous/Liquids", LiquidPage);
 			get(BeginCombo, "igBeginCombo");
 			get(EndCombo, "igEndCombo");
 			get(Selectable, "igSelectable_Bool");
@@ -1144,11 +1169,11 @@ namespace hs::Menu
 			get(SameLine, "igSameLine");
 			get(NextWidth, "igSetNextItemWidth");
 			get(FontSize, "igGetFontSize");
-			add("Honeyed Skin/Which liquid for whom", WhoPage);
-			add("Honeyed Skin/On climax", ClimaxPage);
-			add("Honeyed Skin/Drool", DroolPage);
-			add("Honeyed Skin/Testing", TestingPage);
-			add("Honeyed Skin/Other mods", WithPage);
+			add("Viscous/Which liquid for whom", WhoPage);
+			add("Viscous/On climax", ClimaxPage);
+			add("Viscous/Drool", DroolPage);
+			add("Viscous/Testing", TestingPage);
+			add("Viscous/Other mods", WithPage);
 			SKSE::log::info("menu: pages added");
 		}
 	}
@@ -1214,7 +1239,7 @@ namespace hs::Menu
 			} else if (k == "Test") {
 				s.test.kind = static_cast<TestKind>(std::clamp(static_cast<int>(val), 0, static_cast<int>(TestKind::kTotal) - 1));
 			}
-			if (k == "WhoInTest") {  // (a new chain: the compiler takes no more than 128 in one)
+			if (k == "TestUsesWho") {  // (a new chain: the compiler takes no more than 128 in one)
 				s.whoInTest = val != 0;
 			} else if (k == "Scenes") {
 				s.scenes = val != 0;

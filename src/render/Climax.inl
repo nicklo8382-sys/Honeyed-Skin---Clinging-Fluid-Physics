@@ -21,6 +21,62 @@ RE::NiAVObject* Other(RE::NiAVObject* a_root, const char* a_name)
 	return std::get<2>(g_otherBones.back()).get();
 }
 
+// A bone whose name ends with this: other mods rename the bones of a face ("hdtSSEPhysics_AutoRename_Head_00000002
+// Corner Lip Left"), and they hang under the head's own node, not in the skeleton by their plain name.
+RE::NiAVObject* EndsWith(RE::NiAVObject* a_at, std::string_view a_end, int a_deep = 0)
+{
+	if (!a_at || a_deep > 40) {
+		return nullptr;
+	}
+	const std::string_view name = a_at->name.c_str() ? a_at->name.c_str() : "";
+	if (name.size() >= a_end.size() && name.substr(name.size() - a_end.size()) == a_end && (name.size() == a_end.size() || name[name.size() - a_end.size() - 1] == ' ')) {
+		return a_at;
+	}
+	if (auto* node = a_at->AsNode()) {
+		for (auto& child : node->GetChildren()) {
+			if (auto* found = EndsWith(child.get(), a_end, a_deep + 1)) {
+				return found;
+			}
+		}
+	}
+	return nullptr;
+}
+RE::NiAVObject* OtherEnding(RE::NiAVObject* a_root, const char* a_end)
+{
+	for (const auto& [root, name, node] : g_otherBones) {
+		if (root == a_root && name == a_end) {
+			return node.get();
+		}
+	}
+	g_otherBones.emplace_back(a_root, a_end, RE::NiPointer<RE::NiAVObject>(EndsWith(a_root, a_end)));
+	return std::get<2>(g_otherBones.back()).get();
+}
+
+// What OStim says someone is doing in a scene right now: it puts everyone into a faction of its own for
+// each thing they do (the numbers are the ones in its own list of actions). Looked up once.
+struct Doing
+{
+	RE::TESFaction* analGives = nullptr;   // the one with the shaft
+	RE::TESFaction* analTakes = nullptr;
+	RE::TESFaction* mouthGives = nullptr;  // the one with the mouth
+	RE::TESFaction* mouthTakes = nullptr;  // the one with the shaft
+	bool            looked = false;
+};
+const Doing& Factions()
+{
+	static Doing d;
+	if (!std::exchange(d.looked, true)) {
+		if (auto* data = RE::TESDataHandler::GetSingleton()) {
+			d.analGives = data->LookupForm<RE::TESFaction>(0xE4F, "OStim.esp");
+			d.analTakes = data->LookupForm<RE::TESFaction>(0xE50, "OStim.esp");
+			d.mouthGives = data->LookupForm<RE::TESFaction>(0xE52, "OStim.esp");
+			d.mouthTakes = data->LookupForm<RE::TESFaction>(0xE53, "OStim.esp");
+		}
+		SKSE::log::info("scenes: OStim's own marks for who does what: {} of 4 found", (d.analGives != nullptr) + (d.analTakes != nullptr) + (d.mouthGives != nullptr) + (d.mouthTakes != nullptr));
+	}
+	return d;
+}
+
 // What of someone in a scene matters here, in the game's own units.
 struct InScene
 {
@@ -28,11 +84,14 @@ struct InScene
 	RE::ActorHandle handle;
 	bool            shaft = false, mouth = false, bottom = false;
 	RE::NiPoint3    tip, base, way;            // of the shaft
+	RE::NiPoint3    chain[8];                  // along it, from its base to its tip: it may be bent (a long one, guided into a mouth)
+	int             links = 0;
 	RE::NiPoint3    lips, looks, corner[2];    // between the lips, the way the face looks, the corners of the mouth
 	RE::NiPoint3    within;                    // a place inside the mouth, behind the lips
 	RE::NiPoint3    hole, out;                 // about where the skin of the bottom's opening is, and the way out of it
 	RE::NiPoint3    ring;                      // a place inside the bottom: the middle of the bones round the opening (under the skin)
 	bool            ringFound = false;
+	bool            analGives = false, analTakes = false, mouthGives = false, mouthTakes = false;  // as OStim says
 };
 
 InScene ShapeOf(RE::Actor* a_actor)
@@ -44,6 +103,11 @@ InScene ShapeOf(RE::Actor* a_actor)
 	if (!root) {
 		return s;
 	}
+	const auto& doing = Factions();
+	s.analGives = doing.analGives && a_actor->IsInFaction(doing.analGives);
+	s.analTakes = doing.analTakes && a_actor->IsInFaction(doing.analTakes);
+	s.mouthGives = doing.mouthGives && a_actor->IsInFaction(doing.mouthGives);
+	s.mouthTakes = doing.mouthTakes && a_actor->IsInFaction(doing.mouthTakes);
 	for (std::size_t i = 0; i + 1 < std::size(kTips); ++i) {
 		auto* tip = Other(root, kTips[i]);
 		auto* before = Other(root, kTips[i + 1]);
@@ -58,6 +122,13 @@ InScene ShapeOf(RE::Actor* a_actor)
 			auto* base = Other(root, kTips[std::size(kTips) - 1]);
 			s.base = base ? base->world.translate : s.tip - s.way * 12.0f;
 			s.shaft = true;
+			// Every bone of it that is there, from the base outward, and the tip last.
+			for (std::size_t k = std::size(kTips); k-- > i;) {
+				if (auto* bone = Other(root, kTips[k]); bone && s.links < 7) {
+					s.chain[s.links++] = bone->world.translate;
+				}
+			}
+			s.chain[s.links++] = s.tip;
 			break;
 		}
 	}
@@ -66,9 +137,9 @@ InScene ShapeOf(RE::Actor* a_actor)
 		const auto& r = head->world.rotate.entry;
 		const RE::NiPoint3 looks{ r[0][1], r[1][1], r[2][1] }, up{ r[0][2], r[1][2], r[2][2] }, side{ r[0][0], r[1][0], r[2][0] };
 		const float        big = head->world.scale;
-		auto*              middle = Other(root, "Bottom Lip Center");
-		auto*              left = Other(root, "Corner Lip Left");
-		auto*              right = Other(root, "Corner Lip Right");
+		auto*              middle = OtherEnding(root, "Bottom Lip Center");
+		auto*              left = OtherEnding(root, "Corner Lip Left");
+		auto*              right = OtherEnding(root, "Corner Lip Right");
 		// Without bones for the lips: where they are on a human head, measured from the bone of the head.
 		const auto corner = head->world.translate + (looks * 8.65f - up * 1.34f) * big;
 		s.lips = middle ? middle->world.translate : head->world.translate + (looks * 9.9f - up * 1.5f) * big;
@@ -106,22 +177,49 @@ InScene ShapeOf(RE::Actor* a_actor)
 // for a shaft that was in to count as out (0.9.52).
 bool Passes(const InScene& a_g, const RE::NiPoint3& a_in, float a_beside, float a_tipNear, float* a_off = nullptr)
 {
-	const auto  d = a_g.tip - a_g.base;
-	const float l2 = d.SqrLength();
-	if (!a_g.shaft || l2 < 1.0f) {
+	if (!a_g.shaft || a_g.links < 2) {
 		return false;
 	}
-	const float t = std::clamp((a_in - a_g.base).Dot(d) / l2, 0.0f, 1.0f);
-	const float off = (a_in - (a_g.base + d * t)).Length();
+	// Along the shaft as it is bent, not straight from its base to its tip: a long one guided into a
+	// mouth passed 14 cm from it by the straight line (0.9.54).
+	float off = 1e9f;
+	bool  before = false;  // the nearest place is not its very tip
+	for (int k = 0; k + 1 < a_g.links; ++k) {
+		const auto  d = a_g.chain[k + 1] - a_g.chain[k];
+		const float l2 = d.SqrLength();
+		if (l2 < 1e-4f) {
+			continue;
+		}
+		const float t = std::clamp((a_in - a_g.chain[k]).Dot(d) / l2, 0.0f, 1.0f);
+		const float here = (a_in - (a_g.chain[k] + d * t)).Length();
+		if (here < off) {
+			off = here;
+			before = k + 2 < a_g.links || t < 0.97f;
+		}
+	}
 	if (a_off) {
 		*a_off = off;
 	}
-	return (off < a_beside && t < 0.97f) || (a_g.tip - a_in).Length() < a_tipNear;
+	return (off < a_beside && before) || (a_g.tip - a_in).Length() < a_tipNear;
 }
-bool InMouth(const InScene& a_g, const InScene& a_r, float* a_off = nullptr) { return a_r.mouth && a_g.actor != a_r.actor && Passes(a_g, a_r.within, 5.0f, 3.5f, a_off); }
+
+// In a mouth or a bottom: OStim says that is what the two are doing, or the bones show it. (By the bones
+// alone, a shaft that was in counted as out: it passed 8 cm from where the bones round the opening lie.)
+bool InMouth(const InScene& a_g, const InScene& a_r, float* a_off = nullptr)
+{
+	if (!a_r.mouth || a_g.actor == a_r.actor || !a_g.shaft) {
+		return false;
+	}
+	const bool bones = Passes(a_g, a_r.within, 5.0f, 3.5f, a_off);
+	return bones || (a_g.mouthTakes && a_r.mouthGives && !a_g.analGives);
+}
 bool InBottom(const InScene& a_g, const InScene& a_r, float* a_off = nullptr)
 {
-	return a_r.bottom && a_g.actor != a_r.actor && Passes(a_g, a_r.ring, a_r.ringFound ? 4.5f : 6.0f, a_r.ringFound ? 3.5f : 4.0f, a_off);
+	if (!a_r.bottom || a_g.actor == a_r.actor || !a_g.shaft) {
+		return false;
+	}
+	const bool bones = Passes(a_g, a_r.ring, a_r.ringFound ? 4.5f : 6.0f, a_r.ringFound ? 3.5f : 4.0f, a_off);
+	return bones || (a_g.analGives && a_r.analTakes);
 }
 
 // A number for each place liquid can come from: 0 a shaft's tip, 1 a mouth, 2 a bottom, 3 and 4 the
@@ -482,6 +580,9 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			const float excited = running ? Scenes::Excitement(s.actor->GetFormID()) : -1.0f;
 			lines += std::format("{}: {}{}", s.actor->GetDisplayFullName(), excited >= 0 ? std::format("excitement {:.0f}", excited) : std::string("excitement not known"),
 				s.shaft ? "" : ", no shaft bones");
+			if (s.analGives || s.analTakes || s.mouthGives || s.mouthTakes) {
+				lines += std::format(" (OStim: {}{}{}{})", s.analGives ? "gives anal " : "", s.analTakes ? "takes anal " : "", s.mouthGives ? "gives a blowjob " : "", s.mouthTakes ? "gets a blowjob" : "");
+			}
 			bool        mouth = false;
 			if (const auto* r = into(s, mouth)) {
 				lines += std::format(", shaft in {}'s {}", r->actor->GetDisplayFullName(), mouth ? "mouth" : "bottom");

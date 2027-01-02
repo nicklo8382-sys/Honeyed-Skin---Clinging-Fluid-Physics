@@ -126,7 +126,7 @@ namespace hs
 				v->uv[0] = Half(0.01f + 0.98f * std::clamp(r.solid * solid[k], 0.0f, 1.0f));
 				v->uv[1] = Half(0.05f + 0.9f * std::clamp(r.dry, 0.0f, 1.0f));
 				r.hue.At(r.dry, v->colour);
-				v->colour[3] = 255;
+				v->colour[3] = r.hue.see;
 				v->normal[0] = Pack(n.x);
 				v->normal[1] = Pack(n.y);
 				v->normal[2] = Pack(n.z);
@@ -143,7 +143,7 @@ namespace hs
 	void BuildSpot(Vertex& v, const Vec3& p, const Vec3& n, float deep, float dry, const Hue& hue)
 	{
 		hue.At(dry > 1.5f ? 1.0f : dry, v.colour);
-		v.colour[3] = 255;
+		v.colour[3] = hue.see;
 		const Vec3 side = AnySide(n), along = Cross(n, side);
 		v.pos[0] = p.x;
 		v.pos[1] = p.y;
@@ -274,7 +274,7 @@ namespace hs
 				v->pos[2] = p.z + o.z * r;
 				v->uv[0] = across;
 				v->uv[1] = down;
-				v->colour[0] = tone[0], v->colour[1] = tone[1], v->colour[2] = tone[2], v->colour[3] = 255;
+				v->colour[0] = tone[0], v->colour[1] = tone[1], v->colour[2] = tone[2], v->colour[3] = hue.see;
 				v->normal[0] = Pack(n.x);
 				v->normal[1] = Pack(n.y);
 				v->normal[2] = Pack(n.z);

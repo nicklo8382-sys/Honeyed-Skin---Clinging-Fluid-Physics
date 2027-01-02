@@ -141,6 +141,7 @@ namespace hs::DrawTest
 		bool                     g_foundScenes = false, g_foundCreatures = false;
 		bool                     g_sceneMode = false;
 		bool                     g_sceneClean = false;   // a scene has ended and its liquid is to go
+		bool                     g_benchHeld = false;    // everything was cleaned away: the test bench waits until it is set off again
 		struct Giver  // someone in a scene who has come: liquid comes from that one's shaft for a while
 		{
 			RE::ActorHandle   who;
@@ -1160,7 +1161,7 @@ namespace hs::DrawTest
 				bool        out = !shader || std::strstr(shader, "Effect") || std::strstr(shader, "Particle") || std::strstr(shader, "Sky") || std::strstr(shader, "Water") || std::strstr(shader, "Grass") || std::strstr(shader, "DistantTree");
 				for (const RE::NiAVObject* up = a_geom; up && !out; up = up->parent) {
 					const char* name = up->name.c_str();
-					out = name && (std::strstr(name, "HoneyedSkin") || std::strstr(name, "Marker") || std::strstr(name, "ParticleLight") || std::strncmp(name, "FX", 2) == 0);  // FX: mist, cobwebs, beams of light
+					out = name && (std::strstr(name, "Viscous") || std::strstr(name, "Marker") || std::strstr(name, "ParticleLight") || std::strncmp(name, "FX", 2) == 0);  // FX: mist, cobwebs, beams of light
 				}
 				auto read = std::make_shared<ShapeRead>();
 				bool soft = false;
@@ -2235,6 +2236,7 @@ namespace hs::DrawTest
 			}
 			bool fresh = g_test.pieces.empty() && g_test.trails.lines.empty() && g_test.film.Empty();  // nothing yet to draw
 			if (Menu::RestartWanted()) {
+				g_benchHeld = false;
 				g_test.Restart();
 				fresh = true;
 				g_sceneMode = Scenes::Running() || a_set.testOff >= 0.5f;  // the test bench is in use again
@@ -2243,7 +2245,8 @@ namespace hs::DrawTest
 				g_test.Restart();
 				g_insides.clear();
 				fresh = true;
-				SKSE::log::info("all liquid is cleaned away (the button on the Testing page)");
+				g_benchHeld = true;  // and the test bench does not fire again by itself
+				SKSE::log::info("all liquid is cleaned away (the Testing page's button or key); the test bench waits until it is set off again");
 			}
 			if (std::exchange(g_sceneClean, false)) {
 				g_test.Restart();
@@ -2252,8 +2255,9 @@ namespace hs::DrawTest
 				SKSE::log::info("scenes: the last scene has ended, and its liquid is cleaned away (as chosen)");
 			}
 			if (Menu::KeyPressed() && a_set.testOff < 0.5f) {
+				const bool held = std::exchange(g_benchHeld, false);
 				g_sceneMode = Scenes::Running();
-				if (a_set.test.keepGoing && UsesBody(a_set.test.kind)) {
+				if (!held && a_set.test.keepGoing && UsesBody(a_set.test.kind)) {
 					g_test.More();
 				} else {
 					g_test.Restart();
@@ -2585,7 +2589,7 @@ namespace hs::DrawTest
 			if (!now || !g_scene || !dir) {
 				return;
 			}
-			const auto    path = *dir / "HoneyedSkin_scene.bin";
+			const auto    path = *dir / "Viscous_scene.bin";
 			std::ofstream out(path, std::ios::binary | std::ios::trunc);
 			if (!out) {
 				SKSE::log::info("shapes: could not write {}", path.string());
@@ -2724,7 +2728,7 @@ namespace hs::DrawTest
 				bool        out = !shader || std::strstr(shader, "Effect") || std::strstr(shader, "Particle") || std::strstr(shader, "Sky") || std::strstr(shader, "Water");
 				for (const RE::NiAVObject* up = a_geom; up && !out; up = up->parent) {
 					const char* name = up->name.c_str();
-					out = name && (std::strstr(name, "HoneyedSkin") || std::strstr(name, "Marker") || std::strstr(name, "ParticleLight") || std::strstr(name, "EditorMarker"));
+					out = name && (std::strstr(name, "Viscous") || std::strstr(name, "Marker") || std::strstr(name, "ParticleLight") || std::strstr(name, "EditorMarker"));
 				}
 				if (out) {
 					++effects;
@@ -3067,17 +3071,25 @@ namespace hs::DrawTest
 		{
 			auto s = Menu::Get();
 			g_sceneActors.clear();
-			// With the test bench switched off, liquid only ever comes from scenes (and the Testing page's buttons).
+			// With the test bench switched off (or waiting, after everything was cleaned away), liquid only
+			// ever comes from scenes and the Testing page's buttons.
 			const bool scenes = g_foundScenes && s.scenes;
-			if (!s.show || (!scenes && s.testOff < 0.5f)) {
+			const bool off = s.testOff >= 0.5f || g_benchHeld;
+			if (!s.show || (!scenes && !off)) {
 				if (std::exchange(g_sceneMode, false)) {
 					Menu::SetGiverLiquid({}, false);
+				}
+				if (s.testColourOn >= 0.5f) {
+					std::copy(std::begin(s.testColour), std::end(s.testColour), std::begin(s.test.fluid.colour));  // the bench's own colour
 				}
 				return s;
 			}
 			const bool running = scenes && Scenes::Running();
-			if ((running || s.testOff >= 0.5f) && !std::exchange(g_sceneMode, true)) {
-				SKSE::log::info("{}", s.testOff >= 0.5f ? "the test bench is switched off: liquid only comes from scenes" : "scenes: a scene is going on: liquid comes from those in it from now on (until the test bench is used again)");
+			if ((running || off) && !std::exchange(g_sceneMode, true)) {
+				SKSE::log::info("{}", off ? "the test bench is off or waiting: liquid only comes from scenes" : "scenes: a scene is going on: liquid comes from those in it from now on (until the test bench is used again)");
+			}
+			if (!g_sceneMode && s.testColourOn >= 0.5f) {
+				std::copy(std::begin(s.testColour), std::end(s.testColour), std::begin(s.test.fluid.colour));
 			}
 			Who::Creatures(g_foundCreatures && s.creatures);
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -3740,7 +3752,7 @@ namespace hs::DrawTest
 		{
 			std::vector<RE::NiPointer<RE::NiAVObject>> old;
 			for (auto& child : a_root->GetChildren()) {
-				if (child && child->name == "HoneyedSkinTestTube"sv) {
+				if (child && child->name == "ViscousTestTube"sv) {
 					old.push_back(child);
 				}
 			}
@@ -3774,11 +3786,11 @@ namespace hs::DrawTest
 
 			RE::NiPointer<RE::NiNode>               model;
 			const RE::BSModelDB::DBTraits::ArgsType args{};
-			if (RE::BSModelDB::Demand("HoneyedSkin\\TestTube.nif", model, args) != RE::BSResource::ErrorCode::kNone || !model) {
-				RE::BSModelDB::Demand("meshes\\HoneyedSkin\\TestTube.nif", model, args);
+			if (RE::BSModelDB::Demand("Viscous\\TestTube.nif", model, args) != RE::BSResource::ErrorCode::kNone || !model) {
+				RE::BSModelDB::Demand("meshes\\Viscous\\TestTube.nif", model, args);
 			}
 			if (!model) {
-				return Fail("could not load meshes\\HoneyedSkin\\TestTube.nif");
+				return Fail("could not load meshes\\Viscous\\TestTube.nif");
 			}
 			auto* copy = model->Clone();
 			auto* node = copy ? copy->AsNode() : nullptr;
@@ -3923,12 +3935,12 @@ namespace hs::DrawTest
 			RE::NiPointer<RE::NiNode>               model;
 			const RE::BSModelDB::DBTraits::ArgsType args{};
 			// A file of their own, the same mesh under another name: see g_armTube.
-			bool own = RE::BSModelDB::Demand("HoneyedSkin\\TestTubeArms.nif", model, args) == RE::BSResource::ErrorCode::kNone && model;
+			bool own = RE::BSModelDB::Demand("Viscous\\TestTubeArms.nif", model, args) == RE::BSResource::ErrorCode::kNone && model;
 			if (!own) {
-				own = RE::BSModelDB::Demand("meshes\\HoneyedSkin\\TestTubeArms.nif", model, args) == RE::BSResource::ErrorCode::kNone && model;
+				own = RE::BSModelDB::Demand("meshes\\Viscous\\TestTubeArms.nif", model, args) == RE::BSResource::ErrorCode::kNone && model;
 			}
-			if (!own && (RE::BSModelDB::Demand("HoneyedSkin\\TestTube.nif", model, args) != RE::BSResource::ErrorCode::kNone || !model)) {
-				RE::BSModelDB::Demand("meshes\\HoneyedSkin\\TestTube.nif", model, args);
+			if (!own && (RE::BSModelDB::Demand("Viscous\\TestTube.nif", model, args) != RE::BSResource::ErrorCode::kNone || !model)) {
+				RE::BSModelDB::Demand("meshes\\Viscous\\TestTube.nif", model, args);
 			}
 			auto*      copy = model ? model->Clone() : nullptr;
 			auto*      node = copy ? copy->AsNode() : nullptr;
@@ -3946,14 +3958,14 @@ namespace hs::DrawTest
 			}
 			std::vector<RE::NiPointer<RE::NiAVObject>> old;
 			for (auto& child : parent->GetChildren()) {
-				if (child && child->name == "HoneyedSkinArms"sv) {
+				if (child && child->name == "ViscousArms"sv) {
 					old.push_back(child);
 				}
 			}
 			for (auto& one : old) {
 				parent->DetachChild(one.get());
 			}
-			node->name = "HoneyedSkinArms";
+			node->name = "ViscousArms";
 			for (auto* shape : shapes) {
 				shape->GetModelData().modelBound = { { 0.0f, 0.0f, 64.0f }, 400.0f };
 				if (auto* prop = shape->GetGeometryRuntimeData().shaderProperty.get(); prop && arms->AsFadeNode()) {
@@ -3983,7 +3995,7 @@ namespace hs::DrawTest
 			}
 			failedOn = nullptr;
 			SKSE::log::info("first person: a copy of the liquid's mesh hangs on his first-person arms ({} pieces for the layer; drops and strings on them {})", layers - 1,
-				g_armTube.load() ? "are shown" : own ? "are not shown (the mesh for them can't be used)" : "are not shown (meshes\\HoneyedSkin\\TestTubeArms.nif is missing)");
+				g_armTube.load() ? "are shown" : own ? "are not shown (the mesh for them can't be used)" : "are not shown (meshes\\Viscous\\TestTubeArms.nif is missing)");
 		}
 
 		void TryAttach(const char* a_from)
