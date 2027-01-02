@@ -182,6 +182,15 @@ namespace hs::Scenes
 		return it == g_excited.end() ? -1.0f : it->second;
 	}
 
+	void Pretend(const RE::ActorHandle& a_who)
+	{
+		if (const auto actor = a_who.get()) {
+			const std::scoped_lock lock(g_lock);
+			g_came.push_back(a_who);
+			SKSE::log::info("scenes: {} comes now, as asked for on the Testing page", actor->GetDisplayFullName());
+		}
+	}
+
 	bool TakeEnded()
 	{
 		const std::scoped_lock lock(g_lock);

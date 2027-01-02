@@ -358,6 +358,9 @@ namespace hs::Menu
 			all.push_back({ "DroolAll", "In any other scene as well, once excited enough", &s.droolAll, 0, 0, "", 7 });
 			all.push_back({ "DroolAt", "from this excitement on (0 to 100)", &s.droolAt, 0.0f, 100.0f, "%.0f", 7 });
 			all.push_back({ "DroolRate", "up to this much, at full excitement", &s.droolRate, 0.0f, 10.0f, "%.1f ml a minute", 7 });
+			all.push_back({ "TestOff", "The test bench is off: liquid only comes from scenes and from the buttons below (untick to use the Test bench page's tests)", &s.testOff, 0, 0, "", 9 });
+			all.push_back({ "CleanKey", "Key that cleans all liquid away, as a number (or use the button on the Testing page; 0 = none)", &s.cleanKey, 0.0f, 254.0f, "%.0f", 10 });
+			all.push_back({ "ComeKey", "Key that makes the player come now, as a number (0 = none)", &s.comeKey, 0.0f, 254.0f, "%.0f", 10 });
 			all.push_back({ "Chart", "The skin colour chart decides the colour of someone's liquid (off: every liquid has its own colour, as on the Liquids page)", &s.chart, 0, 0, "", 8 });
 			return all;
 		}
@@ -365,7 +368,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.52 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.54 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -692,6 +695,70 @@ namespace hs::Menu
 			return changed;
 		}
 
+		int               g_choosingKey = 0;  // the Testing page waits for a key: 1 for cleaning, 2 for coming
+		bool              g_cleanDown = false, g_comeDown = false;
+		std::atomic<bool> g_clean{ false };
+		std::atomic<int>  g_come{ 0 };
+		std::string       g_sceneStatus;
+
+		void __stdcall TestingPage()
+		{
+			std::string status, saved;
+			Settings    s = Open(status, saved);
+			const bool  changed = ShowOptions(s, 9);
+			Close(s, changed);
+			if (changed) {
+				WriteIni(s);
+			}
+			Separator();
+			bool keys = false;
+			// A key to press while playing, chosen as the test bench's own is.
+			const auto choose = [&](int a_which, float& a_key, const char* a_what) {
+				const std::string label = g_choosingKey == a_which ? std::string("Press the key now (Escape: none)##") + a_what
+																   : std::string("Choose a key for that") + (a_key >= 1 ? " (now: key number " + std::to_string(static_cast<int>(a_key + 0.5f)) + ")" : "") + "##" + a_what;
+				if (Button(label.c_str(), { 0, 0 })) {
+					g_choosingKey = g_choosingKey == a_which ? 0 : a_which;
+					g_chosenSince = 0;
+				}
+				if (g_choosingKey == a_which && ++g_chosenSince > 15) {  // (not at once: the click that pressed the button is still down)
+					for (int key = 8; key < 255; ++key) {
+						if (key != 0x0D && KeyIsDown(key)) {
+							a_key = key == 0x1B ? 0.0f : static_cast<float>(key);
+							g_choosingKey = 0;
+							keys = true;
+							break;
+						}
+					}
+				}
+			};
+			if (Button("Clean everything: all liquid on everyone and on the ground goes, and what is inside anyone", { 0, 0 })) {
+				g_clean = true;
+			}
+			choose(1, s.cleanKey, "clean");
+			Separator();
+			Text("Without a scene (with the test bench off):", nullptr);
+			if (Button("The player comes now", { 0, 0 })) {
+				g_come = 1;
+			}
+			choose(2, s.comeKey, "come");
+			if (keys) {
+				Close(s, true);
+				WriteIni(s);
+			}
+			const auto looked = Who::LastLookedAt();
+			if (!looked.empty() && Button((looked + " (whom he last looked at) comes now").c_str(), { 0, 0 })) {
+				g_come = 2;
+			}
+			Separator();
+			Text("What the mod sees in scenes right now:", nullptr);
+			std::string lines;
+			{
+				const std::scoped_lock lock(g_lock);
+				lines = g_sceneStatus;
+			}
+			Text(lines.empty() ? "Nothing: nobody is in a scene, and nothing is inside anyone." : lines.c_str(), nullptr);
+		}
+
 		void __stdcall ClimaxPage()
 		{
 			std::string status, saved;
@@ -756,23 +823,47 @@ namespace hs::Menu
 			return changed;
 		}
 
-		// The skin colour chart: the rules, one after another.
+		void (*SameLine)(float, float) = nullptr;       // with these the chart is one line a rule; without, one thing under another
+		void (*NextWidth)(float) = nullptr;
+		float (*FontSize)() = nullptr;
+
+		// The skin colour chart: one line for each rule.
+		//   on | race | skin colour | fits within | liquid colour | take away | whether it applies to whoever is looked at
 		void ChartPart(Settings& s, const std::vector<Who::Entry>& a_all)
 		{
 			if (ShowOptions(s, 8)) {
 				Close(s, true);
 				WriteIni(s);
 			}
-			Text("Someone whose skin colour is close enough to a rule's gives liquid of that rule's colour.", nullptr);
-			Text("Someone's own colour (above, \"Its own colour\") comes before the chart.", nullptr);
+			Text("Skin rules decide the colour of someone's liquid from her or his skin colour. Example: race Argonian,", nullptr);
+			Text("skin red within 30 degrees -> blue liquid. If several rules fit, the nearest one counts, one for her or", nullptr);
+			Text("his own race before one for all races. No rule fits: the liquid's own colour.", nullptr);
+			Text("(Skin colour is the character's skin tone. A skin coloured only by its texture reads as plain.", nullptr);
+			Text(" \"Its own colour\" in someone's entry above comes before the chart.)", nullptr);
+			Separator();
 			static std::vector<Who::Rule> rules;
 			static std::int64_t           read = -10000;
 			if (NowMs() - read > 500) {
 				rules = Who::Rules();
 			}
 			read = NowMs();
-			// The races that can be chosen: every race, and each one met (once, whatever the sex).
-			std::vector<std::string> keys{ "" }, names{ "Every race" };
+			// Whoever is selected in the console, or the player: which rules fit, and the one that applies.
+			const auto seen = Who::ChartSeen();
+			if (!seen.name.empty()) {
+				char line[300];
+				if (!seen.has) {
+					std::snprintf(line, sizeof(line), "%s (%s): no skin tone is set, so no rule can fit - the liquid's own colour.", seen.name.c_str(), seen.raceName.c_str());
+				} else if (seen.rule < 0) {
+					std::snprintf(line, sizeof(line), "%s (%s), skin %.2f %.2f %.2f: no rule fits - the liquid's own colour.", seen.name.c_str(), seen.raceName.c_str(), seen.skin[0], seen.skin[1], seen.skin[2]);
+				} else {
+					std::snprintf(line, sizeof(line), "%s (%s), skin %.2f %.2f %.2f: the rule marked APPLIES gives the colour (%d fit).%s", seen.name.c_str(), seen.raceName.c_str(), seen.skin[0], seen.skin[1],
+						seen.skin[2], static_cast<int>(seen.fits.size()), s.chart >= 0.5f ? "" : " But the chart is switched off.");
+				}
+				Text(line, nullptr);
+				Text("(Click someone in the console (~) to see her or him here instead of the player.)", nullptr);
+			}
+			// The races that can be chosen: all, and each one met (once, whatever the sex).
+			std::vector<std::string> keys{ "" }, names{ "All races" };
 			for (const auto& e : a_all) {
 				if (e.key.rfind("race:", 0) != 0) {
 					continue;
@@ -783,50 +874,110 @@ namespace hs::Menu
 					names.push_back(e.name.substr(0, e.name.rfind(" - ")));
 				}
 			}
+			const bool  row = SameLine && NextWidth && FontSize && BeginCombo && ColorEdit3;
+			const float em = FontSize ? FontSize() : 16.0f;
+			const int   kSwatch = (1 << 5) | (1 << 26);  // no number boxes beside it, and a colour wheel to pick from
+			if (row && !rules.empty()) {
+				Text("On | Race | Skin colour | fits within | Liquid colour", nullptr);
+			}
 			bool changed = false;
 			int  gone = -1;
 			for (std::size_t i = 0; i < rules.size(); ++i) {
 				auto&             r = rules[i];
 				const std::string tag = "##rule" + std::to_string(i);
-				Separator();
-				changed = Checkbox(("Rule " + std::to_string(i + 1) + tag).c_str(), &r.on) || changed;
-				auto              shown = names;
-				auto              known = keys;
-				std::size_t       which = static_cast<std::size_t>(std::find(known.begin(), known.end(), r.race) - known.begin());
+				const auto        next = [&] {
+					if (row) {
+						SameLine(0, -1);
+					}
+				};
+				changed = Checkbox(row ? tag.c_str() : ("Rule " + std::to_string(i + 1) + tag).c_str(), &r.on) || changed;
+				next();
+				auto        shown = names;
+				auto        known = keys;
+				std::size_t which = static_cast<std::size_t>(std::find(known.begin(), known.end(), r.race) - known.begin());
 				if (which == known.size()) {  // a race not met yet in this game
 					known.push_back(r.race);
 					shown.push_back(r.raceName.empty() ? r.race : r.raceName);
 				}
-				if (Choose(("Race" + tag).c_str(), shown, which)) {
+				if (row) {
+					NextWidth(em * 9.0f);
+				}
+				if (Choose(row ? ("##race" + tag).c_str() : ("Race" + tag).c_str(), shown, which)) {
 					r.race = known[which];
 					r.raceName = which == 0 ? std::string() : shown[which];
 					changed = true;
 				}
-				changed = Colour01(("Skin colour" + tag).c_str(), r.skin) || changed;
-				changed = SliderFloat(("fits within (degrees round the colour wheel)" + tag).c_str(), &r.within, 1.0f, 180.0f, "%.0f", 0) || changed;
-				changed = Colour01(("Liquid colour" + tag).c_str(), r.liquid) || changed;
-				if (Button(("Take this rule away" + tag).c_str(), { 0, 0 })) {
+				next();
+				if (row) {
+					changed = ColorEdit3(("skin" + tag).c_str(), r.skin, kSwatch) || changed;
+					next();
+					NextWidth(em * 7.0f);
+					changed = SliderFloat(("##within" + tag).c_str(), &r.within, 5.0f, 90.0f, "+-%.0f deg", 0) || changed;
+					next();
+					changed = ColorEdit3(("liquid" + tag).c_str(), r.liquid, kSwatch) || changed;
+					next();
+				} else {
+					changed = Colour01(("Skin colour" + tag).c_str(), r.skin) || changed;
+					changed = SliderFloat(("fits within (degrees round the colour wheel)" + tag).c_str(), &r.within, 5.0f, 90.0f, "%.0f", 0) || changed;
+					changed = Colour01(("Liquid colour" + tag).c_str(), r.liquid) || changed;
+				}
+				if (Button(("Remove" + tag).c_str(), { 0, 0 })) {
 					gone = static_cast<int>(i);
 				}
+				if (static_cast<int>(i) == seen.rule) {
+					next();
+					Text(s.chart >= 0.5f ? "<< APPLIES" : "<< would apply (the chart is off)", nullptr);
+				} else if (std::find(seen.fits.begin(), seen.fits.end(), static_cast<int>(i)) != seen.fits.end()) {
+					next();
+					Text("< fits as well", nullptr);
+				}
+				if (!row) {
+					Separator();
+				}
 			}
-			Separator();
 			if (gone >= 0) {
 				rules.erase(rules.begin() + gone);
 				changed = true;
 			}
-			if (rules.size() < 64 && Button("Add a rule", { 0, 0 })) {
+			if (rules.empty()) {
+				Text("No rules yet.", nullptr);
+			}
+			if (rules.size() < 64 && Button("Add rule", { 0, 0 })) {
 				rules.emplace_back();
 				changed = true;
 			}
-			if (Button("Put the standard rules back (argonian scale colours; replaces the list)", { 0, 0 })) {
-				Who::UsualRules();
-				read = -10000;
-				changed = false;
+			if (row) {
+				SameLine(0, -1);
+			}
+			if (rules.size() < 64 && seen.has && Button(("Add a rule for " + seen.name + "'s skin").c_str(), { 0, 0 })) {
+				Who::Rule r;
+				r.race = seen.race;
+				r.raceName = seen.raceName;
+				std::copy(std::begin(seen.skin), std::end(seen.skin), std::begin(r.skin));
+				r.within = 25.0f;
+				rules.push_back(r);
+				changed = true;
+			}
+			if (row) {
+				SameLine(0, -1);
+			}
+			static int sure = 0;
+			if (Button(sure > 0 ? "Sure? This replaces the list - press again" : "Load the default rules", { 0, 0 })) {
+				if (sure > 0) {
+					Who::UsualRules();
+					read = -10000;
+					changed = false;
+					sure = 0;
+				} else {
+					sure = 300;  // frames in which a second press counts
+				}
+			} else if (sure > 0) {
+				--sure;
 			}
 			if (changed) {
 				Who::SetRules(rules);
 			}
-			Text("Kept in SKSE/Plugins/HoneyedSkin/Chart.ini.", nullptr);
+			Text("The default rules are the argonian scale colours. Kept in SKSE/Plugins/HoneyedSkin/Chart.ini.", nullptr);
 		}
 
 		void __stdcall WhoPage()
@@ -990,9 +1141,13 @@ namespace hs::Menu
 			get(EndCombo, "igEndCombo");
 			get(Selectable, "igSelectable_Bool");
 			get(Collapsing, "igCollapsingHeader_TreeNodeFlags");
+			get(SameLine, "igSameLine");
+			get(NextWidth, "igSetNextItemWidth");
+			get(FontSize, "igGetFontSize");
 			add("Honeyed Skin/Which liquid for whom", WhoPage);
 			add("Honeyed Skin/On climax", ClimaxPage);
 			add("Honeyed Skin/Drool", DroolPage);
+			add("Honeyed Skin/Testing", TestingPage);
 			add("Honeyed Skin/Other mods", WithPage);
 			SKSE::log::info("menu: pages added");
 		}
@@ -1176,6 +1331,37 @@ namespace hs::Menu
 		return pressed;
 	}
 	bool RereadWanted() { return g_reread.exchange(false); }
+	namespace
+	{
+		// The key has just gone down, while the game is the window in front and no key is being chosen.
+		bool Pressed(float a_key, bool& a_down)
+		{
+			const int key = static_cast<int>(a_key + 0.5f);
+			if (key <= 0 || key >= 255 || g_choosingKey || g_choosing) {
+				return false;
+			}
+			const bool down = KeyIsDown(key) && GameInFront();
+			const bool pressed = down && !a_down;
+			a_down = down;
+			return pressed;
+		}
+	}
+	bool CleanWanted()
+	{
+		const bool key = Pressed(Get().cleanKey, g_cleanDown);
+		return g_clean.exchange(false) || key;
+	}
+	int ComeWanted()
+	{
+		const bool key = Pressed(Get().comeKey, g_comeDown);
+		const int  asked = g_come.exchange(0);
+		return asked ? asked : key ? 1 : 0;
+	}
+	void SetSceneStatus(std::string a_lines)
+	{
+		const std::scoped_lock lock(g_lock);
+		g_sceneStatus = std::move(a_lines);
+	}
 	bool PageOpen() { return NowMs() - g_drawnMs.load() < 250; }
 
 	void SetStatus(std::string a_line)

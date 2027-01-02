@@ -83,6 +83,9 @@ namespace hs::Menu
 		float droolMouth = 4.0f;      // ml a minute with a shaft in the mouth
 		float droolAt = 70.0f;        // excitement from which it starts otherwise
 		float droolRate = 1.0f;       // ml a minute then, at full excitement
+		float cleanKey = 0.0f;        // a key that cleans everything away (its Windows key number; 0: none)
+		float comeKey = 0.0f;         // a key that makes the player come now
+		float testOff = 1.0f;         // the test bench is off: liquid only comes from scenes
 		float chart = 1.0f;           // the skin colour chart decides the colour (off: the liquid's own)
 	};
 
@@ -93,6 +96,9 @@ namespace hs::Menu
 	bool          RestartWanted();   // once per press of the button
 	bool          KeyPressed();      // once per press of the key chosen for the test: again on top with "Keep going", or from the start
 	bool          RereadWanted();    // read his body again, once per press
+	bool          CleanWanted();     // all liquid is to go, once per press
+	int           ComeWanted();      // 1: the player is to come now; 2: whoever he last looked at. Once per press
+	void          SetSceneStatus(std::string a_lines);  // what is going on in scenes, for the Testing page
 	bool          PageOpen();        // the page was drawn in the last quarter of a second
 	void          SetStatus(std::string a_line);
 	// From the game's thread: the liquid chosen for whoever the liquid comes from ("" = the one of the

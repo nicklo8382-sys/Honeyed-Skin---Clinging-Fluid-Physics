@@ -19,6 +19,8 @@ namespace hs::Who
 		constexpr auto kChart = "Data/SKSE/Plugins/HoneyedSkin/Chart.ini";
 		std::vector<Rule> g_rules;
 		void              ReadRulesLocked();
+		int               RuleFor(const float a_skin[3], const std::string& a_race, std::vector<int>* a_fits);
+		Seen              g_seen;
 
 		std::mutex                      g_lock;
 		std::vector<Entry>              g_all;
@@ -282,6 +284,12 @@ namespace hs::Who
 		return g_lookedName;
 	}
 
+	RE::ActorHandle LookedAt()
+	{
+		const std::scoped_lock lock(g_lock);
+		return g_looked;
+	}
+
 	void Look(RE::Actor* a_player)
 	{
 		if (!a_player) {
@@ -300,6 +308,25 @@ namespace hs::Who
 					}
 				}
 			}
+		}
+		// Whoever is selected in the console, else the player, as the skin colour chart sees her or him.
+		{
+			RE::Actor* who = a_player;
+			if (const auto picked = RE::Console::GetSelectedRef()) {
+				std::string why;
+				if (auto* actor = picked->As<RE::Actor>(); actor && !ChildCheck::IsChild(actor, why)) {
+					who = actor;
+				}
+			}
+			Seen        seen;
+			const char* name = who->GetDisplayFullName();
+			seen.name = name && *name ? name : "someone";
+			seen.has = SkinOf(who, seen.skin, seen.race, seen.raceName);
+			const std::scoped_lock lock(g_lock);
+			if (seen.has) {
+				seen.rule = RuleFor(seen.skin, seen.race, &seen.fits);
+			}
+			g_seen = seen;
 		}
 		if (const int want = g_want.exchange(0)) {
 			AddPerson(want == 1 ? a_player : g_looked.get().get());
@@ -467,6 +494,40 @@ namespace hs::Who
 		return true;
 	}
 
+	namespace
+	{
+		// The rule for skin of this colour on someone of this race (g_lock held). -1: none fits.
+		int RuleFor(const float a_skin[3], const std::string& a_race, std::vector<int>* a_fits)
+		{
+			float h, s, v;
+			Hsv(a_skin, h, s, v);
+			int   best = -1;
+			float bestOff = 1e9f;
+			for (std::size_t i = 0; i < g_rules.size(); ++i) {
+				const auto& r = g_rules[i];
+				if (!r.on || (!r.race.empty() && r.race != a_race)) {
+					continue;
+				}
+				float rh, rs, rv;
+				Hsv(r.skin, rh, rs, rv);
+				float round = std::abs(h - rh);
+				round = round > 180 ? 360 - round : round;
+				// A grey rule is for skin with next to no colour of about that brightness; any other goes by the colour wheel.
+				const bool  grey = rs < 0.12f;
+				const bool  fits = grey ? (s < 0.18f && std::abs(v - rv) < 0.3f) : (s >= 0.08f && round <= r.within);
+				const float off = (grey ? 0.0f : round / 60.0f) + std::abs(s - rs) + 0.5f * std::abs(v - rv) + (r.race.empty() ? 0.25f : 0.0f);  // (a rule for her or his own race before one for all)
+				if (fits && a_fits) {
+					a_fits->push_back(static_cast<int>(i));
+				}
+				if (fits && off < bestOff) {
+					bestOff = off;
+					best = static_cast<int>(i);
+				}
+			}
+			return best;
+		}
+	}
+
 	bool ChartColour(RE::Actor* a_actor, float a_colour[3])
 	{
 		float       skin[3];
@@ -474,34 +535,20 @@ namespace hs::Who
 		if (!SkinOf(a_actor, skin, race, name)) {
 			return false;
 		}
-		float h, s, v;
-		Hsv(skin, h, s, v);
 		const std::scoped_lock lock(g_lock);
-		const Rule*            best = nullptr;
-		float                  bestOff = 1e9f;
-		for (const auto& r : g_rules) {
-			if (!r.on || (!r.race.empty() && r.race != race)) {
-				continue;
-			}
-			float rh, rs, rv;
-			Hsv(r.skin, rh, rs, rv);
-			float round = std::abs(h - rh);
-			round = round > 180 ? 360 - round : round;
-			// A grey rule is for skin with next to no colour of about that brightness; any other goes by the colour wheel.
-			const bool  grey = rs < 0.12f;
-			const bool  fits = grey ? (s < 0.18f && std::abs(v - rv) < 0.3f) : (s >= 0.08f && round <= r.within);
-			const float off = (grey ? 0.0f : round / 60.0f) + std::abs(s - rs) + 0.5f * std::abs(v - rv) + (r.race.empty() ? 0.25f : 0.0f);  // (a rule for her or his own race before one for all)
-			if (fits && off < bestOff) {
-				bestOff = off;
-				best = &r;
-			}
-		}
-		if (!best) {
+		const int              rule = RuleFor(skin, race, nullptr);
+		if (rule < 0) {
 			return false;
 		}
 		for (int k = 0; k < 3; ++k) {
-			a_colour[k] = 255.0f * best->liquid[k];
+			a_colour[k] = 255.0f * g_rules[static_cast<std::size_t>(rule)].liquid[k];
 		}
 		return true;
+	}
+
+	Seen ChartSeen()
+	{
+		const std::scoped_lock lock(g_lock);
+		return g_seen;
 	}
 }

@@ -29,7 +29,10 @@ struct InScene
 	bool            shaft = false, mouth = false, bottom = false;
 	RE::NiPoint3    tip, base, way;            // of the shaft
 	RE::NiPoint3    lips, looks, corner[2];    // between the lips, the way the face looks, the corners of the mouth
+	RE::NiPoint3    within;                    // a place inside the mouth, behind the lips
 	RE::NiPoint3    hole, out;                 // about where the skin of the bottom's opening is, and the way out of it
+	RE::NiPoint3    ring;                      // a place inside the bottom: the middle of the bones round the opening (under the skin)
+	bool            ringFound = false;
 };
 
 InScene ShapeOf(RE::Actor* a_actor)
@@ -72,6 +75,7 @@ InScene ShapeOf(RE::Actor* a_actor)
 		s.corner[0] = left ? left->world.translate : corner - side * (1.77f * big);
 		s.corner[1] = right ? right->world.translate : corner + side * (1.77f * big);
 		s.looks = looks;
+		s.within = s.lips - looks * (3.0f * big);
 		s.mouth = true;
 	}
 	if (auto* pelvis = Other(root, "NPC Pelvis [Pelv]")) {
@@ -90,27 +94,39 @@ InScene ShapeOf(RE::Actor* a_actor)
 		auto       out = inner - pelvis->world.translate;
 		s.out = out.Length() > 0.5f ? out / out.Length() : RE::NiPoint3{ 0, 0, -1 };
 		s.hole = found ? inner + s.out * (3.8f * size) : inner;
+		s.ring = inner;
+		s.ringFound = found > 0;
 		s.bottom = true;
 	}
 	return s;
 }
 
-// His shaft goes in through that opening: it passes close by it, its tip further in, its base outside.
-bool Through(const InScene& a_g, const RE::NiPoint3& a_at, const RE::NiPoint3& a_out, float a_beside, float a_inBy)
+// His shaft is in there: it passes close by a place inside (or its tip has come close to that place).
+// Which way the opening faces does not come into it: worked out from bones, that was off often enough
+// for a shaft that was in to count as out (0.9.52).
+bool Passes(const InScene& a_g, const RE::NiPoint3& a_in, float a_beside, float a_tipNear, float* a_off = nullptr)
 {
 	const auto  d = a_g.tip - a_g.base;
 	const float l2 = d.SqrLength();
 	if (!a_g.shaft || l2 < 1.0f) {
 		return false;
 	}
-	const float t = std::clamp((a_at - a_g.base).Dot(d) / l2, 0.0f, 1.0f);
-	return (a_at - (a_g.base + d * t)).Length() < a_beside && (a_g.tip - a_at).Dot(a_out) < a_inBy && (a_g.base - a_at).Dot(a_out) > -2.0f;
+	const float t = std::clamp((a_in - a_g.base).Dot(d) / l2, 0.0f, 1.0f);
+	const float off = (a_in - (a_g.base + d * t)).Length();
+	if (a_off) {
+		*a_off = off;
+	}
+	return (off < a_beside && t < 0.97f) || (a_g.tip - a_in).Length() < a_tipNear;
 }
-bool InMouth(const InScene& a_g, const InScene& a_r) { return a_r.mouth && a_g.actor != a_r.actor && Through(a_g, a_r.lips, a_r.looks, 6.0f, 1.5f); }
-bool InBottom(const InScene& a_g, const InScene& a_r) { return a_r.bottom && a_g.actor != a_r.actor && Through(a_g, a_r.hole, a_r.out, 6.0f, -1.0f); }
+bool InMouth(const InScene& a_g, const InScene& a_r, float* a_off = nullptr) { return a_r.mouth && a_g.actor != a_r.actor && Passes(a_g, a_r.within, 5.0f, 3.5f, a_off); }
+bool InBottom(const InScene& a_g, const InScene& a_r, float* a_off = nullptr)
+{
+	return a_r.bottom && a_g.actor != a_r.actor && Passes(a_g, a_r.ring, a_r.ringFound ? 4.5f : 6.0f, a_r.ringFound ? 3.5f : 4.0f, a_off);
+}
 
 // A number for each place liquid can come from: 0 a shaft's tip, 1 a mouth, 2 a bottom, 3 and 4 the
-// corners of a mouth, 5 and 6 what spurts out of a mouth or a bottom, 7 a shaft's tip for dribbling.
+// corners of a mouth, 5 and 8 what spurts out of the two corners of a mouth, 6 what spurts out of a
+// bottom, 7 a shaft's tip for dribbling.
 std::vector<std::pair<RE::ActorHandle, int>> g_parts;
 int PartId(const RE::ActorHandle& a_who, int a_kind)
 {
@@ -219,7 +235,12 @@ void Fill(const InScene& a_r, bool a_mouth, const InScene& a_from, float a_ml, c
 	const float over = h.ml - rules.holds;
 	if (over > 0.05f && a_whole) {
 		h.ml = rules.holds;
-		const bool went = g_test.Leak(PartId(a_r.handle, a_mouth ? 5 : 6), a_fluid, a_liquid, over * (1 + rules.extra), rules.spurt, 1.5f);
+		// Out of a mouth: past the shaft at both corners. Out of a bottom: round the shaft.
+		const float all = over * (1 + rules.extra);
+		bool        went = g_test.Leak(PartId(a_r.handle, a_mouth ? 5 : 6), a_fluid, a_liquid, a_mouth ? 0.5f * all : all, rules.spurt, 1.5f);
+		if (a_mouth) {
+			went = g_test.Leak(PartId(a_r.handle, 8), a_fluid, a_liquid, 0.5f * all, rules.spurt, 1.5f) || went;
+		}
 		SKSE::log::info("scenes: {:.1f} ml more than fits in {}'s {}: it spurts out{}", over, a_r.actor->GetDisplayFullName(), a_mouth ? "mouth" : "bottom", went ? "" : " (could not be set off)");
 	}
 }
@@ -233,6 +254,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 	std::erase_if(g_givers, [&](const Giver& a_g) { return t > a_g.until; });
 	if (!g_sceneMode) {
 		g_insides.clear();
+		Menu::SetSceneStatus({});
 		return;
 	}
 	// Everyone who matters now: those in the scenes, those who have just come, those with something inside.
@@ -320,7 +342,20 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 		} else if (g_test.Shoot(PartId(g.who, 0), g.fluid, g.liquid, g.amount, g.force)) {
 			// (Not yet, in the frames in which the scene has only just begun for the liquid: asked again until it is set off.)
 			g.shot = true;
-			SKSE::log::info("scenes: {}'s shot is set off from the tip of the shaft (in nobody), {} going at once", s->actor->GetDisplayFullName(), g_test.Shooting());
+			// How near it was to being in someone, to tell why when that looks wrong.
+			std::string near_;
+			for (const auto& r : all) {
+				float off = 0;
+				if (r.actor != s->actor && r.mouth) {
+					InMouth(*s, r, &off);
+					near_ += std::format(" | {}'s mouth: the shaft passes {:.0f} cm from it, the tip is {:.0f} cm from it", r.actor->GetDisplayFullName(), off * 1.43f, (s->tip - r.within).Length() * 1.43f);
+				}
+				if (r.actor != s->actor && r.bottom) {
+					InBottom(*s, r, &off);
+					near_ += std::format(", bottom{}: {:.0f} cm and {:.0f} cm", r.ringFound ? "" : " (no bones round it: a guess)", off * 1.43f, (s->tip - r.ring).Length() * 1.43f);
+				}
+			}
+			SKSE::log::info("scenes: {}'s shot is set off from the tip of the shaft (in nobody), {} going at once{}", s->actor->GetDisplayFullName(), g_test.Shooting(), near_);
 		}
 	}
 
@@ -339,10 +374,24 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 				h.by = g.handle;
 			}
 		}
-		const auto& at = h.mouth ? r->lips : r->hole;
-		const auto& way = h.mouth ? r->looks : r->out;
-		const int   id = h.mouth ? place(h.who, 1, at + way * (0.10f * kMetre), way, 0.16f, 0.10f) : place(h.who, 2, at + way * (0.05f * kMetre), way, 0.12f, 0.05f);
-		place(h.who, h.mouth ? 5 : 6, at + way * (h.mouth ? 0.10f : 0.05f) * kMetre, way, h.mouth ? 0.16f : 0.12f, h.mouth ? 0.10f : 0.05f);
+		// Where it comes out, looked for on the skin from just in front of it. (From further out, with him
+		// still there, the skin found was his: it came out on his far side, 0.9.52.)
+		const auto unit = [](RE::NiPoint3 a_v) {
+			const float l = a_v.Length();
+			return l > 1e-4f ? a_v / l : RE::NiPoint3{ 0, 0, -1 };
+		};
+		const RE::NiPoint3 down{ 0, 0, -1 };
+		int                id = 0;
+		if (h.mouth) {
+			id = place(h.who, 1, r->lips + r->looks * (0.02f * kMetre), unit(r->looks + down * 0.5f), 0.05f, 0.02f);
+			const auto across = unit(r->corner[1] - r->corner[0]);
+			for (int k = 0; k < 2; ++k) {  // what spurts out: sideways past the shaft, at each corner
+				place(h.who, k ? 8 : 5, r->corner[k] + r->looks * (0.01f * kMetre), unit(across * (k ? 0.8f : -0.8f) + r->looks * 0.5f + down * 0.2f), 0.04f, 0.01f);
+			}
+		} else {
+			id = place(h.who, 2, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.6f), 0.04f, 0.01f);
+			place(h.who, 6, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.5f), 0.04f, 0.01f);
+		}
 		if (was && !h.plugged) {
 			h.freed = t;
 			// They part: a string from the lips to the tip that has just left them.
@@ -411,7 +460,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			p.drool = (std::min)(1.0f, p.drool + rate / 60.0f * dt);
 			if (p.drool >= 0.12f && t - p.drooled > std::chrono::milliseconds(1500)) {
 				const int   corner = static_cast<int>(s.actor->GetFormID() & 1);  // one corner, always the same one
-				const int   id = place(s.handle, 3 + corner, s.corner[corner] + s.looks * (0.06f * kMetre), s.looks, 0.14f, 0.06f);
+				const int   id = place(s.handle, 3 + corner, s.corner[corner] + s.looks * (0.01f * kMetre), s.looks, 0.04f, 0.01f);
 				Fluid       fluid = droolFluid;
 				fluid.jerk = a_set.sceneJerk;
 				if (g_test.Leak(id, fluid, droolLiquid, p.drool, 0.02f, 0.8f)) {
@@ -420,9 +469,34 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 				p.drooled = t;
 			} else if (t - p.drooled < std::chrono::seconds(4)) {
 				const int corner = static_cast<int>(s.actor->GetFormID() & 1);  // (its place, while what came last still hangs there)
-				place(s.handle, 3 + corner, s.corner[corner] + s.looks * (0.06f * kMetre), s.looks, 0.14f, 0.06f);
+				place(s.handle, 3 + corner, s.corner[corner] + s.looks * (0.01f * kMetre), s.looks, 0.04f, 0.01f);
 			}
 		}
+	}
+	// For the Testing page: who is there, how excited, whose shaft is where, what is inside whom.
+	static Clock::time_point told{};
+	if (t - told > std::chrono::milliseconds(400)) {
+		told = t;
+		std::string lines;
+		for (const auto& s : all) {
+			const float excited = running ? Scenes::Excitement(s.actor->GetFormID()) : -1.0f;
+			lines += std::format("{}: {}{}", s.actor->GetDisplayFullName(), excited >= 0 ? std::format("excitement {:.0f}", excited) : std::string("excitement not known"),
+				s.shaft ? "" : ", no shaft bones");
+			bool        mouth = false;
+			if (const auto* r = into(s, mouth)) {
+				lines += std::format(", shaft in {}'s {}", r->actor->GetDisplayFullName(), mouth ? "mouth" : "bottom");
+			}
+			if (s.bottom && !s.ringFound) {
+				lines += ", no bones round the bottom (its place is a guess)";
+			}
+			lines += "\n";
+		}
+		for (const auto& h : g_insides) {
+			if (const auto actor = h.who.get()) {
+				lines += std::format("In {}'s {}: {:.1f} ml{}\n", actor->GetDisplayFullName(), h.mouth ? "mouth" : "bottom", h.ml, h.plugged ? " (a shaft is in there)" : "");
+			}
+		}
+		Menu::SetSceneStatus(lines);
 	}
 	static bool said = false;
 	if (a_set.drool >= 0.5f && !hasDrool && !std::exchange(said, true)) {

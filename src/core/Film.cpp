@@ -932,6 +932,10 @@ namespace hs
 				// Between two skins it stays a thread: an end takes no more once it is as thick as the rest.
 				const std::size_t last_ = e ? t.Segments() - 1 : 0;
 				const bool        fat = bridge && t.Radius(last_) > (std::max)(5e-4f, 1.15f * std::sqrt(t.TotalVolume() / (3.14159f * (std::max)(1e-4f, t.TotalLength()))));
+				// (Gather leaves the spots it looked at in "some". Not called, that list was still the one of an
+				// earlier call: of another body, after the people had changed, with numbers past the end of
+				// this one's. That crashed 0.9.52 in a scene.)
+				some.clear();
 				const float got = room > 0 && !fat ? Gather(nearest, 0.012f, low, 1 - std::exp(-dt * room * (bridge ? 0.5f : 1.5f)), 1.5e-6f * dt * room) : 0.0f;
 				if (got > 0) {
 					t.hue = Hue::Mixed(t.hue, t.TotalVolume(), gathered, got);

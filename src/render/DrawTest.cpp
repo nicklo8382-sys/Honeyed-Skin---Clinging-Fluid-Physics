@@ -1,3 +1,4 @@
+#include <format>
 #include <unordered_set>
 #include "pch.h"
 
@@ -503,7 +504,8 @@ namespace hs::DrawTest
 		// one who stands at the edge does not come and go (each change has everybody's skin read again).
 		void FindPeople(RE::Actor* a_player, bool a_wanted, bool a_again, int a_most, float a_reach, bool a_keepWet)
 		{
-			a_wanted = a_wanted || !g_sceneActors.empty();
+			// (After a scene as well: those who were in it keep what is on them, like anyone with liquid on them.)
+			a_wanted = a_wanted || !g_sceneActors.empty() || g_sceneMode;
 			if (!a_wanted) {
 				if (!g_people.empty()) {
 					SKSE::log::info("people: none (switched off)");
@@ -2235,14 +2237,21 @@ namespace hs::DrawTest
 			if (Menu::RestartWanted()) {
 				g_test.Restart();
 				fresh = true;
-				g_sceneMode = Scenes::Running();  // the test bench is in use again
+				g_sceneMode = Scenes::Running() || a_set.testOff >= 0.5f;  // the test bench is in use again
+			}
+			if (Menu::CleanWanted()) {
+				g_test.Restart();
+				g_insides.clear();
+				fresh = true;
+				SKSE::log::info("all liquid is cleaned away (the button on the Testing page)");
 			}
 			if (std::exchange(g_sceneClean, false)) {
 				g_test.Restart();
+				g_insides.clear();
 				fresh = true;
 				SKSE::log::info("scenes: the last scene has ended, and its liquid is cleaned away (as chosen)");
 			}
-			if (Menu::KeyPressed()) {
+			if (Menu::KeyPressed() && a_set.testOff < 0.5f) {
 				g_sceneMode = Scenes::Running();
 				if (a_set.test.keepGoing && UsesBody(a_set.test.kind)) {
 					g_test.More();
@@ -3058,15 +3067,17 @@ namespace hs::DrawTest
 		{
 			auto s = Menu::Get();
 			g_sceneActors.clear();
-			if (!g_foundScenes || !s.scenes || !s.show) {
+			// With the test bench switched off, liquid only ever comes from scenes (and the Testing page's buttons).
+			const bool scenes = g_foundScenes && s.scenes;
+			if (!s.show || (!scenes && s.testOff < 0.5f)) {
 				if (std::exchange(g_sceneMode, false)) {
 					Menu::SetGiverLiquid({}, false);
 				}
 				return s;
 			}
-			const bool running = Scenes::Running();
-			if (running && !std::exchange(g_sceneMode, true)) {
-				SKSE::log::info("scenes: a scene is going on: liquid comes from those in it from now on (until the test bench is used again)");
+			const bool running = scenes && Scenes::Running();
+			if ((running || s.testOff >= 0.5f) && !std::exchange(g_sceneMode, true)) {
+				SKSE::log::info(s.testOff >= 0.5f ? "the test bench is switched off: liquid only comes from scenes" : "scenes: a scene is going on: liquid comes from those in it from now on (until the test bench is used again)");
 			}
 			Who::Creatures(g_foundCreatures && s.creatures);
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -3081,6 +3092,9 @@ namespace hs::DrawTest
 					continue;
 				}
 				g_sceneActors.push_back(actor.get());
+			}
+			if (const int want = Menu::ComeWanted()) {  // the Testing page's buttons: as if she or he had come in a scene
+				Scenes::Pretend(want == 1 && player ? player->GetHandle() : Who::LookedAt());
 			}
 			RE::ActorHandle came;
 			while (Scenes::TakeClimax(came)) {

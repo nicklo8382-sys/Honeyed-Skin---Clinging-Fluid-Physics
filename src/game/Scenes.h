@@ -15,4 +15,5 @@ namespace hs::Scenes
 	// OStim now and then; below 0: not known (yet).
 	void  AskExcitement(RE::Actor* a_actor);
 	float Excitement(RE::FormID a_actor);
+	void  Pretend(const RE::ActorHandle& a_who);  // as if she or he had just come (for testing)
 }

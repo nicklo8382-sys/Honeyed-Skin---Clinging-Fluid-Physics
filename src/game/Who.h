@@ -38,6 +38,16 @@ namespace hs::Who
 	bool SkinOf(RE::Actor* a_actor, float a_skin[3], std::string& a_race, std::string& a_raceName);
 	// The colour the chart gives her or him (0..255). False: no rule fits.
 	bool ChartColour(RE::Actor* a_actor, float a_colour[3]);
+	// For the chart's page: whoever is selected in the console, else the player, as the chart sees her or him.
+	struct Seen
+	{
+		std::string name, race, raceName;
+		bool        has = false;      // a skin colour is set
+		float       skin[3]{};
+		int         rule = -1;        // the rule that applies, or -1
+		std::vector<int> fits;        // every rule that fits
+	};
+	Seen ChartSeen();
 
 	void               Read();              // at start, and when the file has been changed by hand
 	std::vector<Entry> All();               // a copy, from any thread, in the order they are shown
@@ -52,4 +62,5 @@ namespace hs::Who
 	void        Creatures(bool a_too);  // creatures' races are listed as well (with that part switched on)
 	void        WantPerson(int a_which);
 	std::string LastLookedAt();        // her or his name, or empty
+	RE::ActorHandle LookedAt();
 }
