@@ -28,21 +28,20 @@ jobs:
         run: |
           set -e
           xmake f -y -p windows -a x64 -m releasedbg
-          xmake build -y HoneyedSkin
+          xmake build -y Viscous
 
       - name: Collect
         shell: bash
         run: |
           set -e
           mkdir -p out/SKSE/Plugins
-          find build -name HoneyedSkin.dll -exec cp {} out/SKSE/Plugins/ \;
-          find build -name HoneyedSkin.pdb -exec cp {} out/SKSE/Plugins/ \;
-          mkdir -p out/SKSE/Plugins/HoneyedSkin && cp LICENSE THIRD_PARTY.md out/SKSE/Plugins/HoneyedSkin/
-          test -f out/SKSE/Plugins/HoneyedSkin.dll
+          find build -name Viscous.dll -exec cp {} out/SKSE/Plugins/ \;
+          find build -name Viscous.pdb -exec cp {} out/SKSE/Plugins/ \;
+          mkdir -p out/SKSE/Plugins/Viscous && cp LICENSE THIRD_PARTY.md out/SKSE/Plugins/Viscous/
+          test -f out/SKSE/Plugins/Viscous.dll
           if [ -d data ]; then cp -r data/. out/; fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HoneyedSkin
+          name: Viscous
           path: out
-
