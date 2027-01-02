@@ -107,7 +107,9 @@ namespace hs
 			float reach = 0;  // m the skin is looked for back from there (0: as for his own)
 			float back = 0;   // m back from there the place is taken to be if no skin is found
 			bool  fixed = false;  // the place is exactly there: nothing is looked for (a bone that lies on the skin)
-			bool  opening = false;  // an opening in the skin near there is looked for (as "Runs out of his bottom" finds his own), and that is the place
+			int   opening = 0;    // 1: an opening in the skin near there is looked for (as "Runs out of his bottom" finds his own), and that is the place. 2: a mouth: the edge of the lips all round
+			float around = -1;    // a mouth: where on the lips, 0 the middle of the upper lip, 0.25 and 0.75 the corners, 0.5 the middle of the lower. Below 0: the middle of the opening
+			Vec3  up{ 0, 0, 1 };  // a mouth: the way the top of the head points
 		};
 		std::vector<Giver>  givers;
 		bool                hasTip = false;
@@ -275,6 +277,8 @@ namespace hs
 	private:
 		struct Jet
 		{
+			bool             fresh = true;    // not placed yet
+			bool             loose = false;   // what comes from it does not stay hanging on it afterwards (an opening, a lip)
 			std::vector<int> rim;             // for a place that is an opening: the triangles of skin round it
 			const Body*      rimOf = nullptr; // and the body they are of
 			float delay = 0;
@@ -316,7 +320,7 @@ namespace hs
 		float            seepSkin = 0;  // m3 that has come out and goes on to the skin around the opening
 		void             Seep(const TestSettings& a_set, const TestPlace& a_place, float a_dt);
 		void FindOpening(const Vec3& a_guess);
-		std::vector<int> OpeningNear(const Vec3& a_guess);  // the same for anyone: the skin round the opening nearest to there
+		std::vector<int> OpeningNear(const Vec3& a_guess, bool a_mouth);  // the same for anyone: the skin round the opening nearest to there
 		TestPlace        placeBefore;  // of the last update
 		Vec3             points[2];  // where the points were last time, to know how fast they move
 		Vec3             handBefore, handSpeed, handStart;

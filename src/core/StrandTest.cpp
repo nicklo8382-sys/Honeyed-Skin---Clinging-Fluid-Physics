@@ -1158,22 +1158,38 @@ namespace hs
 		some(seepRim);
 	}
 
-	std::vector<int> StrandTest::OpeningNear(const Vec3& a_guess)
+	std::vector<int> StrandTest::OpeningNear(const Vec3& a_guess, bool a_mouth)
 	{
 		std::vector<int> rim;
 		if (!figure.body) {
 			return rim;
 		}
 		const Body& b = *figure.body;
-		// A rim of its own (a mesh for it) within reach; else the open edge of the skin nearest to the guess.
-		for (int pass = 0; pass < 2 && rim.empty(); ++pass) {
+		const auto  part = [&](std::size_t t) {
+			const auto& p = b.tris[t].p;
+			return (std::max)({ b.points[p[0]].inner, b.points[p[1]].inner, b.points[p[2]].inner });
+		};
+		const auto edge = [&](std::size_t t) {
+			const auto& p = b.tris[t].p;
+			return b.points[p[0]].edge || b.points[p[1]].edge || b.points[p[2]].edge;
+		};
+		if (a_mouth) {
+			// The lips: the open edge of the skin itself (not of what lies inside the mouth) round there.
+			for (std::size_t t = 0; t < b.tris.size(); ++t) {
+				if (edge(t) && part(t) == 0 && Length(bodies.Placed(static_cast<int>(t)).a - a_guess) < 0.055f) {
+					rim.push_back(static_cast<int>(t));
+				}
+			}
+		}
+		// A bottom: a rim of its own (a mesh for it) within reach; else the open edge of the skin nearest
+		// to the guess, and all of that edge round the opening (only the part of it nearest to the guess,
+		// the place came out above the opening: the guess comes from bones that lie above it).
+		for (int pass = 0; pass < 2 && rim.empty() && !a_mouth; ++pass) {
 			std::vector<std::pair<int, Vec3>> some;
 			float                             best = 0.14f;
 			Vec3                              nearest;
 			for (std::size_t t = 0; t < b.tris.size(); ++t) {
-				const auto& p = b.tris[t].p;
-				const bool  counts = pass == 0 ? (std::max)({ b.points[p[0]].inner, b.points[p[1]].inner, b.points[p[2]].inner }) == 1 : (b.points[p[0]].edge || b.points[p[1]].edge || b.points[p[2]].edge);
-				if (!counts) {
+				if (!(pass == 0 ? part(t) == 1 : edge(t))) {
 					continue;
 				}
 				const Vec3 at = bodies.Placed(static_cast<int>(t)).a;
@@ -1186,12 +1202,12 @@ namespace hs
 				}
 			}
 			for (const auto& [t, at] : some) {
-				if (Length(at - nearest) < (pass == 0 ? 0.06f : 0.03f)) {
+				if (Length(at - nearest) < 0.07f) {
 					rim.push_back(t);
 				}
 			}
 		}
-		if (rim.size() > 96) {  // a few are enough for a middle
+		if (rim.size() > 96) {  // a few are enough
 			std::vector<int> fewer;
 			for (std::size_t i = 0; i < 96; ++i) {
 				fewer.push_back(rim[i * rim.size() / 96]);
@@ -1235,6 +1251,15 @@ namespace hs
 						j.on = false;  // that one is gone: no more comes
 						j.rest = 0;
 						j.spurt = 1 << 20;
+						// And what hung on it lets go: it stayed where the place had last been, with its
+						// other end on someone who walked away.
+						for (auto& t : pieces) {
+							if (t.source == static_cast<int>(i) && t.held[0]) {
+								t.held[0] = false;
+								t.feeding = false;
+								t.source = -1;
+							}
+						}
 						continue;
 					}
 					tip = whose->tip;
@@ -1245,9 +1270,10 @@ namespace hs
 						j.pos = tip;
 						goto placed;
 					}
+					j.loose = whose->opening != 0 || whose->fixed || whose->reach > 0;
 					if (whose->opening && figure.body) {
 						if (j.rimOf != figure.body) {
-							j.rim = OpeningNear(tip);
+							j.rim = OpeningNear(tip, whose->opening == 2);
 							j.rimOf = figure.body;
 						}
 						if (!j.rim.empty()) {
@@ -1255,9 +1281,35 @@ namespace hs
 							for (const int t : j.rim) {
 								rim += bodies.Placed(t).a;
 							}
+							rim = rim * (1.0f / static_cast<float>(j.rim.size()));
+							if (whose->opening == 2 && whose->around >= 0) {
+								// The place on the lips' edge that lies that far round from the middle of the upper lip:
+								// so far to one side, and on the upper or the lower lip. (By how far to the side and
+								// which lip, not by the angle from the middle: a shut mouth is a line, not a ring.)
+								const Vec3  up = Unit(whose->up, { 0, 0, 1 }), side = Unit(Cross(up, look), { 1, 0, 0 });
+								const float turn = 2 * kPi * whose->around;
+								const bool  lower = std::cos(turn) < 0;
+								float       wide = 0.005f;
+								for (const int t : j.rim) {
+									wide = (std::max)(wide, std::abs(Dot(bodies.Placed(t).a - rim, side)));
+								}
+								const float want = std::sin(turn) * wide;
+								float       best = 1e9f;
+								Vec3        at = rim;
+								for (const int t : j.rim) {
+									const Vec3  p = bodies.Placed(t).a, d = p - rim;
+									// (Nearest to that far to the side; of those, the lowest or the highest.)
+									const float off = (std::max)(0.0f, std::abs(Dot(d, side) - want) - 0.15f * wide) * 10 + (lower ? Dot(d, up) : -Dot(d, up));
+									if (off < best) {
+										best = off;
+										at = p;
+									}
+								}
+								rim = at;
+							}
 							j.dir = look;
 							j.out = 0;
-							j.pos = rim * (1.0f / static_cast<float>(j.rim.size())) + look * 0.004f;
+							j.pos = rim + look * 0.004f;
 							goto placed;
 						}
 					}
@@ -1307,7 +1359,14 @@ namespace hs
 					j.out = -place.tipBack;  // no skin found: where the bones put it, not out in the air where the looking started
 				}
 				j.pos = tip + look * (j.out + place.tipForward);
-			placed:;
+			placed:
+				if (std::exchange(j.fresh, false)) {
+					// (Placed for the first time: it has not come from anywhere. What it gave in that first
+					// moment was drawn out from where nothing is to where it is: a line across the room for
+					// one frame, 0.9.52 to 0.9.58.)
+					j.posBefore = j.pos;
+					j.dirBefore = j.dir;
+				}
 			} else {
 				if (set.kind == TestKind::kBurst || set.kind == TestKind::kPour) {
 					// Where the sliders put it, in front of him as he stands now: worked out once at the
@@ -1343,7 +1402,7 @@ namespace hs
 						t.feeding = false;
 						// The end of a spurt stays on the tip and dribbles. A jet from thin air just ends.
 						// (Nor does what spurts out of a mouth or a bottom stay on it: it left a thread stretched after it.)
-						t.held[0] = set.kind == TestKind::kShaft && !(j.ownSpurts > 0 && j.speed >= 0.7f);
+						t.held[0] = set.kind == TestKind::kShaft && !(j.ownSpurts > 0 && j.speed >= 0.7f) && !j.loose;
 					}
 					// A slow stream swells at the tip. Fed for ever it would only grow: once it is as heavy as
 					// a drop of this liquid gets, it falls and the next one starts.
