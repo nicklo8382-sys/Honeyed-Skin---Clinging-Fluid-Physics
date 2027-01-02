@@ -88,10 +88,13 @@ struct InScene
 	int             links = 0;
 	RE::NiPoint3    lips, looks, corner[2];    // between the lips, the way the face looks, the corners of the mouth
 	RE::NiPoint3    within;                    // a place inside the mouth, behind the lips
+	RE::NiPoint3    up;                        // the way the top of the head points
+	bool            lipBones = false;          // the lips' own bones were found: those places lie on the skin as they are
 	RE::NiPoint3    hole, out;                 // about where the skin of the bottom's opening is, and the way out of it
 	RE::NiPoint3    ring;                      // a place inside the bottom: the middle of the bones round the opening (under the skin)
 	bool            ringFound = false;
 	bool            analGives = false, analTakes = false, mouthGives = false, mouthTakes = false;  // as OStim says
+	std::string     says;                      // that, in words, for the log and the Testing page
 };
 
 InScene ShapeOf(RE::Actor* a_actor)
@@ -108,6 +111,18 @@ InScene ShapeOf(RE::Actor* a_actor)
 	s.analTakes = doing.analTakes && a_actor->IsInFaction(doing.analTakes);
 	s.mouthGives = doing.mouthGives && a_actor->IsInFaction(doing.mouthGives);
 	s.mouthTakes = doing.mouthTakes && a_actor->IsInFaction(doing.mouthTakes);
+	const bool marks = s.analGives || s.analTakes || s.mouthGives || s.mouthTakes;
+	// And what its list of the step's actions says (its marks were not there when they should have been, 0.9.56).
+	// A step that is "vaginal" with a man in that place is his bottom.
+	const auto role = Scenes::RoleOf(a_actor->GetFormID());
+	const auto* base = a_actor->GetActorBase();
+	const bool  woman = base && base->IsFemale();
+	s.analGives = s.analGives || role.gives;
+	s.analTakes = s.analTakes || role.takesAnal || (role.takesFront && !woman);
+	s.mouthGives = s.mouthGives || role.mouth;
+	s.mouthTakes = s.mouthTakes || role.sucked;
+	s.says = std::format("{}{}{}{}{}{}", s.analGives ? "his shaft is in someone, " : "", s.analTakes ? "takes it in the bottom, " : "", s.mouthGives ? "mouth on a shaft, " : "", s.mouthTakes ? "shaft in a mouth, " : "",
+		marks ? "(marks) " : "", role.found ? "step " + role.step : std::string("in no scene"));
 	for (std::size_t i = 0; i + 1 < std::size(kTips); ++i) {
 		auto* tip = Other(root, kTips[i]);
 		auto* before = Other(root, kTips[i + 1]);
@@ -146,6 +161,8 @@ InScene ShapeOf(RE::Actor* a_actor)
 		s.corner[0] = left ? left->world.translate : corner - side * (1.77f * big);
 		s.corner[1] = right ? right->world.translate : corner + side * (1.77f * big);
 		s.looks = looks;
+		s.up = up;
+		s.lipBones = middle && left && right;
 		s.within = s.lips - looks * (3.0f * big);
 		s.mouth = true;
 	}
@@ -218,13 +235,14 @@ bool InBottom(const InScene& a_g, const InScene& a_r, float* a_off = nullptr)
 	if (!a_r.bottom || a_g.actor == a_r.actor || !a_g.shaft) {
 		return false;
 	}
-	const bool bones = Passes(a_g, a_r.ring, a_r.ringFound ? 4.5f : 6.0f, a_r.ringFound ? 3.5f : 4.0f, a_off);
+	// (The bones round the opening lie a good way above it: a shaft that is in passes 7 to 9 cm from their middle.)
+	const bool bones = Passes(a_g, a_r.ring, 7.5f, 4.0f, a_off);
 	return bones || (a_g.analGives && a_r.analTakes);
 }
 
 // A number for each place liquid can come from: 0 a shaft's tip, 1 a mouth, 2 a bottom, 3 and 4 the
-// corners of a mouth, 5 and 8 what spurts out of the two corners of a mouth, 6 what spurts out of a
-// bottom, 7 a shaft's tip for dribbling.
+// corners of a mouth, 5 and 8 what spurts out of the two corners of a mouth, 9 what spurts out over
+// the lower lip, 6 what spurts out of a bottom, 7 a shaft's tip for dribbling.
 std::vector<std::pair<RE::ActorHandle, int>> g_parts;
 int PartId(const RE::ActorHandle& a_who, int a_kind)
 {
@@ -270,6 +288,7 @@ struct Inside
 	std::uint32_t     liquid = 0;
 	bool              plugged = false;
 	RE::ActorHandle   by;                 // whose shaft was last in there
+	int               turn = 0;           // which place along the lower lip the next lot comes from
 	Clock::time_point freed{}, sent{}, filled{};
 };
 std::vector<Inside> g_insides;
@@ -335,9 +354,10 @@ void Fill(const InScene& a_r, bool a_mouth, const InScene& a_from, float a_ml, c
 		h.ml = rules.holds;
 		// Out of a mouth: past the shaft at both corners. Out of a bottom: round the shaft.
 		const float all = over * (1 + rules.extra);
-		bool        went = g_test.Leak(PartId(a_r.handle, a_mouth ? 5 : 6), a_fluid, a_liquid, a_mouth ? 0.5f * all : all, rules.spurt, 1.5f);
+		bool        went = g_test.Leak(PartId(a_r.handle, a_mouth ? 5 : 6), a_fluid, a_liquid, a_mouth ? 0.3f * all : all, rules.spurt, 1.5f);
 		if (a_mouth) {
-			went = g_test.Leak(PartId(a_r.handle, 8), a_fluid, a_liquid, 0.5f * all, rules.spurt, 1.5f) || went;
+			went = g_test.Leak(PartId(a_r.handle, 8), a_fluid, a_liquid, 0.3f * all, rules.spurt, 1.5f) || went;
+			went = g_test.Leak(PartId(a_r.handle, 9), a_fluid, a_liquid, 0.4f * all, 0.6f * rules.spurt, 1.5f) || went;
 		}
 		SKSE::log::info("scenes: {:.1f} ml more than fits in {}'s {}: it spurts out{}", over, a_r.actor->GetDisplayFullName(), a_mouth ? "mouth" : "bottom", went ? "" : " (could not be set off)");
 	}
@@ -397,13 +417,14 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 		}
 		return nullptr;
 	};
-	const auto place = [&](const RE::ActorHandle& a_h, int a_kind, const RE::NiPoint3& a_at, const RE::NiPoint3& a_way, float a_reach, float a_back) {
+	const auto place = [&](const RE::ActorHandle& a_h, int a_kind, const RE::NiPoint3& a_at, const RE::NiPoint3& a_way, float a_reach, float a_back, bool a_fixed = false) {
 		TestPlace::Giver g;
 		g.id = PartId(a_h, a_kind);
 		g.tip = FromWorld(a_at);
 		g.direction = { a_way.x, a_way.y, a_way.z };
 		g.reach = a_reach;
 		g.back = a_back;
+		g.fixed = a_fixed;
 		a_now.place.givers.push_back(g);
 		return g.id;
 	};
@@ -435,14 +456,17 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			const float ml = LoadOf(a_set.test) * g.amount;
 			Fill(*r, mouth, *s, ml, g.fluid, g.liquid, a_set, true);
 			g.shot = true;
-			SKSE::log::info("scenes: {}'s load goes into {}'s {}: {:.1f} ml, {:.1f} ml in there now", s->actor->GetDisplayFullName(), r->actor->GetDisplayFullName(), mouth ? "mouth" : "bottom", ml,
-				InsideOf(*r, mouth).ml);
+			SKSE::log::info("scenes: {}'s load goes into {}'s {}: {:.1f} ml, {:.1f} ml in there now | {} | {}", s->actor->GetDisplayFullName(), r->actor->GetDisplayFullName(), mouth ? "mouth" : "bottom", ml,
+				InsideOf(*r, mouth).ml, s->says, r->says);
 		} else if (g_test.Shoot(PartId(g.who, 0), g.fluid, g.liquid, g.amount, g.force)) {
 			// (Not yet, in the frames in which the scene has only just begun for the liquid: asked again until it is set off.)
 			g.shot = true;
 			// How near it was to being in someone, to tell why when that looks wrong.
-			std::string near_;
+			std::string near_ = " | " + s->says;
 			for (const auto& r : all) {
+				if (r.actor != s->actor) {
+					near_ += std::format(" | {}: {}", r.actor->GetDisplayFullName(), r.says);
+				}
 				float off = 0;
 				if (r.actor != s->actor && r.mouth) {
 					InMouth(*s, r, &off);
@@ -481,11 +505,20 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 		const RE::NiPoint3 down{ 0, 0, -1 };
 		int                id = 0;
 		if (h.mouth) {
-			id = place(h.who, 1, r->lips + r->looks * (0.02f * kMetre), unit(r->looks + down * 0.5f), 0.05f, 0.02f);
+			// With the lips' own bones the places lie on the skin as they are, and stay still on it (looked
+			// for, they shook, and what spurted out started inside the cheek). What runs out comes over the
+			// whole lower lip: its middle and half way to each corner, in turn. What spurts out: sideways
+			// past the shaft at each corner, a little below and outside the bone, and over the lower lip.
 			const auto across = unit(r->corner[1] - r->corner[0]);
-			for (int k = 0; k < 2; ++k) {  // what spurts out: sideways past the shaft, at each corner
-				place(h.who, k ? 8 : 5, r->corner[k] + r->looks * (0.01f * kMetre), unit(across * (k ? 0.8f : -0.8f) + r->looks * 0.5f + down * 0.2f), 0.04f, 0.01f);
+			const auto skin = r->looks * (0.004f * kMetre);
+			const int  turn = h.turn % 3;
+			const auto lower = turn == 0 ? r->lips : r->lips + (r->corner[turn - 1] - r->lips) * 0.55f - r->up * (0.004f * kMetre);
+			id = place(h.who, 1, lower + (r->lipBones ? skin : r->looks * (0.02f * kMetre)), unit(r->looks + down * 0.5f), 0.05f, 0.02f, r->lipBones);
+			for (int k = 0; k < 2; ++k) {
+				const auto corner = r->corner[k] + across * ((k ? 0.004f : -0.004f) * kMetre) - r->up * (0.006f * kMetre);
+				place(h.who, k ? 8 : 5, corner + (r->lipBones ? skin : r->looks * (0.01f * kMetre)), unit(across * (k ? 0.8f : -0.8f) + r->looks * 0.5f + down * 0.2f), 0.04f, 0.01f, r->lipBones);
 			}
+			place(h.who, 9, r->lips + (r->lipBones ? skin : r->looks * (0.02f * kMetre)), unit(r->looks + down * 0.7f), 0.05f, 0.02f, r->lipBones);
 		} else {
 			id = place(h.who, 2, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.6f), 0.04f, 0.01f);
 			place(h.who, 6, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.5f), 0.04f, 0.01f);
@@ -507,6 +540,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			if (g_test.Leak(id, h.fluid, h.liquid, h.carry, 0.05f, 0.8f)) {
 				h.carry = 0;
 				h.sent = t;
+				++h.turn;  // (the next lot from the next place along the lip)
 			}
 		}
 	}
@@ -515,7 +549,12 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 	// Before the climax it dribbles; and drool.
 	Fluid         droolFluid;
 	std::uint32_t droolLiquid = 0;
-	const bool    hasDrool = a_set.drool >= 0.5f && Menu::LiquidByName("Drool", droolFluid, droolLiquid);
+	// Drool behaves as the liquid chosen for it, and looks as its own page says.
+	const bool    hasDrool = a_set.drool >= 0.5f && Menu::LiquidByName(a_set.droolLiquid, droolFluid, droolLiquid);
+	std::copy(std::begin(a_set.droolColour), std::end(a_set.droolColour), std::begin(droolFluid.colour));
+	droolFluid.opacity = std::clamp(a_set.droolOpacity, 0.05f, 1.0f);
+	droolFluid.strength = 0.05f;  // (it thins another liquid's colour, and gives it next to none of its own)
+	droolLiquid = droolLiquid * 31u + 977u;  // (not the same liquid as the one it behaves as)
 	for (const auto& s : all) {
 		auto& p = ComerOf(s.handle);
 		if (running && t - p.asked > std::chrono::milliseconds(1000)) {
@@ -558,7 +597,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			p.drool = (std::min)(1.0f, p.drool + rate / 60.0f * dt);
 			if (p.drool >= 0.12f && t - p.drooled > std::chrono::milliseconds(1500)) {
 				const int   corner = static_cast<int>(s.actor->GetFormID() & 1);  // one corner, always the same one
-				const int   id = place(s.handle, 3 + corner, s.corner[corner] + s.looks * (0.01f * kMetre), s.looks, 0.04f, 0.01f);
+				const int   id = place(s.handle, 3 + corner, s.corner[corner] + s.looks * ((s.lipBones ? 0.004f : 0.01f) * kMetre), s.looks, 0.04f, 0.01f, s.lipBones);
 				Fluid       fluid = droolFluid;
 				fluid.jerk = a_set.sceneJerk;
 				if (g_test.Leak(id, fluid, droolLiquid, p.drool, 0.02f, 0.8f)) {
@@ -567,7 +606,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 				p.drooled = t;
 			} else if (t - p.drooled < std::chrono::seconds(4)) {
 				const int corner = static_cast<int>(s.actor->GetFormID() & 1);  // (its place, while what came last still hangs there)
-				place(s.handle, 3 + corner, s.corner[corner] + s.looks * (0.01f * kMetre), s.looks, 0.04f, 0.01f);
+				place(s.handle, 3 + corner, s.corner[corner] + s.looks * ((s.lipBones ? 0.004f : 0.01f) * kMetre), s.looks, 0.04f, 0.01f, s.lipBones);
 			}
 		}
 	}
@@ -580,9 +619,7 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			const float excited = running ? Scenes::Excitement(s.actor->GetFormID()) : -1.0f;
 			lines += std::format("{}: {}{}", s.actor->GetDisplayFullName(), excited >= 0 ? std::format("excitement {:.0f}", excited) : std::string("excitement not known"),
 				s.shaft ? "" : ", no shaft bones");
-			if (s.analGives || s.analTakes || s.mouthGives || s.mouthTakes) {
-				lines += std::format(" (OStim: {}{}{}{})", s.analGives ? "gives anal " : "", s.analTakes ? "takes anal " : "", s.mouthGives ? "gives a blowjob " : "", s.mouthTakes ? "gets a blowjob" : "");
-			}
+			lines += " (OStim: " + s.says + ")";
 			bool        mouth = false;
 			if (const auto* r = into(s, mouth)) {
 				lines += std::format(", shaft in {}'s {}", r->actor->GetDisplayFullName(), mouth ? "mouth" : "bottom");
@@ -601,6 +638,6 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 	}
 	static bool said = false;
 	if (a_set.drool >= 0.5f && !hasDrool && !std::exchange(said, true)) {
-		SKSE::log::info("scenes: there is no Liquids/Drool.ini, so nothing drools");
+		SKSE::log::info("scenes: the liquid chosen for drool has no file, so nothing drools");
 	}
 }

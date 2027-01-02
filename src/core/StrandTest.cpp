@@ -1196,6 +1196,12 @@ namespace hs
 					}
 					tip = whose->tip;
 					look = whose->direction;
+					if (whose->fixed) {
+						j.dir = look;
+						j.out = 0;
+						j.pos = tip;
+						goto placed;
+					}
 					if (whose->reach > 0) {  // a place of its own kind (a mouth, an opening): its own way of being looked for
 						j.dir = look;
 						if (const float d = bodies.March(tip + look * 0.03f, look * -1.0f, whose->reach); d >= 0) {

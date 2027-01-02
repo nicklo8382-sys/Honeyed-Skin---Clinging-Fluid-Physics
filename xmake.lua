@@ -3,7 +3,7 @@ set_xmakever("3.0.0")
 includes("lib/commonlibsse-ng")
 
 set_project("Viscous")
-set_version("0.9.56")
+set_version("0.9.57")
 set_license("MIT")
 set_languages("c++23")
 set_warnings("allextra")

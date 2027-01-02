@@ -57,6 +57,72 @@ namespace hs::Scenes
 
 		std::unordered_map<RE::FormID, float> g_excited;
 
+		// The step each scene is at, and what each place in it does.
+		struct Step
+		{
+			std::string name;
+			Role        at[6];
+		};
+		std::unordered_map<int, Step> g_steps;
+
+		class Does : public RE::BSScript::IStackCallbackFunctor
+		{
+		public:
+			Does(int a_thread, std::string a_step, int a_place, int a_what) :
+				thread(a_thread), step(std::move(a_step)), place(a_place), what(a_what) {}
+			void operator()(RE::BSScript::Variable a_result) override
+			{
+				// (The number of the action in the scene's list, or -1.)
+				if (!a_result.IsInt() || a_result.GetSInt() < 0) {
+					return;
+				}
+				const std::scoped_lock lock(g_lock);
+				const auto             it = g_steps.find(thread);
+				if (it == g_steps.end() || it->second.name != step || place < 0 || place >= 6) {
+					return;  // the scene has moved on meanwhile
+				}
+				auto& r = it->second.at[place];
+				(what == 0 ? r.gives : what == 1 ? r.takesAnal : what == 2 ? r.takesFront : what == 3 ? r.mouth : r.sucked) = true;
+			}
+			void SetObject(const RE::BSTSmartPointer<RE::BSScript::Object>&) override {}
+
+		private:
+			int         thread;
+			std::string step;
+			int         place, what;
+		};
+
+		// The scene is at this step now: ask what each place in it does.
+		void AskStep(int a_thread, const std::string& a_step)
+		{
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (!vm || a_step.empty()) {
+				return;
+			}
+			{
+				const std::scoped_lock lock(g_lock);
+				auto&                  step = g_steps[a_thread];
+				if (step.name == a_step) {
+					return;
+				}
+				step = {};
+				step.name = a_step;
+			}
+			static const struct
+			{
+				const char* function;
+				const char* kinds;
+			} kAsk[5] = { { "FindAnyActionForActorCSV", "analsex,vaginalsex" }, { "FindAnyActionForTargetCSV", "analsex" }, { "FindAnyActionForTargetCSV", "vaginalsex" },
+				{ "FindAnyActionForActorCSV", "blowjob,deepthroating" }, { "FindAnyActionForTargetCSV", "blowjob,deepthroating" } };
+			for (int place = 0; place < 6; ++place) {
+				for (int what = 0; what < 5; ++what) {
+					auto* args = RE::MakeFunctionArguments(RE::BSFixedString(a_step), static_cast<std::int32_t>(place), RE::BSFixedString(kAsk[what].kinds));
+					RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> back(new Does(a_thread, a_step, place, what));
+					vm->DispatchStaticCall("OMetadata", kAsk[what].function, args, back);
+				}
+			}
+		}
+
 		class Excited : public RE::BSScript::IStackCallbackFunctor
 		{
 		public:
@@ -106,9 +172,13 @@ namespace hs::Scenes
 						SKSE::log::info("scenes: scene {} has begun", thread);
 					}
 					Ask(thread);  // (again when the scene changes: someone may have joined or left)
+					if (a_event->strArg.c_str() && *a_event->strArg.c_str()) {
+						AskStep(thread, a_event->strArg.c_str());
+					}
 				} else if (name == "ostim_thread_end") {
 					const std::scoped_lock lock(g_lock);
 					g_threads.erase(thread);
+					g_steps.erase(thread);
 					g_ended = true;
 					if (g_threads.empty()) {
 						g_excited.clear();
@@ -120,7 +190,10 @@ namespace hs::Scenes
 						const std::scoped_lock lock(g_lock);
 						g_came.push_back(actor->GetHandle());
 						g_threads.try_emplace(thread);  // (if this was loaded into a scene that was going on already)
-						SKSE::log::info("scenes: {} ({:08X}) has come, in scene {}", actor->GetDisplayFullName(), actor->GetFormID(), thread);
+						SKSE::log::info("scenes: {} ({:08X}) has come, in scene {}, step \"{}\"", actor->GetDisplayFullName(), actor->GetFormID(), thread, a_event->strArg.c_str() ? a_event->strArg.c_str() : "");
+					}
+					if (actor && a_event->strArg.c_str() && *a_event->strArg.c_str()) {
+						AskStep(thread, a_event->strArg.c_str());  // (if the change of step was missed)
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -180,6 +253,27 @@ namespace hs::Scenes
 		const std::scoped_lock lock(g_lock);
 		const auto             it = g_excited.find(a_actor);
 		return it == g_excited.end() ? -1.0f : it->second;
+	}
+
+	Role RoleOf(RE::FormID a_actor)
+	{
+		const std::scoped_lock lock(g_lock);
+		for (const auto& [thread, who] : g_threads) {
+			for (std::size_t place = 0; place < who.size() && place < 6; ++place) {
+				const auto actor = who[place].get();
+				if (!actor || actor->GetFormID() != a_actor) {
+					continue;
+				}
+				Role r;
+				if (const auto it = g_steps.find(thread); it != g_steps.end()) {
+					r = it->second.at[place];
+					r.step = it->second.name;
+				}
+				r.found = true;
+				return r;
+			}
+		}
+		return {};
 	}
 
 	void Pretend(const RE::ActorHandle& a_who)

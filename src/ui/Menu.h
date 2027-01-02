@@ -83,6 +83,9 @@ namespace hs::Menu
 		float droolMouth = 4.0f;      // ml a minute with a shaft in the mouth
 		float droolAt = 70.0f;        // excitement from which it starts otherwise
 		float droolRate = 1.0f;       // ml a minute then, at full excitement
+		std::string droolLiquid = "Thin";   // the liquid drool behaves as (a file in Liquids)
+		float droolColour[3]{ 226.0f, 233.0f, 238.0f };
+		float droolOpacity = 0.2f;    // how solid it looks (see the liquids' own "Opacity")
 		float cleanKey = 0.0f;        // a key that cleans everything away (its Windows key number; 0: none)
 		float comeKey = 0.0f;         // a key that makes the player come now
 		float testColourOn = 1.0f;    // what the test bench throws has a colour of its own, whatever liquid it is

@@ -366,6 +366,10 @@ namespace hs::Menu
 			all.push_back({ "TestColourB", "The test bench's own colour: blue", &s.testColour[2], 0.0f, 255.0f, "%.0f", 10 });
 			all.push_back({ "CleanKey", "Key that cleans all liquid away, as a number (or use the button on the Testing page; 0 = none)", &s.cleanKey, 0.0f, 254.0f, "%.0f", 10 });
 			all.push_back({ "ComeKey", "Key that makes the player come now, as a number (0 = none)", &s.comeKey, 0.0f, 254.0f, "%.0f", 10 });
+			all.push_back({ "DroolOpacity", "How solid drool looks (low = clear, with only its shine to see; 1 = not see-through at all)", &s.droolOpacity, 0.05f, 1.0f, "%.2f", 7 });
+			all.push_back({ "DroolColourR", "Drool's colour: red", &s.droolColour[0], 0.0f, 255.0f, "%.0f", 10 });
+			all.push_back({ "DroolColourG", "Drool's colour: green", &s.droolColour[1], 0.0f, 255.0f, "%.0f", 10 });
+			all.push_back({ "DroolColourB", "Drool's colour: blue", &s.droolColour[2], 0.0f, 255.0f, "%.0f", 10 });
 			all.push_back({ "Chart", "The skin colour chart decides the colour of someone's liquid (off: every liquid has its own colour, as on the Liquids page)", &s.chart, 0, 0, "", 8 });
 			return all;
 		}
@@ -373,7 +377,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Viscous 0.9.56 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Viscous 0.9.57 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Viscous.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -398,6 +402,7 @@ namespace hs::Menu
 					out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
 				}
 			}
+			out << "; The liquid drool behaves as: one of the files in Viscous\\Liquids\nDroolLiquid = " << s.droolLiquid << "\n";
 			out << "; On climax, Drool and the skin colour chart (their pages in the menu say more)\n";
 			for (const auto& o : Options(s)) {
 				out << "; " << o.label;
@@ -825,10 +830,35 @@ namespace hs::Menu
 		{
 			std::string status, saved;
 			Settings    s = Open(status, saved);
-			Text("Drool: a thin, pale liquid of its own (the file Liquids/Drool.ini, which can be changed like any other).", nullptr);
-			Text("It runs from the corner of the mouth of someone in a scene. Kept as soon as something is changed.", nullptr);
+			Text("Drool runs from the corner of the mouth of someone in a scene. It behaves as the liquid chosen here", nullptr);
+			Text("and has a look of its own: clear by default. Kept as soon as something is changed.", nullptr);
 			Separator();
-			const bool changed = ShowOptions(s, 7);
+			bool changed = false;
+			static std::vector<std::string> liquids;
+			static std::int64_t             listed = -10000;
+			if (NowMs() - listed > 2000) {  // (not every frame: it reads a folder)
+				liquids = Liquids();
+				listed = NowMs();
+			}
+			std::size_t which = static_cast<std::size_t>(std::find(liquids.begin(), liquids.end(), s.droolLiquid) - liquids.begin());
+			if (!liquids.empty()) {
+				auto shown = liquids;
+				if (which == liquids.size()) {
+					shown.push_back(s.droolLiquid + " (its file is not there)");
+				}
+				if (Choose("Drool behaves as this liquid", shown, which) && which < liquids.size()) {
+					s.droolLiquid = liquids[which];
+					changed = true;
+				}
+			}
+			float c[3] = { s.droolColour[0] / 255.0f, s.droolColour[1] / 255.0f, s.droolColour[2] / 255.0f };
+			if (Colour01("Drool's colour", c)) {
+				for (int k = 0; k < 3; ++k) {
+					s.droolColour[k] = std::clamp(c[k], 0.0f, 1.0f) * 255.0f;
+				}
+				changed = true;
+			}
+			changed = ShowOptions(s, 7) || changed;
 			Close(s, changed);
 			if (changed) {
 				WriteIni(s);
@@ -1199,6 +1229,8 @@ namespace hs::Menu
 		ReadValues(kIni, [&](const std::string& k, const std::string& v) {
 			if (k == "Liquid") {
 				LoadLiquid(s, v);
+			} else if (k == "DroolLiquid" && !v.empty()) {
+				s.droolLiquid = v;
 			}
 		});
 		const auto liquid = LiquidSliders(s), bench = BenchSliders(s);

@@ -106,6 +106,7 @@ namespace hs
 			Vec3  tip, direction;
 			float reach = 0;  // m the skin is looked for back from there (0: as for his own)
 			float back = 0;   // m back from there the place is taken to be if no skin is found
+			bool  fixed = false;  // the place is exactly there: nothing is looked for (a bone that lies on the skin)
 		};
 		std::vector<Giver>  givers;
 		bool                hasTip = false;

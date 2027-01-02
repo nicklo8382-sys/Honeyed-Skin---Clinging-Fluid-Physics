@@ -15,5 +15,18 @@ namespace hs::Scenes
 	// OStim now and then; below 0: not known (yet).
 	void  AskExcitement(RE::Actor* a_actor);
 	float Excitement(RE::FormID a_actor);
-	void  Pretend(const RE::ActorHandle& a_who);  // as if she or he had just come (for testing)
+	void  Pretend(const RE::ActorHandle& a_who);
+	// What someone does in the step of the scene that is going on, as OStim's own list of the scene's
+	// actions says (asked of its script functions when the step changes).
+	struct Role
+	{
+		bool        found = false;   // she or he is in a scene
+		bool        gives = false;       // her or his shaft is in someone (anal or vaginal)
+		bool        takesAnal = false;
+		bool        takesFront = false;  // "vaginal": with a man in that place it is his bottom
+		bool        mouth = false;       // her or his mouth is on a shaft
+		bool        sucked = false;      // her or his shaft is in a mouth
+		std::string step;                // the step's name
+	};
+	Role RoleOf(RE::FormID a_actor);  // as if she or he had just come (for testing)
 }
