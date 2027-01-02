@@ -109,7 +109,11 @@ namespace hs
 			bool  fixed = false;  // the place is exactly there: nothing is looked for (a bone that lies on the skin)
 			int   opening = 0;    // 1: an opening in the skin near there is looked for (as "Runs out of his bottom" finds his own), and that is the place. 2: a mouth: the edge of the lips all round
 			float around = -1;    // a mouth: where on the lips, 0 the middle of the upper lip, 0.25 and 0.75 the corners, 0.5 the middle of the lower. Below 0: the middle of the opening
-			Vec3  up{ 0, 0, 1 };  // a mouth: the way the top of the head points
+			Vec3  up{ 0, 0, 1 };  // which way counts as up round the opening (the way the top of the head points, or against what pulls the liquid)
+			bool  faced = false;  // an opening: the way out of it is this, not "direction"
+			Vec3  front;
+			bool  aimed = false;  // what comes goes this way, not the way the place was looked for
+			Vec3  aim;
 		};
 		std::vector<Giver>  givers;
 		bool                hasTip = false;

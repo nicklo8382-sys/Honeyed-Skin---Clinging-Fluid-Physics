@@ -41,15 +41,42 @@ RE::NiAVObject* EndsWith(RE::NiAVObject* a_at, std::string_view a_end, int a_dee
 	}
 	return nullptr;
 }
-RE::NiAVObject* OtherEnding(RE::NiAVObject* a_root, const char* a_end)
+void EndsWithAll(RE::NiAVObject* a_at, std::string_view a_end, std::vector<RE::NiAVObject*>& a_found, int a_deep = 0)
+{
+	if (!a_at || a_deep > 40 || a_found.size() >= 12) {
+		return;
+	}
+	const std::string_view name = a_at->name.c_str() ? a_at->name.c_str() : "";
+	if (name.size() >= a_end.size() && name.substr(name.size() - a_end.size()) == a_end && (name.size() == a_end.size() || name[name.size() - a_end.size() - 1] == ' ')) {
+		a_found.push_back(a_at);
+	}
+	if (auto* node = a_at->AsNode()) {
+		for (auto& child : node->GetChildren()) {
+			EndsWithAll(child.get(), a_end, a_found, a_deep + 1);
+		}
+	}
+}
+// Several pieces of a head can each have a bone of that name (the face, a beard), and not all of them
+// move with the face: of those found, the one that lies furthest that way (a lower lip's: downward).
+RE::NiAVObject* OtherEnding(RE::NiAVObject* a_root, const char* a_end, const RE::NiPoint3* a_way = nullptr)
 {
 	for (const auto& [root, name, node] : g_otherBones) {
 		if (root == a_root && name == a_end) {
 			return node.get();
 		}
 	}
-	g_otherBones.emplace_back(a_root, a_end, RE::NiPointer<RE::NiAVObject>(EndsWith(a_root, a_end)));
-	return std::get<2>(g_otherBones.back()).get();
+	std::vector<RE::NiAVObject*> found;
+	EndsWithAll(a_root, a_end, found);
+	RE::NiAVObject* best = found.empty() ? nullptr : found.front();
+	if (a_way) {
+		for (auto* one : found) {
+			if (one->world.translate.Dot(*a_way) > best->world.translate.Dot(*a_way)) {
+				best = one;
+			}
+		}
+	}
+	g_otherBones.emplace_back(a_root, a_end, RE::NiPointer<RE::NiAVObject>(best));
+	return best;
 }
 
 // What OStim says someone is doing in a scene right now: it puts everyone into a faction of its own for
@@ -87,6 +114,7 @@ struct InScene
 	RE::NiPoint3    chain[8];                  // along it, from its base to its tip: it may be bent (a long one, guided into a mouth)
 	int             links = 0;
 	RE::NiPoint3    lips, looks, corner[2];    // between the lips, the way the face looks, the corners of the mouth
+	RE::NiPoint3    upper;                     // the middle of the upper lip
 	RE::NiPoint3    within;                    // a place inside the mouth, behind the lips
 	RE::NiPoint3    up;                        // the way the top of the head points
 	bool            lipBones = false;          // the lips' own bones were found: those places lie on the skin as they are
@@ -152,7 +180,9 @@ InScene ShapeOf(RE::Actor* a_actor)
 		const auto& r = head->world.rotate.entry;
 		const RE::NiPoint3 looks{ r[0][1], r[1][1], r[2][1] }, up{ r[0][2], r[1][2], r[2][2] }, side{ r[0][0], r[1][0], r[2][0] };
 		const float        big = head->world.scale;
-		auto*              middle = OtherEnding(root, "Bottom Lip Center");
+		const RE::NiPoint3 downward = up * -1.0f;
+		auto*              middle = OtherEnding(root, "Bottom Lip Center", &downward);
+		auto*              top = OtherEnding(root, "Upper Lip Center", &up);
 		auto*              left = OtherEnding(root, "Corner Lip Left");
 		auto*              right = OtherEnding(root, "Corner Lip Right");
 		// Without bones for the lips: where they are on a human head, measured from the bone of the head.
@@ -160,6 +190,7 @@ InScene ShapeOf(RE::Actor* a_actor)
 		s.lips = middle ? middle->world.translate : head->world.translate + (looks * 9.9f - up * 1.5f) * big;
 		s.corner[0] = left ? left->world.translate : corner - side * (1.77f * big);
 		s.corner[1] = right ? right->world.translate : corner + side * (1.77f * big);
+		s.upper = top ? top->world.translate : s.lips + up * (1.4f * big);
 		s.looks = looks;
 		s.up = up;
 		s.lipBones = middle && left && right;
@@ -250,7 +281,7 @@ bool InBottom(const InScene& a_g, const InScene& a_r, float* a_off = nullptr)
 // A number for each place liquid can come from: 0 a shaft's tip, 1 a mouth, 2 a bottom, 3 and 4 the
 // corners of a mouth, 5 and 8 what spurts out of the two corners of a mouth, 9 what spurts out over
 // the lower lip, 6 what spurts out of a bottom, 7 a shaft's tip for dribbling, 10 and 11 two more
-// places along a lower lip.
+// places along a lower lip, 12 the top of a bottom's opening, 13 what spurts out there.
 std::vector<std::pair<RE::ActorHandle, int>> g_parts;
 int PartId(const RE::ActorHandle& a_who, int a_kind)
 {
@@ -357,18 +388,23 @@ void Fill(const InScene& a_r, bool a_mouth, const InScene& a_from, float a_ml, c
 	h.liquid = a_liquid;
 	h.by = a_from.handle;
 	h.filled = Clock::now();
-	h.ml += a_ml * (a_whole ? 1.0f - std::clamp(rules.swallow, 0.0f, 1.0f) : 1.0f);
-	const float over = h.ml - rules.holds;
+	const float in = a_ml * (a_whole ? 1.0f - std::clamp(rules.swallow, 0.0f, 1.0f) : 1.0f);
+	const float gush = a_whole ? in * std::clamp(rules.gush, 0.0f, 1.0f) : 0.0f;  // what spurts out round him at once in any case
+	h.ml += in - gush;
+	const float over = (std::max)(0.0f, h.ml - rules.holds) + gush;
 	if (over > 0.05f && a_whole) {
-		h.ml = rules.holds;
+		h.ml = (std::min)(h.ml, rules.holds);
 		// Out of a mouth: past the shaft at both corners. Out of a bottom: round the shaft.
 		const float all = over * (1 + rules.extra);
-		bool        went = g_test.Leak(PartId(a_r.handle, a_mouth ? 5 : 6), a_fluid, a_liquid, a_mouth ? 0.3f * all : all, rules.spurt, 1.5f);
+		bool        went = g_test.Leak(PartId(a_r.handle, a_mouth ? 5 : 6), a_fluid, a_liquid, a_mouth ? 0.3f * all : 0.6f * all, rules.spurt, 1.5f);
+		if (!a_mouth) {
+			went = g_test.Leak(PartId(a_r.handle, 13), a_fluid, a_liquid, 0.4f * all, rules.spurt, 1.5f) || went;  // (above him as well as below)
+		}
 		if (a_mouth) {
 			went = g_test.Leak(PartId(a_r.handle, 8), a_fluid, a_liquid, 0.3f * all, rules.spurt, 1.5f) || went;
 			went = g_test.Leak(PartId(a_r.handle, 9), a_fluid, a_liquid, 0.4f * all, 0.6f * rules.spurt, 1.5f) || went;
 		}
-		SKSE::log::info("scenes: {:.1f} ml more than fits in {}'s {}: it spurts out{}", over, a_r.actor->GetDisplayFullName(), a_mouth ? "mouth" : "bottom", went ? "" : " (could not be set off)");
+		SKSE::log::info("scenes: {:.1f} ml spurts out of {}'s {} at once (what is too much for it, and the share that always does){}", over, a_r.actor->GetDisplayFullName(), a_mouth ? "mouth" : "bottom", went ? "" : " (could not be set off)");
 	}
 }
 
@@ -517,37 +553,75 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 		const RE::NiPoint3 down{ 0, 0, -1 };
 		int                id = 0;
 		if (h.mouth) {
-			// The lips are looked for in the skin: the open edge of it round the mouth, as it is now. (Their
-			// bones do not go with a mouth that is held open: with those alone, a wide open mouth was wetted
-			// on its upper lip, and a head without such bones somewhere on the chin.) If no such edge is
-			// found, the places are where the bones or the shape of a human head put them, as before.
-			// What runs out comes from three places at a time, new ones for every lot: two on the lower lip,
-			// one anywhere round the mouth. What spurts out: from both corners and over the lower lip.
+			// Liquid leaves a mouth over whichever lip is the lower one as the head is held now: the lower lip
+			// of someone upright, the upper lip of someone whose head hangs back. The lips are looked for in
+			// the skin (its open edge round the mouth); where a head has no such edge, their bones say where
+			// they are. What runs out comes from three places at a time, new ones for every lot. What spurts
+			// out: from both corners and over that lip.
+			const RE::NiPoint3 sky{ 0, 0, 1 };
+			auto               rise = sky - r->looks * sky.Dot(r->looks);  // upward, as far as that lies across the face
+			rise = rise.Length() > 0.4f ? rise / rise.Length() : r->up;    // (face up or face down: as the head is)
+			const bool hangs = r->upper.z < r->lips.z;                     // the upper lip is the lower one now
+			const auto over = hangs ? r->upper : r->lips;
 			const auto across = unit(r->corner[1] - r->corner[0]);
 			const auto skin = r->looks * (0.004f * kMetre);
 			const auto lip = [&](int a_kind, float a_round, const RE::NiPoint3& a_else, const RE::NiPoint3& a_way) {
-				return place(h.who, a_kind, a_else + (r->lipBones ? skin : r->looks * (0.02f * kMetre)), a_way, 0.05f, 0.02f, r->lipBones, 2, a_round, r->up);
+				TestPlace::Giver g;
+				g.id = PartId(h.who, a_kind);
+				g.tip = FromWorld(a_else + (r->lipBones ? skin : r->looks * (0.02f * kMetre)));
+				g.direction = { r->looks.x, r->looks.y, r->looks.z };
+				g.reach = 0.05f;
+				g.back = 0.02f;
+				g.fixed = r->lipBones;
+				g.opening = 2;
+				g.around = a_round;
+				g.up = { rise.x, rise.y, rise.z };
+				g.aimed = true;
+				g.aim = { a_way.x, a_way.y, a_way.z };
+				a_now.place.givers.push_back(g);
+				return g.id;
 			};
 			static const int kLip[3] = { 1, 10, 11 };
 			for (int k = 0; k < 3; ++k) {
-				const float u = std::clamp(h.along[k], 0.0f, 1.0f);  // (round the mouth: 0.25 and 0.75 its corners, 0.5 the middle of the lower lip)
+				const float u = std::clamp(h.along[k], 0.0f, 1.0f);  // (round the mouth: 0.25 and 0.75 its corners, 0.5 the middle of the lower edge)
 				const float w = std::abs(u - 0.5f) * 4.0f;           // 0 there .. 1 at a corner
-				const auto  other = r->lips + (r->corner[u > 0.5f ? 1 : 0] - r->lips) * (0.9f * (std::min)(1.0f, w));
-				const int   got = lip(kLip[k], u, other, unit(r->looks + down * 0.5f));
+				const auto  other = over + (r->corner[u > 0.5f ? 1 : 0] - over) * (0.9f * (std::min)(1.0f, w));
+				const int   got = lip(kLip[k], u, other, unit(r->looks * 0.6f + down * 0.6f));
 				if (k == 0) {
 					id = got;
 				}
 			}
 			for (int k = 0; k < 2; ++k) {
 				// (The same place as drool comes from: just below the corner.)
-				lip(k ? 8 : 5, k ? 0.72f : 0.28f, r->corner[k] - r->up * (0.008f * kMetre), unit(across * (k ? 0.8f : -0.8f) + r->looks * 0.5f + down * 0.2f));
+				lip(k ? 8 : 5, k ? 0.72f : 0.28f, r->corner[k] - r->up * (0.008f * kMetre), unit(across * (k ? 0.6f : -0.6f) + r->looks * 0.3f + down * 0.5f));
 			}
-			lip(9, 0.5f, r->lips, unit(r->looks + down * 0.7f));
+			lip(9, 0.5f, over, unit(r->looks * 0.5f + down * 0.7f));
 		} else {
 			// The opening itself is looked for in the skin near there, as "Runs out of his bottom" finds the
-			// player's own (from the bones alone it came out above it, in the cleft, 0.9.57).
-			id = place(h.who, 2, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.6f), 0.04f, 0.01f, false, 1);
-			place(h.who, 6, r->hole + r->out * (0.01f * kMetre), unit(r->out + down * 0.5f), 0.04f, 0.01f, false, 1);
+			// player's own. It comes out under him and over him: at the lowest and the highest of its edge.
+			const RE::NiPoint3 sky{ 0, 0, 1 };
+			auto               rise = sky - r->out * sky.Dot(r->out);
+			rise = rise.Length() > 0.3f ? rise / rise.Length() : RE::NiPoint3{ r->looks.x, r->looks.y, r->looks.z };
+			const auto rimAt = [&](int a_kind, float a_round) {
+				TestPlace::Giver g;
+				g.id = PartId(h.who, a_kind);
+				g.tip = FromWorld(r->hole + r->out * (0.01f * kMetre));
+				const auto way = unit(r->out + down * 0.6f);
+				g.direction = { r->out.x, r->out.y, r->out.z };
+				g.reach = 0.04f;
+				g.back = 0.01f;
+				g.opening = 1;
+				g.around = a_round;
+				g.up = { rise.x, rise.y, rise.z };
+				g.aimed = true;
+				g.aim = { way.x, way.y, way.z };
+				a_now.place.givers.push_back(g);
+				return g.id;
+			};
+			id = rimAt(2, 0.5f);
+			rimAt(12, 0.0f);
+			rimAt(6, 0.5f);
+			rimAt(13, 0.0f);
 		}
 		if (was && !h.plugged) {
 			h.freed = t;
@@ -563,13 +637,16 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 		h.ml -= out;
 		h.carry += out * (1 + rules.extra);
 		if (h.carry >= 0.05f && t - h.sent >= std::chrono::milliseconds(1000)) {
-			bool went = false;
+			// Pressed out past him, or the more the faster: it does not only bead there.
+			const float fast = h.plugged ? 0.35f : std::clamp(0.05f + 0.08f * h.carry, 0.05f, 0.5f);
+			bool        went = false;
 			if (h.mouth) {
 				for (const int kind : { 1, 10, 11 }) {
-					went = g_test.Leak(PartId(h.who, kind), h.fluid, h.liquid, h.carry / 3.0f, 0.05f, 0.8f) || went;
+					went = g_test.Leak(PartId(h.who, kind), h.fluid, h.liquid, h.carry / 3.0f, fast, 0.8f) || went;
 				}
 			} else {
-				went = g_test.Leak(id, h.fluid, h.liquid, h.carry, 0.05f, 0.8f);
+				went = g_test.Leak(id, h.fluid, h.liquid, 0.65f * h.carry, fast, 0.8f);
+				went = g_test.Leak(PartId(h.who, 12), h.fluid, h.liquid, 0.35f * h.carry, fast, 0.8f) || went;
 			}
 			if (went) {
 				h.carry = 0;
@@ -604,7 +681,13 @@ void SceneFrame(const Menu::Settings& a_set, Now& a_now)
 			p.asked = t;
 			Scenes::AskExcitement(s.actor);
 		}
-		const float excited = running ? Scenes::Excitement(s.actor->GetFormID()) : -1.0f;
+		float excited = running ? Scenes::Excitement(s.actor->GetFormID()) : -1.0f;
+		if (running && !s.actor->HasKeywordString("ActorTypeNPC")) {
+			// OStim keeps no such number for a creature: it goes by the most excited one there.
+			for (const auto& other : all) {
+				excited = (std::max)(excited, Scenes::Excitement(other.actor->GetFormID()));
+			}
+		}
 		const bool  coming = std::any_of(g_givers.begin(), g_givers.end(), [&](const Giver& a_g) { return a_g.who == s.handle; });
 		if (s.shaft && excited >= 0 && !coming) {
 			float most = 0;  // the highest step reached, whatever order they are in

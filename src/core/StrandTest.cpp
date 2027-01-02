@@ -1264,12 +1264,6 @@ namespace hs
 					}
 					tip = whose->tip;
 					look = whose->direction;
-					if (whose->fixed) {
-						j.dir = look;
-						j.out = 0;
-						j.pos = tip;
-						goto placed;
-					}
 					j.loose = whose->opening != 0 || whose->fixed || whose->reach > 0;
 					if (whose->opening && figure.body) {
 						if (j.rimOf != figure.body) {
@@ -1282,7 +1276,10 @@ namespace hs
 								rim += bodies.Placed(t).a;
 							}
 							rim = rim * (1.0f / static_cast<float>(j.rim.size()));
-							if (whose->opening == 2 && whose->around >= 0) {
+							if (whose->faced) {
+								look = whose->front;
+							}
+							if (whose->around >= 0) {
 								// The place on the lips' edge that lies that far round from the middle of the upper lip:
 								// so far to one side, and on the upper or the lower lip. (By how far to the side and
 								// which lip, not by the angle from the middle: a shut mouth is a line, not a ring.)
@@ -1307,11 +1304,19 @@ namespace hs
 								}
 								rim = at;
 							}
-							j.dir = look;
+							j.dir = whose->aimed ? whose->aim : look;
 							j.out = 0;
 							j.pos = rim + look * 0.004f;
 							goto placed;
 						}
+					}
+					// (An opening found in the skin goes before a place that bones give: 0.9.59 had it the other way
+					// round, so a head with bones for its lips never had its lips looked for.)
+					if (whose->fixed) {
+						j.dir = whose->aimed ? whose->aim : look;
+						j.out = 0;
+						j.pos = tip;
+						goto placed;
 					}
 					if (whose->reach > 0) {  // a place of its own kind (a mouth, an opening): its own way of being looked for
 						j.dir = look;
@@ -1322,6 +1327,9 @@ namespace hs
 							j.out = -whose->back;
 						}
 						j.pos = tip + look * j.out;
+						if (whose->aimed) {
+							j.dir = whose->aim;
+						}
 						goto placed;
 					}
 				}

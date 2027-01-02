@@ -66,6 +66,7 @@ namespace hs::Menu
 			float plug;     // 0..1: how much of that rate escapes round a shaft that is still in
 			float extra;    // times as much again comes out as leaves the inside: messier, and it lasts as long
 			float swallow;  // 0..1: the share that never comes out (the mouth)
+			float gush = 0.3f;  // 0..1: the share of a load that spurts out at once round him, however much room there is
 		};
 		float inside = 1.0f;       // a load given inside someone is carried inside and runs out of that opening
 		Hole  mouth{ 15.0f, 1.2f, 1.0f, 20.0f, 0.25f, 0.0f, 0.3f };

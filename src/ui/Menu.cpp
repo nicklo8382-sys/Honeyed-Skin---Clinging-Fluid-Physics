@@ -330,6 +330,7 @@ namespace hs::Menu
 				const int g = mouth ? 1 : 2;
 				all.push_back({ mouth ? "MouthHolds" : "BottomHolds", "Holds this much: what is given over that spurts out at once", &h.holds, 0.0f, 200.0f, "%.0f ml", g });
 				all.push_back({ mouth ? "MouthSpurt" : "BottomSpurt", "How hard the part that is too much spurts out", &h.spurt, 0.1f, 5.0f, "%.1f m/s", g });
+				all.push_back({ mouth ? "MouthGush" : "BottomGush", "Of every load, this share spurts out round him at once, however much room there is", &h.gush, 0.0f, 1.0f, "%.2f", g });
 				all.push_back({ mouth ? "MouthPlug" : "BottomPlug", "While he is still in: how much gets out round him (0 = nothing, 1 = as if he were not there)", &h.plug, 0.0f, 1.0f, "%.2f", g });
 				all.push_back({ mouth ? "MouthExtra" : "BottomExtra", "Extra liquid: this many times as much again comes out as leaves the inside (messier, and the inside lasts as long)", &h.extra, 0.0f, 5.0f, "%.1f x", g });
 				all.push_back({ mouth ? "MouthDelay" : "BottomDelay", "Once he is out: seconds before the rest starts to run out", &h.delay, 0.0f, 30.0f, "%.1f s", g });
@@ -377,7 +378,7 @@ namespace hs::Menu
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Viscous 0.9.59 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Viscous 0.9.60 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Viscous.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
