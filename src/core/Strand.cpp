@@ -244,8 +244,12 @@ namespace hs
 		Hue         h;
 		const float much = std::clamp(f.changes, 0.0f, 1.0f);
 		float       most = 0, least = 255;
+		// The dried colour as set, if that is asked for; else the dried colour takes the liquid's own tint
+		// (a white liquid dries as set, a red one to a pale red: until 0.9.51 every one dried the same pale white).
+		const float top = (std::max)({ f.colour[0], f.colour[1], f.colour[2], 1.0f });
 		for (int k = 0; k < 3; ++k) {
-			const float fresh = std::clamp(f.colour[k], 0.0f, 255.0f), dried = std::clamp(f.dried[k], 0.0f, 255.0f);
+			const float fresh = std::clamp(f.colour[k], 0.0f, 255.0f);
+			const float dried = std::clamp(f.driedOwn >= 0.5f ? f.dried[k] : f.dried[k] * (0.35f + 0.65f * fresh / top), 0.0f, 255.0f);
 			h.fresh[k] = static_cast<std::uint8_t>(std::nearbyint(fresh));
 			h.dry[k] = static_cast<std::uint8_t>(std::nearbyint(fresh + (dried - fresh) * much));
 			most = (std::max)(most, fresh);

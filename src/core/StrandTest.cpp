@@ -212,7 +212,7 @@ namespace hs
 	{
 		// Set off again on top of what is there: nothing is cleared away, and what still hung on a jet of
 		// the run before is let go.
-		const bool onTop = more && known && UsesBody(set.kind) && set.kind == run.kind;
+		const bool onTop = known && UsesBody(set.kind) && ((more && set.kind == run.kind) || (set.quiet && set.keepAll && UsesBody(run.kind)));
 		more = false;
 		told = false;
 		if (onTop) {
@@ -304,7 +304,7 @@ namespace hs
 				jets[i].delay = jets[i].next = 0.5f;
 			}
 		}
-		if (set.quiet && !onTop) {
+		if (set.quiet) {
 			jets.clear();  // nothing comes until it is asked for
 		}
 		for (std::size_t k = had; k < pieces.size(); ++k) {
@@ -562,10 +562,15 @@ namespace hs
 		return static_cast<int>(nearest + 1);  // no room: it behaves as the nearest in colour, and keeps its own colour
 	}
 
-	void StrandTest::Shoot(int a_giver, const Fluid& a_fluid, std::uint32_t a_liquid, float a_amount)
+	std::size_t StrandTest::Shooting() const
+	{
+		return static_cast<std::size_t>(std::count_if(jets.begin(), jets.end(), [](const Jet& j) { return j.giver >= 0; }));
+	}
+
+	bool StrandTest::Shoot(int a_giver, const Fluid& a_fluid, std::uint32_t a_liquid, float a_amount, float a_force)
 	{
 		if (!known || !FromShaft(run.kind) || a_giver < 0) {
-			return;
+			return false;
 		}
 		std::size_t at = jets.size();
 		for (std::size_t i = 0; i < jets.size(); ++i) {
@@ -577,8 +582,8 @@ namespace hs
 			}
 		}
 		if (at == jets.size()) {
-			if (jets.size() >= 16) {
-				return;
+			if (jets.size() >= 40) {
+				return false;
 			}
 			jets.emplace_back();
 		} else {
@@ -593,9 +598,68 @@ namespace hs
 		Jet j;
 		j.giver = a_giver;
 		j.amount = std::clamp(a_amount, 0.05f, 20.0f);
+		j.force = std::clamp(a_force, 0.1f, 5.0f);
 		j.next = time + 0.1f;
 		j.hue = HueOf(a_fluid, KindOf(a_liquid, a_fluid, liquidsMost));
 		jets[at] = j;
+		return true;
+	}
+
+	bool StrandTest::Leak(int a_giver, const Fluid& a_fluid, std::uint32_t a_liquid, float a_ml, float a_speed, float a_over)
+	{
+		if (a_ml <= 0 || !Shoot(a_giver, a_fluid, a_liquid, 1.0f)) {
+			return false;
+		}
+		for (auto& j : jets) {
+			if (j.giver == a_giver) {
+				// Slow, it swells at the place and each bit takes about half a second: so not more of them than fit.
+				j.ownSpurts = std::clamp(static_cast<int>(a_over / (a_speed < 0.7f ? 0.7f : 0.25f) + 0.5f), 1, 40);
+				j.ownEach = a_ml * 1e-6f / static_cast<float>(j.ownSpurts);
+				j.ownSpeed = (std::max)(0.0f, a_speed);
+				j.ownGap = (std::max)(0.05f, a_over / static_cast<float>(j.ownSpurts));
+				j.next = time;
+			}
+		}
+		return true;
+	}
+
+	bool StrandTest::Bridge(int a_from, int a_to, const Fluid& a_fluid, std::uint32_t a_liquid, float a_ml)
+	{
+		const auto at = [&](int a_id, Vec3& a_pos) {
+			for (const auto& g : placeBefore.givers) {
+				if (g.id == a_id) {
+					a_pos = g.tip;
+					return true;
+				}
+			}
+			return false;
+		};
+		Vec3 a, b;
+		if (a_ml <= 0 || !at(a_from, a) || !at(a_to, b) || !Shoot(a_from, a_fluid, a_liquid, 1.0f)) {
+			return false;
+		}
+		for (std::size_t i = 0; i < jets.size(); ++i) {
+			auto& j = jets[i];
+			if (j.giver != a_from) {
+				continue;
+			}
+			j.spurt = 1 << 20;  // nothing more comes from it by itself
+			j.pos = j.posBefore = a;
+			const float long_ = Length(b - a);
+			if (long_ > 0.25f) {
+				return false;  // they are apart already
+			}
+			Thread t = MakeThread(a, b + Unit(a - b, { 0, 0, 1 }) * 0.002f, a_ml * 1e-6f, static_cast<std::size_t>(std::clamp(long_ / 0.008f, 3.0f, 12.0f)));
+			t.hue = j.hue;
+			t.held[0] = true;   // on the tip, and goes with it
+			t.held[1] = false;  // at the lips: it clings there as anything that touches skin does
+			t.source = static_cast<int>(i);
+			t.feeding = false;
+			poured += t.TotalVolume();
+			Add(std::move(t));
+			return true;
+		}
+		return false;
 	}
 
 	void StrandTest::Liquids(const TestSettings& set)
@@ -1132,6 +1196,17 @@ namespace hs
 					}
 					tip = whose->tip;
 					look = whose->direction;
+					if (whose->reach > 0) {  // a place of its own kind (a mouth, an opening): its own way of being looked for
+						j.dir = look;
+						if (const float d = bodies.March(tip + look * 0.03f, look * -1.0f, whose->reach); d >= 0) {
+							const float to = std::clamp(0.03f - d + 0.001f, 0.03f - whose->reach, 0.03f);
+							j.out = j.out == 0 ? to : j.out + (to - j.out) * (1 - std::exp(-dt * 12));
+						} else if (j.out == 0) {
+							j.out = -whose->back;
+						}
+						j.pos = tip + look * j.out;
+						goto placed;
+					}
 				}
 				j.dir = look;
 				if (set.kind == TestKind::kStreamAnus && figure.body) {
@@ -1206,7 +1281,7 @@ namespace hs
 					}
 					// A slow stream swells at the tip. Fed for ever it would only grow: once it is as heavy as
 					// a drop of this liquid gets, it falls and the next one starts.
-					if (stream && t.source == static_cast<int>(i) && t.held[0] && t.TotalVolume() > (0.05f + 0.15f * set.fluid.together) * 1e-6f) {
+					if ((stream || j.ownSpurts > 0) && t.source == static_cast<int>(i) && t.held[0] && t.TotalVolume() > (0.05f + 0.15f * set.fluid.together) * 1e-6f) {
 						// As one round drop: the short string it grew as had beads along it and looked like bubbles.
 						Vec3 at, going;
 						for (std::size_t k = 0; k < t.pos.size(); ++k) {
@@ -1220,10 +1295,11 @@ namespace hs
 					}
 				}
 			}
-			const bool last = (j.spurt + 1) % spurts == 0 && j.spurt >= 0;  // of its release
-			const int  drips = set.dribble > 0 && set.kind == TestKind::kShaft ? 2 + static_cast<int>(6 * set.dribble + 0.5f) : 0;
+			const bool own = j.ownSpurts > 0;  // a leak: its own count, amount and speed
+			const bool last = !own && (j.spurt + 1) % spurts == 0 && j.spurt >= 0;  // of its release
+			const int  drips = !own && set.dribble > 0 && set.kind == TestKind::kShaft ? 2 + static_cast<int>(6 * set.dribble + 0.5f) : 0;
 			const bool drip = last && j.drips < drips && j.rest <= 0;
-			if (j.on || time + dt <= j.next || (!stream && j.spurt + 1 >= spurts * releases && !drip && j.rest <= 0) || (FromShaft(set.kind) && !place.hasTip && j.giver < 0)) {
+			if (j.on || time + dt <= j.next || (!stream && j.spurt + 1 >= (own ? j.ownSpurts : spurts * releases) && !drip && j.rest <= 0) || (FromShaft(set.kind) && !place.hasTip && j.giver < 0)) {
 				continue;
 			}
 			const auto strength = [&](int a_spurt) {
@@ -1244,11 +1320,20 @@ namespace hs
 				if (++j.drips >= drips) {
 					j.next = (std::max)(j.next, time + set.releaseGap * by(0.4f));
 				}
+			} else if (own) {
+				++j.spurt;
+				j.speed = j.ownSpeed * by(0.25f);
+				j.lasts = kSpurt * by(0.4f);
+				amount = j.ownEach * by(0.3f);
+				for (float& a : j.aside) {
+					a = 0.15f * set.varied * (Random() + Random() - 1);
+				}
+				j.next = time + (std::max)(j.lasts + 0.02f, j.ownGap * by(0.3f));
 			} else {
 				++j.spurt;
 				j.drips = 0;
 				const float weaker = one ? 1.0f : strength(j.spurt);
-				j.speed = set.strength * std::sqrt(weaker) * by(0.35f);
+				j.speed = set.strength * (j.giver >= 0 ? j.force : 1.0f) * std::sqrt(weaker) * by(0.35f);
 				j.lasts = kSpurt * by(0.4f);
 				amount = set.jetAmount * 1e-6f * weaker * by(0.6f);
 				for (float& a : j.aside) {
@@ -1263,7 +1348,7 @@ namespace hs
 					j.next = time + ((j.spurt + 1) % spurts ? kBetween * by(0.5f) : drips ? 0.6f : set.releaseGap * by(0.4f));
 				}
 			}
-			if (stream) {
+			if (stream && !own) {
 				// A steady stream is one short spurt after another with nothing between and nothing that
 				// swells or fades: so much a second at one speed.
 				j.speed = set.kind == TestKind::kPour ? (std::max)(0.3f, set.streamSpeed) : set.streamSpeed;  // a pour with no speed would pile up at the spout
@@ -1282,7 +1367,7 @@ namespace hs
 			if (j.oozes) {
 				j.lasts = (std::max)(j.lasts, 0.45f);
 				j.next = (std::max)(j.next, time + j.lasts + 0.1f);
-				if (stream) {  // no pause, and as much as that longer time asks for
+				if (stream && !own) {  // no pause, and as much as that longer time asks for
 					j.next = time + j.lasts;
 					amount = set.streamRate * 1e-6f * j.lasts;
 				}
@@ -2348,6 +2433,7 @@ namespace hs
 				w.left -= dt;
 			}
 		}
+		ground.mixTime = upper.mixTime = film.mixTime = set.mixTime;
 		ground.dryAfter = set.puddleStay;
 		ground.lift = std::clamp(set.puddleLift, 0.001f, 0.03f);
 		ground.spilling = true;

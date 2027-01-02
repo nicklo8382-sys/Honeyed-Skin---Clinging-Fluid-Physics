@@ -110,11 +110,15 @@ namespace hs
 		int strung = 0;  // strings begun, from its underside and between skin
 		int pressed = 0;  // times skin has squashed a thick spot
 		int stretched = 0;  // triangles left out of the last drawing: a corner too far from the others
+		float mixTime = 5;  // s: see TestSettings::mixTime
+
 	private:
 		const Body*                body = nullptr;
 		std::vector<float>         deep;   // m, for each spot
 		std::vector<float>         age;    // s since it came, for each spot
 		std::vector<Hue>           hue;    // its colour, for each spot
+		float                      mixWait = 0;
+		void                       Blend(float a_dt);  // liquids of different colours on neighbouring spots blend
 		Hue                        pouring;   // the colour of what Pour adds next
 		Hue                        gathered;  // the colour of what Gather last took
 		std::vector<std::uint32_t> wet;    // spots with liquid

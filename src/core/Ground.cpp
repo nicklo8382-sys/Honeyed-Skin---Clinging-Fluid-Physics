@@ -496,6 +496,27 @@ namespace hs
 
 	void Ground::Update(const Fluid& f, float dt)
 	{
+		// Two liquids in one puddle blend: see Film::Blend.
+		mixWait += dt;
+		if (mixTime > 0 && mixWait >= 0.2f && !hue.empty()) {
+			const float share = std::clamp(mixWait / mixTime, 0.0f, 0.5f);
+			mixWait = 0;
+			for (const auto i : wet) {
+				const int cx = static_cast<int>(i % wide), cy = static_cast<int>(i / wide);
+				if (deep[i] <= 0 || cx + 1 >= wide || cy + 1 >= wide) {
+					continue;
+				}
+				for (const std::size_t j : { static_cast<std::size_t>(i) + 1, static_cast<std::size_t>(i) + static_cast<std::size_t>(wide) }) {
+					if (deep[j] <= 0 || hue[i] == hue[j]) {
+						continue;
+					}
+					const float goes = share * (std::min)(deep[i], deep[j]);
+					const Hue   a = hue[i], b = hue[j];
+					hue[i] = Hue::Mixed(a, deep[i] - goes, b, goes);
+					hue[j] = Hue::Mixed(b, deep[j] - goes, a, goes);
+				}
+			}
+		}
 		for (std::size_t k = 0; k < waiting.size();) {
 			auto&     w = waiting[k];
 			const int cx = Number(w.at.x) - firstX, cy = Number(w.at.y) - firstY;

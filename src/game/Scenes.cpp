@@ -55,6 +55,27 @@ namespace hs::Scenes
 			int thread;
 		};
 
+		std::unordered_map<RE::FormID, float> g_excited;
+
+		class Excited : public RE::BSScript::IStackCallbackFunctor
+		{
+		public:
+			explicit Excited(RE::FormID a_who) :
+				who(a_who) {}
+			void operator()(RE::BSScript::Variable a_result) override
+			{
+				if (a_result.IsFloat() || a_result.IsInt()) {
+					const float            value = a_result.IsFloat() ? a_result.GetFloat() : static_cast<float>(a_result.GetSInt());
+					const std::scoped_lock lock(g_lock);
+					g_excited[who] = value;
+				}
+			}
+			void SetObject(const RE::BSTSmartPointer<RE::BSScript::Object>&) override {}
+
+		private:
+			RE::FormID who;
+		};
+
 		void Ask(int a_thread)
 		{
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
@@ -89,6 +110,9 @@ namespace hs::Scenes
 					const std::scoped_lock lock(g_lock);
 					g_threads.erase(thread);
 					g_ended = true;
+					if (g_threads.empty()) {
+						g_excited.clear();
+					}
 					SKSE::log::info("scenes: scene {} has ended, {} still going on", thread, g_threads.size());
 				} else if (name == "ostim_actor_orgasm") {
 					auto* actor = a_event->sender ? a_event->sender->As<RE::Actor>() : nullptr;
@@ -138,6 +162,24 @@ namespace hs::Scenes
 		a_who = g_came.front();
 		g_came.erase(g_came.begin());
 		return true;
+	}
+
+	void AskExcitement(RE::Actor* a_actor)
+	{
+		auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm || !a_actor) {
+			return;
+		}
+		auto*                                                    args = RE::MakeFunctionArguments(static_cast<RE::Actor*>(a_actor));
+		RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> back(new Excited(a_actor->GetFormID()));
+		vm->DispatchStaticCall("OActor", "GetExcitement", args, back);
+	}
+
+	float Excitement(RE::FormID a_actor)
+	{
+		const std::scoped_lock lock(g_lock);
+		const auto             it = g_excited.find(a_actor);
+		return it == g_excited.end() ? -1.0f : it->second;
 	}
 
 	bool TakeEnded()

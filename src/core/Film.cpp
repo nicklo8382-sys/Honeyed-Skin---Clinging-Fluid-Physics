@@ -651,8 +651,40 @@ namespace hs
 		std::erase_if(liquid, [](const Thread& t) { return t.volume.empty(); });
 	}
 
+	// Two liquids that lie side by side do not stay apart: each gives the other a little of itself, by
+	// how much of each there is and how strongly each colours (Hue::Mixed). A few times a second is enough.
+	void Film::Blend(float a_dt)
+	{
+		mixWait += a_dt;
+		if (mixTime <= 0 || mixWait < 0.2f) {
+			return;
+		}
+		const float share = std::clamp(mixWait / mixTime, 0.0f, 0.5f);
+		mixWait = 0;
+		if (!body) {
+			return;
+		}
+		const auto& fine = body->fine;
+		for (const auto i : wet) {
+			if (deep[i] <= 0) {
+				continue;
+			}
+			for (auto s = fine.sidesAt[i]; s < fine.sidesAt[i + 1]; ++s) {
+				const auto j = fine.sides[s].to;
+				if (j <= i || deep[j] <= 0 || hue[i] == hue[j]) {
+					continue;  // (each pair once)
+				}
+				const float va = deep[i] * fine.area[i], vb = deep[j] * fine.area[j], goes = share * (std::min)(va, vb);
+				const Hue   a = hue[i], b = hue[j];
+				hue[i] = Hue::Mixed(a, va - goes, b, goes);
+				hue[j] = Hue::Mixed(b, vb - goes, a, goes);
+			}
+		}
+	}
+
 	void Film::Flow(const Fluid& f, const Vec3& gAll, float dt)
 	{
+		Blend(dt);
 		const auto& fine = body->fine;
 		const Vec3  g = gAll;
 		const auto  G = [&](std::uint32_t a_spot) { return turned ? turned->Pull(fine.spots[a_spot].tri, gAll) : gAll; };

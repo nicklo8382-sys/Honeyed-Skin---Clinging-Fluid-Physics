@@ -11,4 +11,8 @@ namespace hs::Scenes
 	std::vector<RE::ActorHandle> Actors();                  // everyone in the scenes that are going on
 	bool                         TakeClimax(RE::ActorHandle& a_who);  // someone has come since the last call (once for each)
 	bool                         TakeEnded();               // a scene has ended since the last call
+	// How excited someone in a scene is, 0 to 100 (OStim's own number: the climax comes at 100). Asked of
+	// OStim now and then; below 0: not known (yet).
+	void  AskExcitement(RE::Actor* a_actor);
+	float Excitement(RE::FormID a_actor);
 }

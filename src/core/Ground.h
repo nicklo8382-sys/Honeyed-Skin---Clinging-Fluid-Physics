@@ -104,6 +104,8 @@ namespace hs
 		// The cells with liquid on them, as places.
 		std::size_t WetPlace(std::size_t a_nth, float& a_x, float& a_y) const;
 		void  Land(float a_x, float a_y, float a_volume);
+		float mixTime = 5;   // s: see TestSettings::mixTime
+		float mixWait = 0;
 		Hue   landing;  // the colour of what Land brings next
 		Hue   lifted;   // the colour of what Lift last took
 		void  Update(const Fluid& a_f, float a_dt);

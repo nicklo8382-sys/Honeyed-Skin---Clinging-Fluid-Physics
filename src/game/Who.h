@@ -13,7 +13,31 @@ namespace hs::Who
 		float       amount = 1.0f;  // times as much as the liquid itself says
 		// cm the nipples are from where the breast bones put them: outward, upward, and forward of the skin found
 		float nippleSide = 0, nippleUp = 0, nippleForward = 0;
+		bool  colourOwn = false;             // its own colour, whatever the liquid's and the skin colour chart say
+		float colour[3]{ 235, 232, 220 };    // 0..255
+		float force = 1.0f;                  // times as hard as the liquid's shots are
+		float lumpy = -1.0f;                 // 0..1 (see the liquid's own "Lumpy"); below 0: as the liquid says
+		bool  on = true;                     // "followers:" entries only: followers use it
 	};
+
+	// The skin colour chart: someone whose skin colour is within so many degrees (round the colour wheel)
+	// of a rule's gives liquid of that rule's colour. Kept in Chart.ini.
+	struct Rule
+	{
+		bool        on = true;
+		std::string race;      // "<plugin>|<id in it, hex>", or empty: every race
+		std::string raceName;  // as shown
+		float       skin[3]{ 0.6f, 0.25f, 0.2f };  // 0..1
+		float       within = 30.0f;                // degrees
+		float       liquid[3]{ 0.25f, 0.32f, 0.62f };
+	};
+	std::vector<Rule> Rules();
+	void              SetRules(const std::vector<Rule>& a_rules);  // written to the file
+	void              UsualRules();                                // the ones that come with the mod
+	// Her or his skin colour and race (the game's thread). False: no colour is set for her or him.
+	bool SkinOf(RE::Actor* a_actor, float a_skin[3], std::string& a_race, std::string& a_raceName);
+	// The colour the chart gives her or him (0..255). False: no rule fits.
+	bool ChartColour(RE::Actor* a_actor, float a_colour[3]);
 
 	void               Read();              // at start, and when the file has been changed by hand
 	std::vector<Entry> All();               // a copy, from any thread, in the order they are shown

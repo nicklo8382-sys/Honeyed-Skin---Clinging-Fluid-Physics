@@ -75,8 +75,10 @@ namespace hs
 		float    stainMost = 400.0f;  // stains in cloth at once: one more, and the oldest goes
 		float    dropStay = 30.0f;    // s a drop that has come to rest on a wall or a thing, and the streak behind one, stays before it has dried away
 		float    puddleStay = 0.0f;   // s a puddle stays wet before it dries. 0: as long as the liquid stays wet on skin
+		bool     keepAll = false;     // with quiet: what is there when the run starts is kept (a scene begins)
 		bool     quiet = false;       // a run starts with nothing: liquid only comes when More() is called (a scene)
 		std::uint32_t liquidId = 0;   // which liquid "fluid" is: another number for another liquid (its name, hashed). Strings and drops of the one before keep behaving as that one
+		float    mixTime = 5.0f;      // s: liquids of different colours that lie together, on skin or in a puddle, blend in about this long. 0: only where one runs into the other
 		float    liquidsMost = 4.0f;  // how many liquids strings and drops can behave as at once. One more than that behaves as the one nearest to it in colour (its own colour it keeps)
 		float    keepFor = 1800.0f;   // s: the safety net. Nothing of the liquid stays longer than this, wherever it is and whatever went wrong (a liquid can have its own time: Fluid::lasts). 0: no such net
 		float    seepPulses = 3.0f;   // clenches that push more out, each weaker than the one before (see fade)
@@ -100,8 +102,10 @@ namespace hs
 		// Others the liquid can come from at the same time (those in a scene): see StrandTest::Shoot.
 		struct Giver
 		{
-			int  id = 0;
-			Vec3 tip, direction;
+			int   id = 0;
+			Vec3  tip, direction;
+			float reach = 0;  // m the skin is looked for back from there (0: as for his own)
+			float back = 0;   // m back from there the place is taken to be if no skin is found
 		};
 		std::vector<Giver>  givers;
 		bool                hasTip = false;
@@ -250,7 +254,14 @@ namespace hs
 		void More() { more = true; }
 		// Someone else comes (a scene): a shot from that one's shaft, as that one's liquid, beside whatever
 		// else is going on. a_giver: as in TestPlace::givers, given in every update from then on.
-		void Shoot(int a_giver, const Fluid& a_fluid, std::uint32_t a_liquid, float a_amount);
+		// False: not now (the run is not one from a shaft yet, or there are too many at once): ask again.
+		bool        Shoot(int a_giver, const Fluid& a_fluid, std::uint32_t a_liquid, float a_amount, float a_force = 1.0f);
+		std::size_t Shooting() const;  // how many such are there now
+		// Liquid that comes out of a place (a giver: an opening, a mouth's corner, a shaft's tip) by itself:
+		// so many ml in all, at this speed (slow: it swells there and runs or drips), spread over so long.
+		bool Leak(int a_giver, const Fluid& a_fluid, std::uint32_t a_liquid, float a_ml, float a_speed, float a_over);
+		// A string from one giver's place to another's (a shaft's tip and the lips it has just left).
+		bool Bridge(int a_from, int a_to, const Fluid& a_fluid, std::uint32_t a_liquid, float a_ml);
 		// The body was read again: liquid stays where the same skin is still there.
 		void NewBody(const Body& a_from, const Body& a_to);
 
@@ -281,6 +292,12 @@ namespace hs
 			int   giver = -1;       // whose shaft it comes from (TestPlace::givers). -1: his own
 			Hue   hue;              // of one with a giver: its liquid's colour, and which liquid it behaves as
 			float amount = 1;       // and times as much as the settings say
+			float force = 1;        // and times as hard
+			// One that does not follow the run's settings (Leak): so many spurts of so much each, at this speed.
+			int   ownSpurts = 0;    // 0: as the settings say
+			float ownEach = 0;      // m3
+			float ownSpeed = 0;     // m/s
+			float ownGap = 0;       // s from one to the next
 		};
 		std::vector<Jet> jets;
 		bool             Sinks(const Thread& a_t, const Fluid& a_f, bool a_crowded) const;

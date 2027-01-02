@@ -56,6 +56,34 @@ namespace hs::Menu
 		bool         cleanAfterScene = false; // the liquid of a scene is cleaned away when it ends (off: it stays until it dries)
 		float        sceneJerk = 0.0f;        // m/s2: in a scene a string on skin comes apart into drops when jerked harder than this. 0: never
 		float        sceneFling = 0.5f;       // in a scene: times the liquid's own "thrown off by a hard swing"
+		// On climax (scenes). Switches are 0 or 1.
+		struct Hole
+		{
+			float holds;    // ml it holds: what is given over that spurts out at once
+			float spurt;    // m/s that spurts out with
+			float delay;    // s after he has pulled out before the rest starts to run out
+			float time;     // s in which most of it has run out then
+			float plug;     // 0..1: how much of that rate escapes round a shaft that is still in
+			float extra;    // times as much again comes out as leaves the inside: messier, and it lasts as long
+			float swallow;  // 0..1: the share that never comes out (the mouth)
+		};
+		float inside = 1.0f;       // a load given inside someone is carried inside and runs out of that opening
+		Hole  mouth{ 15.0f, 1.2f, 1.0f, 20.0f, 0.25f, 0.0f, 0.3f };
+		Hole  bottom{ 40.0f, 1.0f, 2.0f, 45.0f, 0.10f, 0.0f, 0.0f };
+		float climaxLess = 0.35f;     // 0..1: so much less each time someone comes again soon
+		float climaxRecover = 5.0f;   // minutes until it is all back
+		float dribbleOn[3]{ 1.0f, 0.0f, 0.0f };        // before the climax: up to three steps, each with its own
+		float dribbleAt[3]{ 60.0f, 80.0f, 95.0f };     // excitement (0..100) from which it counts
+		float dribbleMl[3]{ 1.5f, 3.0f, 6.0f };        // and ml a minute
+		float partString = 1.0f;      // a string between lips and shaft when they part after a load in the mouth
+		float partStringMl = 0.4f;
+		float keepAtStart = 1.0f;     // what is there when a scene starts is kept
+		float drool = 1.0f;           // drool from the corner of a mouth, in scenes
+		float droolAll = 1.0f;        // in any scene when excited enough (off: only with a shaft in the mouth)
+		float droolMouth = 4.0f;      // ml a minute with a shaft in the mouth
+		float droolAt = 70.0f;        // excitement from which it starts otherwise
+		float droolRate = 1.0f;       // ml a minute then, at full excitement
+		float chart = 1.0f;           // the skin colour chart decides the colour (off: the liquid's own)
 	};
 
 	void          Install();         // reads the ini and adds the page

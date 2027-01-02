@@ -9,12 +9,16 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 
 namespace hs::Who
 {
 	namespace
 	{
 		constexpr auto kFile = "Data/SKSE/Plugins/HoneyedSkin/Who.ini";
+		constexpr auto kChart = "Data/SKSE/Plugins/HoneyedSkin/Chart.ini";
+		std::vector<Rule> g_rules;
+		void              ReadRulesLocked();
 
 		std::mutex                      g_lock;
 		std::vector<Entry>              g_all;
@@ -35,11 +39,11 @@ namespace hs::Who
 		}
 
 		// Everyone else first, then single people, then the races by name.
-		int Rank(const Entry& a_e) { return a_e.key.rfind("else:", 0) == 0 ? 0 : a_e.key.rfind("person:", 0) == 0 ? 1 : 2; }
+		int Rank(const Entry& a_e) { return a_e.key.rfind("else:", 0) == 0 ? 0 : a_e.key.rfind("followers:", 0) == 0 ? 1 : a_e.key.rfind("person:", 0) == 0 ? 2 : 3; }
 		void Sort()
 		{
 			std::stable_sort(g_all.begin(), g_all.end(), [](const Entry& a_a, const Entry& a_b) {
-				return Rank(a_a) != Rank(a_b) ? Rank(a_a) < Rank(a_b) : Rank(a_a) == 0 ? a_a.key > a_b.key : a_a.name < a_b.name;
+				return Rank(a_a) != Rank(a_b) ? Rank(a_a) < Rank(a_b) : Rank(a_a) <= 1 ? a_a.key > a_b.key : a_a.name < a_b.name;
 			});
 		}
 
@@ -59,10 +63,16 @@ namespace hs::Who
 			out << "; Honeyed Skin: which liquid for whom. One block for each race and sex that has been met, one each\n"
 				   "; for everyone else, and one for any single person given her or his own.\n"
 				   "; Liquid: the name of a file in Liquids, without .ini (nothing: the one chosen on the Liquids page).\n"
-				   "; Amount: times as much as the liquid itself says. Nipple...: cm outward, upward and forward.\n";
+				   "; Amount: times as much as the liquid itself says. Nipple...: cm outward, upward and forward.\n"
+				   "; ColourOwn = 1: its own colour (ColourR/G/B, 0 to 255). Force: times as hard as the liquid's shots. Lumpy: 0 to 1, below 0 = as the liquid says.\n"
+				   "; The order: someone's own entry, then \"Followers\" (if On = 1 and she or he follows the player), then the race's, then everyone else's.\n";
 			for (const auto& e : g_all) {
 				out << "\n[" << e.key << "]\nName = " << e.name << "\nLiquid = " << e.liquid << "\nAmount = " << e.amount << "\nNippleSide = " << e.nippleSide
-					<< "\nNippleUp = " << e.nippleUp << "\nNippleForward = " << e.nippleForward << "\n";
+					<< "\nNippleUp = " << e.nippleUp << "\nNippleForward = " << e.nippleForward << "\nColourOwn = " << e.colourOwn << "\nColourR = " << e.colour[0]
+					<< "\nColourG = " << e.colour[1] << "\nColourB = " << e.colour[2] << "\nForce = " << e.force << "\nLumpy = " << e.lumpy << "\n";
+				if (e.key.rfind("followers:", 0) == 0) {
+					out << "On = " << e.on << "\n";
+				}
 			}
 			out.close();
 			g_read = std::filesystem::last_write_time(kFile, failed);
@@ -76,6 +86,15 @@ namespace hs::Who
 					Entry e;
 					e.key = key;
 					e.name = woman ? "Everyone else - women" : "Everyone else - men";
+					Usual(e, woman, false);
+					g_all.push_back(e);
+				}
+				const std::string follow = woman ? "followers:F" : "followers:M";
+				if (!Find(follow)) {
+					Entry e;
+					e.key = follow;
+					e.name = woman ? "Followers - women" : "Followers - men";
+					e.on = false;  // until it is asked for
 					Usual(e, woman, false);
 					g_all.push_back(e);
 				}
@@ -167,12 +186,23 @@ namespace hs::Who
 				e.nippleUp = std::clamp(number, -10.0f, 10.0f);
 			} else if (key == "NippleForward") {
 				e.nippleForward = std::clamp(number, -10.0f, 15.0f);
+			} else if (key == "ColourOwn") {
+				e.colourOwn = number != 0;
+			} else if (key == "ColourR" || key == "ColourG" || key == "ColourB") {
+				e.colour[key == "ColourR" ? 0 : key == "ColourG" ? 1 : 2] = std::clamp(number, 0.0f, 255.0f);
+			} else if (key == "Force") {
+				e.force = std::clamp(number, 0.1f, 5.0f);
+			} else if (key == "Lumpy") {
+				e.lumpy = std::clamp(number, -1.0f, 1.0f);
+			} else if (key == "On") {
+				e.on = number != 0;
 			}
 		}
 		std::error_code failed;
 		g_read = std::filesystem::last_write_time(kFile, failed);
 		Needed();
-		SKSE::log::info("who: {} entries read", g_all.size());
+		ReadRulesLocked();
+		SKSE::log::info("who: {} entries read, {} rules in the skin colour chart", g_all.size(), g_rules.size());
 	}
 
 	std::vector<Entry> All()
@@ -204,6 +234,11 @@ namespace hs::Who
 		const std::scoped_lock lock(g_lock);
 		if (const auto* e = Find(PersonKey(a_actor))) {
 			return *e;
+		}
+		if (a_actor && a_actor->IsPlayerTeammate() && !a_actor->IsPlayerRef()) {
+			if (const auto* e = Find(Woman(a_actor) ? "followers:F" : "followers:M"); e && e->on) {
+				return *e;
+			}
 		}
 		if (const auto* e = Find(RaceKey(a_actor))) {
 			return *e;
@@ -294,5 +329,179 @@ namespace hs::Who
 			Sort();
 			WriteLocked();
 		}
+	}
+
+	namespace
+	{
+		void Hsv(const float a_rgb[3], float& a_h, float& a_s, float& a_v)
+		{
+			const float hi = (std::max)({ a_rgb[0], a_rgb[1], a_rgb[2] }), lo = (std::min)({ a_rgb[0], a_rgb[1], a_rgb[2] }), d = hi - lo;
+			a_v = hi;
+			a_s = hi > 1e-5f ? d / hi : 0.0f;
+			a_h = 0;
+			if (d > 1e-5f) {
+				a_h = hi == a_rgb[0] ? 60 * std::fmod((a_rgb[1] - a_rgb[2]) / d + 6.0f, 6.0f) : hi == a_rgb[1] ? 60 * ((a_rgb[2] - a_rgb[0]) / d + 2) : 60 * ((a_rgb[0] - a_rgb[1]) / d + 4);
+			}
+		}
+
+		void WriteRulesLocked()
+		{
+			std::error_code failed;
+			std::filesystem::create_directories(std::filesystem::path(kChart).parent_path(), failed);
+			std::ofstream out(kChart, std::ios::trunc);
+			out << "; Honeyed Skin: the skin colour chart. Someone whose skin colour lies within so many degrees (round the\n"
+				   "; colour wheel) of a rule's gives liquid of that rule's colour. Colours are 0 to 1.\n"
+				   "; A rule: on; race (<plugin>|<id in it, hex>, or nothing for every race); its name; skin r,g,b; degrees; liquid r,g,b\n[Chart]\n";
+			for (std::size_t i = 0; i < g_rules.size(); ++i) {
+				const auto& r = g_rules[i];
+				out << "Rule" << i << " = " << r.on << ";" << r.race << ";" << r.raceName << ";" << r.skin[0] << "," << r.skin[1] << "," << r.skin[2] << ";" << r.within << ";" << r.liquid[0] << ","
+					<< r.liquid[1] << "," << r.liquid[2] << "\n";
+			}
+		}
+
+		// The standard set: the colours Nick chose for argonian scales in Anatomica's own chart, so that both
+		// mods go together (the numbers only: nothing else of that mod is here).
+		std::vector<Rule> Standard()
+		{
+			static const float kSet[9][6] = {
+				{ 0.62f, 0.24f, 0.18f, 0.25f, 0.32f, 0.62f }, { 0.66f, 0.42f, 0.20f, 0.30f, 0.40f, 0.62f }, { 0.62f, 0.58f, 0.25f, 0.45f, 0.25f, 0.55f },
+				{ 0.33f, 0.50f, 0.25f, 0.72f, 0.35f, 0.48f }, { 0.22f, 0.48f, 0.45f, 0.70f, 0.28f, 0.30f }, { 0.25f, 0.38f, 0.58f, 0.62f, 0.20f, 0.22f },
+				{ 0.45f, 0.28f, 0.52f, 0.70f, 0.60f, 0.25f }, { 0.46f, 0.34f, 0.22f, 0.22f, 0.45f, 0.48f }, { 0.45f, 0.45f, 0.45f, 0.72f, 0.40f, 0.48f }
+			};
+			std::vector<Rule> all;
+			for (const auto& [race, name] : { std::pair{ "Skyrim.esm|13740", "Argonian" }, std::pair{ "Skyrim.esm|8883A", "Argonian vampire" } }) {
+				for (const auto& c : kSet) {
+					Rule r;
+					r.race = race;
+					r.raceName = name;
+					for (int k = 0; k < 3; ++k) {
+						r.skin[k] = c[k];
+						r.liquid[k] = c[3 + k];
+					}
+					all.push_back(r);
+				}
+			}
+			return all;
+		}
+
+		void ReadRulesLocked()
+		{
+			g_rules.clear();
+			std::ifstream in(kChart);
+			if (!in) {
+				g_rules = Standard();
+				WriteRulesLocked();
+				return;
+			}
+			std::string line;
+			while (std::getline(in, line)) {
+				const auto eq = line.find('=');
+				if (line.rfind("Rule", 0) != 0 || eq == std::string::npos) {
+					continue;
+				}
+				std::vector<std::string> parts;
+				std::stringstream        rest(line.substr(eq + 1));
+				for (std::string part; std::getline(rest, part, ';');) {
+					const auto a = part.find_first_not_of(" \t\r"), b = part.find_last_not_of(" \t\r");
+					parts.push_back(a == std::string::npos ? std::string() : part.substr(a, b - a + 1));
+				}
+				if (parts.size() < 6 || g_rules.size() >= 64) {
+					continue;
+				}
+				Rule r;
+				r.on = std::strtof(parts[0].c_str(), nullptr) != 0;
+				r.race = parts[1];
+				r.raceName = parts[2];
+				r.within = std::clamp(std::strtof(parts[4].c_str(), nullptr), 1.0f, 180.0f);
+				std::sscanf(parts[3].c_str(), "%f,%f,%f", &r.skin[0], &r.skin[1], &r.skin[2]);
+				std::sscanf(parts[5].c_str(), "%f,%f,%f", &r.liquid[0], &r.liquid[1], &r.liquid[2]);
+				for (int k = 0; k < 3; ++k) {
+					r.skin[k] = std::clamp(r.skin[k], 0.0f, 1.0f);
+					r.liquid[k] = std::clamp(r.liquid[k], 0.0f, 1.0f);
+				}
+				g_rules.push_back(r);
+			}
+		}
+	}
+
+	std::vector<Rule> Rules()
+	{
+		const std::scoped_lock lock(g_lock);
+		return g_rules;
+	}
+
+	void SetRules(const std::vector<Rule>& a_rules)
+	{
+		const std::scoped_lock lock(g_lock);
+		g_rules = a_rules;
+		if (g_rules.size() > 64) {
+			g_rules.resize(64);
+		}
+		WriteRulesLocked();
+	}
+
+	void UsualRules()
+	{
+		const std::scoped_lock lock(g_lock);
+		g_rules = Standard();
+		WriteRulesLocked();
+	}
+
+	bool SkinOf(RE::Actor* a_actor, float a_skin[3], std::string& a_race, std::string& a_raceName)
+	{
+		const auto* base = a_actor ? a_actor->GetActorBase() : nullptr;
+		const auto* race = a_actor ? a_actor->GetRace() : nullptr;
+		if (!base || !race) {
+			return false;
+		}
+		a_race = Place(race);
+		const char* full = race->GetFullName();
+		a_raceName = full && *full ? std::string(full) : std::string(race->formEditorID.c_str());
+		const auto& c = base->bodyTintColor;
+		if (c.red == 0 && c.green == 0 && c.blue == 0) {
+			return false;  // none set
+		}
+		a_skin[0] = c.red / 255.0f;
+		a_skin[1] = c.green / 255.0f;
+		a_skin[2] = c.blue / 255.0f;
+		return true;
+	}
+
+	bool ChartColour(RE::Actor* a_actor, float a_colour[3])
+	{
+		float       skin[3];
+		std::string race, name;
+		if (!SkinOf(a_actor, skin, race, name)) {
+			return false;
+		}
+		float h, s, v;
+		Hsv(skin, h, s, v);
+		const std::scoped_lock lock(g_lock);
+		const Rule*            best = nullptr;
+		float                  bestOff = 1e9f;
+		for (const auto& r : g_rules) {
+			if (!r.on || (!r.race.empty() && r.race != race)) {
+				continue;
+			}
+			float rh, rs, rv;
+			Hsv(r.skin, rh, rs, rv);
+			float round = std::abs(h - rh);
+			round = round > 180 ? 360 - round : round;
+			// A grey rule is for skin with next to no colour of about that brightness; any other goes by the colour wheel.
+			const bool  grey = rs < 0.12f;
+			const bool  fits = grey ? (s < 0.18f && std::abs(v - rv) < 0.3f) : (s >= 0.08f && round <= r.within);
+			const float off = (grey ? 0.0f : round / 60.0f) + std::abs(s - rs) + 0.5f * std::abs(v - rv) + (r.race.empty() ? 0.25f : 0.0f);  // (a rule for her or his own race before one for all)
+			if (fits && off < bestOff) {
+				bestOff = off;
+				best = &r;
+			}
+		}
+		if (!best) {
+			return false;
+		}
+		for (int k = 0; k < 3; ++k) {
+			a_colour[k] = 255.0f * best->liquid[k];
+		}
+		return true;
 	}
 }

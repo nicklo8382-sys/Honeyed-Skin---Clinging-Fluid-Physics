@@ -132,6 +132,7 @@ namespace hs::Menu
 				{ "DriedB", "Colour when dried: blue", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.dried[2], ColorEdit3 ? 0u : kAll },
 				{ "PuddleAfter", "Seconds a string lies on the ground before it runs into a puddle", "%.1f s", 0.0f, 20.0f, 0, 1.0f, &f.settle, kAll },
 				{ "PuddleFrom", "A string with less than this, alone on dry ground, lies there four times as long", "%.2f ml", 0.0f, 5.0f, 0, 1.0f, &f.gathers, kAll },
+				{ "DriedOwn", "Colour when dried: 0 = the dried colour below, tinted by the liquid's own colour. 1 = exactly the dried colour below", "%.0f", 0.0f, 1.0f, 0, 1.0f, &f.driedOwn, kAll },
 				{ "StainOwn", "Stains in cloth: 0 = the dried colour, duller. 1 = the colour below", "%.0f", 0.0f, 1.0f, 0, 1.0f, &f.stainOwn, kAll },
 				{ "StainR", "Colour of stains in cloth: red", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.stain[0], ColorEdit3 ? 0u : kAll },
 				{ "StainG", "Colour of stains in cloth: green", "%.0f", 0.0f, 255.0f, 0, 1.0f, &f.stain[1], ColorEdit3 ? 0u : kAll },
@@ -181,6 +182,7 @@ namespace hs::Menu
 				{ "NippleAngleUp", "Nipples: the streams leave upward (+) or downward (-) by", "%.0f deg", -85.0f, 85.0f, 0, 1.0f, &s.nippleAngleUp, Bit(TestKind::kStreamNipples) },
 				{ "StainMost", "Stains in cloth at once (one more, and the oldest goes). More costs puddles their room when there are very many", "%.0f", 50.0f, 800.0f, 0, 1.0f, &t.stainMost, kAll },
 				{ "DropStay", "Drops that have come to rest on walls and things, and their streaks, stay for", "%.0f s", 5.0f, 300.0f, 32, 1.0f, &t.dropStay, kAll },
+				{ "MixTime", "Liquids of different colours lying together blend into one colour in about this long (0: only where they run into each other)", "%.0f s", 0.0f, 60.0f, 0, 1.0f, &t.mixTime, kAll },
 				{ "LiquidsMost", "Different liquids that strings and drops can behave as at once (one more behaves as the nearest in colour, and keeps its own colour)", "%.0f", 2.0f, 16.0f, 0, 1.0f, &t.liquidsMost, kAll },
 				{ "KeepFor", "Safety net: nothing of the liquid stays longer than this, wherever it is and whatever went wrong (0: no such net)", "%.0f min", 0.0f, 120.0f, 0, 1.0f / 60.0f, &t.keepFor, kAll },
 				{ "PuddleStay", "Puddles stay wet for (0 = as long as the liquid stays wet on skin)", "%.0f s", 0.0f, 600.0f, 32, 1.0f, &t.puddleStay, kAll },
@@ -308,10 +310,62 @@ namespace hs::Menu
 		bool (*Checkbox)(const char*, bool*) = nullptr;
 		bool (*SliderFloat)(const char*, float*, float, float, const char*, int) = nullptr;
 
+		// The settings of the "On climax" and "Drool" pages, and the chart's switch: shown, written and read from this one list.
+		struct Option
+		{
+			const char* key;
+			const char* label;
+			float*      value;
+			float       low, high;  // both 0: a switch
+			const char* format;
+			int         group;  // 0 inside, 1 mouth, 2 bottom, 3 again, 4 before, 5 parting, 6 start, 7 drool, 8 chart
+		};
+		std::vector<Option> Options(Settings& s)
+		{
+			std::vector<Option> all{
+				{ "Inside", "A load given inside someone stays inside and runs out of that opening (off: it always leaves the shaft's tip, wherever that is)", &s.inside, 0, 0, "", 0 },
+			};
+			const auto hole = [&](Settings::Hole& h, bool mouth) {
+				const int g = mouth ? 1 : 2;
+				all.push_back({ mouth ? "MouthHolds" : "BottomHolds", "Holds this much: what is given over that spurts out at once", &h.holds, 0.0f, 200.0f, "%.0f ml", g });
+				all.push_back({ mouth ? "MouthSpurt" : "BottomSpurt", "How hard the part that is too much spurts out", &h.spurt, 0.1f, 5.0f, "%.1f m/s", g });
+				all.push_back({ mouth ? "MouthPlug" : "BottomPlug", "While he is still in: how much gets out round him (0 = nothing, 1 = as if he were not there)", &h.plug, 0.0f, 1.0f, "%.2f", g });
+				all.push_back({ mouth ? "MouthExtra" : "BottomExtra", "Extra liquid: this many times as much again comes out as leaves the inside (messier, and the inside lasts as long)", &h.extra, 0.0f, 5.0f, "%.1f x", g });
+				all.push_back({ mouth ? "MouthDelay" : "BottomDelay", "Once he is out: seconds before the rest starts to run out", &h.delay, 0.0f, 30.0f, "%.1f s", g });
+				all.push_back({ mouth ? "MouthTime" : "BottomTime", "And seconds in which most of it has run out", &h.time, 2.0f, 300.0f, "%.0f s", g });
+				if (mouth) {
+					all.push_back({ "MouthSwallow", "The share that is swallowed and never comes out", &h.swallow, 0.0f, 1.0f, "%.2f", g });
+				}
+			};
+			hole(s.mouth, true);
+			hole(s.bottom, false);
+			all.push_back({ "ClimaxLess", "Coming again soon after: this much less each time (0 = always the full amount)", &s.climaxLess, 0.0f, 0.9f, "%.2f", 3 });
+			all.push_back({ "ClimaxRecover", "Minutes until all of it is back", &s.climaxRecover, 0.5f, 60.0f, "%.1f min", 3 });
+			static const char* const kOn[3] = { "DribbleOn1", "DribbleOn2", "DribbleOn3" };
+			static const char* const kAt[3] = { "DribbleAt1", "DribbleAt2", "DribbleAt3" };
+			static const char* const kMl[3] = { "DribbleMl1", "DribbleMl2", "DribbleMl3" };
+			static const char* const kOnSays[3] = { "First step: it dribbles from the tip", "Second step: more", "Third step: more still" };
+			for (int k = 0; k < 3; ++k) {
+				all.push_back({ kOn[k], kOnSays[k], &s.dribbleOn[k], 0, 0, "", 4 });
+				all.push_back({ kAt[k], "from this excitement on (0 to 100; a scene's climax is at 100)", &s.dribbleAt[k], 0.0f, 100.0f, "%.0f", 4 });
+				all.push_back({ kMl[k], "this much", &s.dribbleMl[k], 0.1f, 30.0f, "%.1f ml a minute", 4 });
+			}
+			all.push_back({ "PartString", "A string between lips and shaft when they part after a load in the mouth", &s.partString, 0, 0, "", 5 });
+			all.push_back({ "PartStringMl", "How much is in that string", &s.partStringMl, 0.05f, 2.0f, "%.2f ml", 5 });
+			all.push_back({ "KeepAtStart", "What is already there when a scene starts is kept (off: the scene starts clean)", &s.keepAtStart, 0, 0, "", 6 });
+			all.push_back({ "Drool", "Drool runs from the corner of a mouth in scenes", &s.drool, 0, 0, "", 7 });
+			all.push_back({ "DroolMouth", "With a shaft in the mouth", &s.droolMouth, 0.0f, 30.0f, "%.1f ml a minute", 7 });
+			all.push_back({ "DroolAll", "In any other scene as well, once excited enough", &s.droolAll, 0, 0, "", 7 });
+			all.push_back({ "DroolAt", "from this excitement on (0 to 100)", &s.droolAt, 0.0f, 100.0f, "%.0f", 7 });
+			all.push_back({ "DroolRate", "up to this much, at full excitement", &s.droolRate, 0.0f, 10.0f, "%.1f ml a minute", 7 });
+			all.push_back({ "Chart", "The skin colour chart decides the colour of someone's liquid (off: every liquid has its own colour, as on the Liquids page)", &s.chart, 0, 0, "", 8 });
+			return all;
+		}
+
 		void WriteIni(Settings s)
 		{
 			std::ofstream out(kIni, std::ios::trunc);
-			out << "; Honeyed Skin 0.9.50 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
+			out << "; Honeyed Skin 0.9.52 - test bench. Read when the game starts, and when a save loads if this file has changed.\n"
 				   "; The same settings are in the SKSE Menu Framework menu, under Honeyed Skin.\n"
 				   "[Strand]\n; 1 = the test strand runs, 0 = the whole mod is off (needs a restart)\n"
 				<< "Enable = " << s.enable << "\n; 1 = show it\nShow = " << s.show
@@ -335,6 +389,16 @@ namespace hs::Menu
 				for (const auto& w : all) {
 					out << "; " << w.label << ", " << w.low << " to " << w.high << "\n" << w.key << " = " << *w.value * w.scale << "\n";
 				}
+			}
+			out << "; On climax, Drool and the skin colour chart (their pages in the menu say more)\n";
+			for (const auto& o : Options(s)) {
+				out << "; " << o.label;
+				if (o.low == 0 && o.high == 0) {
+					out << ", 0 or 1\n";
+				} else {
+					out << ", " << o.low << " to " << o.high << "\n";
+				}
+				out << o.key << " = " << *o.value << "\n";
 			}
 			const bool ok = static_cast<bool>(out.flush());
 			SKSE::log::info("settings {}", ok ? "saved" : "could NOT be saved");
@@ -594,6 +658,177 @@ namespace hs::Menu
 			return changed;
 		}
 
+		bool (*Collapsing)(const char*, int) = nullptr;  // a part that folds away. Without it every part is open
+
+		bool Fold(const char* a_title)
+		{
+			if (Collapsing) {
+				return Collapsing(a_title, 0);
+			}
+			Separator();
+			Text(a_title, nullptr);
+			return true;
+		}
+
+		bool ShowOptions(Settings& s, int a_group)
+		{
+			bool changed = false;
+			for (const auto& o : Options(s)) {
+				if (o.group != a_group) {
+					continue;
+				}
+				if (o.low == 0 && o.high == 0) {
+					bool on = *o.value >= 0.5f;
+					if (Checkbox((std::string(o.label) + "##" + o.key).c_str(), &on)) {
+						*o.value = on ? 1.0f : 0.0f;
+						changed = true;
+					}
+				} else {
+					Text(o.label, nullptr);
+					changed = SliderFloat((std::string("##") + o.key).c_str(), o.value, o.low, o.high, o.format, 0) || changed;
+					*o.value = std::clamp(*o.value, o.low, o.high);
+				}
+			}
+			return changed;
+		}
+
+		void __stdcall ClimaxPage()
+		{
+			std::string status, saved;
+			Settings    s = Open(status, saved);
+			bool        changed = false;
+			Text("What happens when someone in a scene comes (OStim). Kept as soon as something is changed.", nullptr);
+			if (!g_foundScenes) {
+				Text("OStim: not found. Nothing here does anything without it.", nullptr);
+			}
+			Separator();
+			changed = ShowOptions(s, 0) || changed;
+			if (Fold("Into a mouth")) {
+				changed = ShowOptions(s, 1) || changed;
+			}
+			if (Fold("Into a bottom")) {
+				changed = ShowOptions(s, 2) || changed;
+			}
+			if (Fold("Coming again soon after")) {
+				changed = ShowOptions(s, 3) || changed;
+			}
+			if (Fold("Before the climax: dribbling")) {
+				Text("Up to three steps. The highest one reached counts, whatever order they are set in.", nullptr);
+				changed = ShowOptions(s, 4) || changed;
+			}
+			if (Fold("When they part")) {
+				changed = ShowOptions(s, 5) || changed;
+			}
+			if (Fold("When a scene starts")) {
+				changed = ShowOptions(s, 6) || changed;
+			}
+			Close(s, changed);
+			if (changed) {
+				WriteIni(s);
+			}
+		}
+
+		void __stdcall DroolPage()
+		{
+			std::string status, saved;
+			Settings    s = Open(status, saved);
+			Text("Drool: a thin, pale liquid of its own (the file Liquids/Drool.ini, which can be changed like any other).", nullptr);
+			Text("It runs from the corner of the mouth of someone in a scene. Kept as soon as something is changed.", nullptr);
+			Separator();
+			const bool changed = ShowOptions(s, 7);
+			Close(s, changed);
+			if (changed) {
+				WriteIni(s);
+			}
+		}
+
+		// A colour of 0..1 each: a picker, or three sliders.
+		bool Colour01(const char* a_label, float* a_rgb)
+		{
+			if (ColorEdit3) {
+				return ColorEdit3(a_label, a_rgb, 0);
+			}
+			bool changed = false;
+			Text(a_label, nullptr);
+			for (int k = 0; k < 3; ++k) {
+				changed = SliderFloat((std::string(k == 0 ? "red##" : k == 1 ? "green##" : "blue##") + a_label).c_str(), &a_rgb[k], 0.0f, 1.0f, "%.2f", 0) || changed;
+			}
+			return changed;
+		}
+
+		// The skin colour chart: the rules, one after another.
+		void ChartPart(Settings& s, const std::vector<Who::Entry>& a_all)
+		{
+			if (ShowOptions(s, 8)) {
+				Close(s, true);
+				WriteIni(s);
+			}
+			Text("Someone whose skin colour is close enough to a rule's gives liquid of that rule's colour.", nullptr);
+			Text("Someone's own colour (above, \"Its own colour\") comes before the chart.", nullptr);
+			static std::vector<Who::Rule> rules;
+			static std::int64_t           read = -10000;
+			if (NowMs() - read > 500) {
+				rules = Who::Rules();
+			}
+			read = NowMs();
+			// The races that can be chosen: every race, and each one met (once, whatever the sex).
+			std::vector<std::string> keys{ "" }, names{ "Every race" };
+			for (const auto& e : a_all) {
+				if (e.key.rfind("race:", 0) != 0) {
+					continue;
+				}
+				const auto key = e.key.substr(5, e.key.rfind(':') - 5);
+				if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
+					keys.push_back(key);
+					names.push_back(e.name.substr(0, e.name.rfind(" - ")));
+				}
+			}
+			bool changed = false;
+			int  gone = -1;
+			for (std::size_t i = 0; i < rules.size(); ++i) {
+				auto&             r = rules[i];
+				const std::string tag = "##rule" + std::to_string(i);
+				Separator();
+				changed = Checkbox(("Rule " + std::to_string(i + 1) + tag).c_str(), &r.on) || changed;
+				auto              shown = names;
+				auto              known = keys;
+				std::size_t       which = static_cast<std::size_t>(std::find(known.begin(), known.end(), r.race) - known.begin());
+				if (which == known.size()) {  // a race not met yet in this game
+					known.push_back(r.race);
+					shown.push_back(r.raceName.empty() ? r.race : r.raceName);
+				}
+				if (Choose(("Race" + tag).c_str(), shown, which)) {
+					r.race = known[which];
+					r.raceName = which == 0 ? std::string() : shown[which];
+					changed = true;
+				}
+				changed = Colour01(("Skin colour" + tag).c_str(), r.skin) || changed;
+				changed = SliderFloat(("fits within (degrees round the colour wheel)" + tag).c_str(), &r.within, 1.0f, 180.0f, "%.0f", 0) || changed;
+				changed = Colour01(("Liquid colour" + tag).c_str(), r.liquid) || changed;
+				if (Button(("Take this rule away" + tag).c_str(), { 0, 0 })) {
+					gone = static_cast<int>(i);
+				}
+			}
+			Separator();
+			if (gone >= 0) {
+				rules.erase(rules.begin() + gone);
+				changed = true;
+			}
+			if (rules.size() < 64 && Button("Add a rule", { 0, 0 })) {
+				rules.emplace_back();
+				changed = true;
+			}
+			if (Button("Put the standard rules back (argonian scale colours; replaces the list)", { 0, 0 })) {
+				Who::UsualRules();
+				read = -10000;
+				changed = false;
+			}
+			if (changed) {
+				Who::SetRules(rules);
+			}
+			Text("Kept in SKSE/Plugins/HoneyedSkin/Chart.ini.", nullptr);
+		}
+
 		void __stdcall WhoPage()
 		{
 			std::string status, saved;
@@ -608,7 +843,7 @@ namespace hs::Menu
 			}
 			seen = NowMs();
 			Text("Which liquid for whom. A race is listed here once someone of it has been near him.", nullptr);
-			Text("Someone's own entry comes first, then the race's, then \"Everyone else\".", nullptr);
+			Text("Someone's own entry comes first, then \"Followers\" (if switched on), then the race's, then \"Everyone else\".", nullptr);
 			Separator();
 			if (all.empty()) {
 				Text("Nothing yet: load a save first.", nullptr);
@@ -638,10 +873,40 @@ namespace hs::Menu
 				entry.liquid = which == 0 ? std::string() : which <= liquids.size() ? liquids[which - 1] : entry.liquid;
 				changed = true;
 			}
-			changed = SliderFloat("Amount (times as much as the liquid itself says; used by scenes, not by the test)", &entry.amount, 0.1f, 5.0f, "%.2f x", 32) || changed;
-			changed = SliderFloat("Nipples: outward (+) or inward (-)", &entry.nippleSide, -8.0f, 8.0f, "%.1f cm", 0) || changed;
-			changed = SliderFloat("Nipples: up (+) or down (-)", &entry.nippleUp, -8.0f, 8.0f, "%.1f cm", 0) || changed;
-			changed = SliderFloat("Nipples: forward (+) or back (-) from the skin found there", &entry.nippleForward, -10.0f, 15.0f, "%.1f cm", 0) || changed;
+			if (entry.key.rfind("followers:", 0) == 0) {
+				changed = Checkbox("Followers use this (off: each goes by her or his race, like anyone else)", &entry.on) || changed;
+			}
+			if (Fold("Colour")) {
+				changed = Checkbox("Its own colour (off: the skin colour chart's if that fits, else the liquid's)", &entry.colourOwn) || changed;
+				if (entry.colourOwn) {
+					float c[3] = { entry.colour[0] / 255.0f, entry.colour[1] / 255.0f, entry.colour[2] / 255.0f };
+					if (Colour01("Colour##own", c)) {
+						for (int k = 0; k < 3; ++k) {
+							entry.colour[k] = std::clamp(c[k], 0.0f, 1.0f) * 255.0f;
+						}
+						changed = true;
+					}
+				}
+			}
+			if (Fold("Amount and strength")) {
+				changed = SliderFloat("Amount (times as much as the liquid itself says; used by scenes, not by the test)", &entry.amount, 0.1f, 5.0f, "%.2f x", 32) || changed;
+				changed = SliderFloat("Strength (times as hard as the liquid's shots are; scenes)", &entry.force, 0.2f, 3.0f, "%.2f x", 0) || changed;
+			}
+			if (Fold("Lumpy")) {
+				bool own = entry.lumpy >= 0;
+				if (Checkbox("Its own (off: as the liquid says)", &own)) {
+					entry.lumpy = own ? 0.3f : -1.0f;
+					changed = true;
+				}
+				if (own) {
+					changed = SliderFloat("Lumpy: clots that lag behind and stand out (0 = smooth)", &entry.lumpy, 0.0f, 1.0f, "%.2f", 0) || changed;
+				}
+			}
+			if (Fold("Nipples (the stream tests)")) {
+				changed = SliderFloat("Outward (+) or inward (-)", &entry.nippleSide, -8.0f, 8.0f, "%.1f cm", 0) || changed;
+				changed = SliderFloat("Up (+) or down (-)", &entry.nippleUp, -8.0f, 8.0f, "%.1f cm", 0) || changed;
+				changed = SliderFloat("Forward (+) or back (-) from the skin found there", &entry.nippleForward, -10.0f, 15.0f, "%.1f cm", 0) || changed;
+			}
 			if (changed) {
 				all[chosen] = entry;
 				Who::Set(entry);
@@ -663,6 +928,9 @@ namespace hs::Menu
 			}
 			Text("(A new entry shows once this page is closed and the game has run for a moment.)", nullptr);
 			Text("Kept in SKSE/Plugins/HoneyedSkin/Who.ini as soon as something is changed here.", nullptr);
+			if (Fold("Skin colour chart")) {
+				ChartPart(s, all);
+			}
 		}
 
 		void __stdcall WithPage()
@@ -680,6 +948,9 @@ namespace hs::Menu
 				changed = SliderFloat("In a scene: thrown off by a hard swing, times what the liquid itself says", &s.sceneFling, 0.0f, 2.0f, "%.2f x", 0) || changed;
 			} else {
 				Text("OStim: not found.", nullptr);
+			}
+			if (g_foundScenes) {
+				Text("What comes of a climax is on the \"On climax\" page, drool on the \"Drool\" page.", nullptr);
 			}
 			Separator();
 			if (g_foundCreatures) {
@@ -718,7 +989,10 @@ namespace hs::Menu
 			get(BeginCombo, "igBeginCombo");
 			get(EndCombo, "igEndCombo");
 			get(Selectable, "igSelectable_Bool");
+			get(Collapsing, "igCollapsingHeader_TreeNodeFlags");
 			add("Honeyed Skin/Which liquid for whom", WhoPage);
+			add("Honeyed Skin/On climax", ClimaxPage);
+			add("Honeyed Skin/Drool", DroolPage);
 			add("Honeyed Skin/Other mods", WithPage);
 			SKSE::log::info("menu: pages added");
 		}
@@ -800,6 +1074,11 @@ namespace hs::Menu
 			}
 			Put(liquid, k, v);
 			Put(bench, k, v);
+			for (const auto& o : Options(s)) {
+				if (k == o.key) {
+					*o.value = o.low == 0 && o.high == 0 ? (val != 0 ? 1.0f : 0.0f) : std::clamp(val, o.low, o.high);
+				}
+			}
 		});
 		const std::scoped_lock lock(g_lock);
 		g_set = s;
